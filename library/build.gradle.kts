@@ -147,6 +147,8 @@ kotlin {
             // — todos teriam o bundle barrado na Play. Quem baixa declara o módulo à parte.
             api(project(":kmplib-pdf"))
             api(project(":kmplib-camera"))
+            // 2.385.0 — editor de foto (Compose puro, sem dependência de terceiros).
+            api(project(":kmplib-image-editor"))
             api(project(":kmplib-map"))
             api(project(":kmplib-qr"))
             api(project(":kmplib-central"))

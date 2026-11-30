@@ -3,6 +3,15 @@
 > Dono: lib-mobile. Itens para fazer a kmplib crescer. Priorizar o que serve a ≥2 apps.
 > Processo: skill `lib-evolution`. Detecção em massa: comando `/lib-audit`.
 
+### Registrado em 29/nov/2026 — origem: **CampoRaiz** (foto do monitoramento: riscar, circular, escrever) — entregue na 2.385.0
+
+- [x] **ENTREGUE na 2.385.0:** `kmplib-image-editor` — `PhotoEditor` (Riscar, Círculo, Seta, Texto com fundo, 4 cores, 2
+      espessuras, desfazer/refazer, limpar com confirmação, pinça) com JPEG achatado na resolução original.
+- [ ] Guardar a ORIGINAL junto da editada ("Ver original" na revisão) — decisão do fundador pendente (estudo §2).
+- [ ] Editar de novo pela miniatura antes de enviar (exige guardar as marcas, não só o JPEG) — quando um app pedir.
+- [ ] Mover/apagar uma marca específica (hoje só desfazer) e borracha — quando um app pedir.
+- [ ] Par web (`@codecacto/weblib`) para o agrônomo marcar na revisão — só se pedirem.
+
 ### Registrado em 27/nov/2026 — origem: **Mais que atleta** (relatório mensal do professor, fotos datadas) — entregue na 2.383.0
 
 - [x] **ENTREGUE na 2.383.0:** `PickedImage.takenAt: PhotoTakenAt?` (+ `PickedAttachment.Photo.takenAt`) — data da captura lida

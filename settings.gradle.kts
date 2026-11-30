@@ -105,6 +105,10 @@ project(":kmplib-map").projectDir = file("map")
 include(":kmplib-camera")
 project(":kmplib-camera").projectDir = file("camera")
 
+// 2.385.0 — editor de foto (riscar, círculo, seta, texto; JPEG achatado na resolução original).
+include(":kmplib-image-editor")
+project(":kmplib-image-editor").projectDir = file("image-editor")
+
 include(":kmplib-pdf")
 project(":kmplib-pdf").projectDir = file("pdf")
 

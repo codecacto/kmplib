@@ -1,0 +1,130 @@
+package br.com.codecacto.kmplib.imageeditor
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+
+/**
+ * O estado do [PhotoEditor]: o [model] (marcas, histórico, ferramenta, cor, espessura) e o [viewport] (pinça).
+ * Fica de fora do editor para quem chama poder ler `model.hasMarks` ou começar com outra ferramenta/cor.
+ *
+ * Toda operação delega ao [PhotoEditorModel] puro — é ele que o teste cobre.
+ */
+@Stable
+class PhotoEditorState(initial: PhotoEditorModel = PhotoEditorModel()) {
+    var model: PhotoEditorModel by mutableStateOf(initial)
+        private set
+
+    var viewport: PhotoEditorViewport by mutableStateOf(PhotoEditorViewport(0f, 0f, 0f, 0f))
+        private set
+
+    val hasMarks: Boolean get() = model.hasMarks
+
+    fun selectTool(tool: PhotoEditorTool) { model = model.selectTool(tool) }
+    fun selectColor(color: PhotoEditorColor) { model = model.selectColor(color) }
+    fun selectWidth(width: PhotoEditorStrokeWidth) { model = model.selectWidth(width) }
+    fun beginStroke(at: MarkPoint) { model = model.beginStroke(at) }
+    fun extendStroke(to: MarkPoint) { model = model.extendStroke(to) }
+    fun endStroke() { model = model.endStroke() }
+    fun cancelStroke() { model = model.cancelStroke() }
+    fun tapAt(at: MarkPoint) { model = model.tapAt(at) }
+    fun confirmText(text: String) { model = model.confirmText(text) }
+    fun cancelText() { model = model.cancelText() }
+    fun undo() { model = model.undo() }
+    fun redo() { model = model.redo() }
+    fun clear() { model = model.clear() }
+
+    /** A área de desenho ou a foto mudou de tamanho (abriu, girou a tela). */
+    fun onLayout(canvasWidth: Float, canvasHeight: Float, imageWidth: Float, imageHeight: Float) {
+        val v = viewport
+        viewport = if (v.imageWidth != imageWidth || v.imageHeight != imageHeight) {
+            PhotoEditorViewport(canvasWidth, canvasHeight, imageWidth, imageHeight)
+        } else {
+            v.resized(canvasWidth, canvasHeight)
+        }
+    }
+
+    /** Pinça/arrasto com dois dedos. */
+    fun transform(zoomChange: Float, centroidX: Float, centroidY: Float, panX: Float, panY: Float) {
+        viewport = viewport.transformed(zoomChange, centroidX, centroidY, panX, panY)
+    }
+
+    fun resetZoom() { viewport = viewport.reset() }
+
+    companion object {
+        /**
+         * Guarda as marcas, a ferramenta, a cor e a espessura (girar a tela, processo recriado). O histórico de
+         * desfazer não viaja: depois de recriar, o desfazer recomeça das marcas que estão na foto.
+         */
+        val Saver: Saver<PhotoEditorState, Any> = listSaver(
+            save = { s -> listOf(s.model.tool.ordinal, s.model.color.ordinal, s.model.width.ordinal, encodeMarks(s.model.marks)) },
+            restore = { l ->
+                PhotoEditorState(
+                    PhotoEditorModel(
+                        marks = decodeMarks(l[3] as List<*>),
+                        tool = PhotoEditorTool.entries[l[0] as Int],
+                        color = PhotoEditorColor.entries[l[1] as Int],
+                        width = PhotoEditorStrokeWidth.entries[l[2] as Int],
+                    ),
+                )
+            },
+        )
+    }
+}
+
+/** Um [PhotoEditorState] que sobrevive a girar a tela. */
+@Composable
+fun rememberPhotoEditorState(
+    initialTool: PhotoEditorTool = PhotoEditorTool.DRAW,
+    initialColor: PhotoEditorColor = PhotoEditorColor.RED,
+    initialWidth: PhotoEditorStrokeWidth = PhotoEditorStrokeWidth.THICK,
+): PhotoEditorState = rememberSaveable(saver = PhotoEditorState.Saver) {
+    PhotoEditorState(PhotoEditorModel(tool = initialTool, color = initialColor, width = initialWidth))
+}
+
+// Formato salvável (só tipos que o Bundle aceita): cada marca é uma lista [tipo, cor, espessura, …].
+private const val TIPO_LIVRE = 0
+private const val TIPO_CIRCULO = 1
+private const val TIPO_SETA = 2
+private const val TIPO_TEXTO = 3
+
+internal fun encodeMarks(marks: List<PhotoMark>): List<List<Any>> = marks.map { m ->
+    val base = listOf<Any>(m.color.ordinal, m.width.ordinal)
+    when (m) {
+        is PhotoMark.Freehand -> listOf<Any>(TIPO_LIVRE) + base + m.points.flatMap { listOf(it.x, it.y) }
+        is PhotoMark.Circle -> listOf<Any>(TIPO_CIRCULO) + base + listOf(m.start.x, m.start.y, m.end.x, m.end.y)
+        is PhotoMark.Arrow -> listOf<Any>(TIPO_SETA) + base + listOf(m.start.x, m.start.y, m.end.x, m.end.y)
+        is PhotoMark.Text -> listOf<Any>(TIPO_TEXTO) + base + listOf(m.center.x, m.center.y, m.text)
+    }
+}
+
+internal fun decodeMarks(raw: List<*>): List<PhotoMark> = raw.mapNotNull { item ->
+    val l = item as? List<*> ?: return@mapNotNull null
+    val tipo = l.getOrNull(0) as? Int ?: return@mapNotNull null
+    val cor = PhotoEditorColor.entries.getOrNull(l.getOrNull(1) as? Int ?: -1) ?: return@mapNotNull null
+    val espessura = PhotoEditorStrokeWidth.entries.getOrNull(l.getOrNull(2) as? Int ?: -1) ?: return@mapNotNull null
+    val resto = l.drop(3)
+    fun f(i: Int): Float? = resto.getOrNull(i) as? Float
+    when (tipo) {
+        TIPO_LIVRE -> {
+            val nums = resto.mapNotNull { it as? Float }
+            if (nums.size < 2) null else PhotoMark.Freehand(nums.chunked(2).filter { it.size == 2 }.map { MarkPoint(it[0], it[1]) }, cor, espessura)
+        }
+        TIPO_CIRCULO, TIPO_SETA -> {
+            val a = MarkPoint(f(0) ?: return@mapNotNull null, f(1) ?: return@mapNotNull null)
+            val b = MarkPoint(f(2) ?: return@mapNotNull null, f(3) ?: return@mapNotNull null)
+            if (tipo == TIPO_CIRCULO) PhotoMark.Circle(a, b, cor, espessura) else PhotoMark.Arrow(a, b, cor, espessura)
+        }
+        TIPO_TEXTO -> {
+            val c = MarkPoint(f(0) ?: return@mapNotNull null, f(1) ?: return@mapNotNull null)
+            val t = resto.getOrNull(2) as? String ?: return@mapNotNull null
+            PhotoMark.Text(c, t, cor, espessura)
+        }
+        else -> null
+    }
+}

@@ -5,6 +5,37 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.385.0 — editor de foto: riscar, círculo, seta, texto (`kmplib-image-editor`)
+
+**Aditivo. Não é aviso.** Pedido do CampoRaiz (29/nov/2026: "tirei a foto, quero riscar, escrever, circular"); serve a
+qualquer app que fotografa para laudo, vistoria ou relato. Estudo: `8-Sistemas-Portal-App/Raiz/docs/estudos/
+video-e-edicao-de-foto-2026-11-28.md` §2.
+
+- Artefato novo **`kmplib-image-editor`** (pacote `br.com.codecacto.kmplib.imageeditor`, no umbrella). Compose
+  Multiplatform puro (Canvas), igual no Android e no iOS, sem biblioteca de terceiros.
+- **`PhotoEditor(source: PhotoEditorSource | imageBytes: ByteArray, onSave: (ByteArray) -> Unit, onSkip: () -> Unit,
+  modifier, state = rememberPhotoEditorState(), texts = rememberPhotoEditorTexts(), maxOutputDimension = 4096,
+  jpegQuality = 90, onError: (PhotoEditorError) -> Unit)`** — tela cheia: Pular · Desfazer · Refazer · Limpar tudo
+  (com confirmação; também se desfaz) · Salvar em cima; Riscar / Círculo / Seta / Texto (64 dp), 4 cores (vermelho,
+  amarelo, branco, preto) e 2 espessuras (56 dp) embaixo — botões grandes para sol e luva. Um dedo desenha; dois dedos
+  ampliam (até 5×) e arrastam. Texto: toca no ponto, digita (`AppInputDialog`), sai com fundo que contrasta com a cor.
+  Voltar do sistema = Pular, perguntando antes se há marcas (`UnsavedChangesGuard`).
+- **Salvar** desenha a foto de novo na resolução ORIGINAL (até `maxOutputDimension`) com as marcas gravadas e entrega
+  JPEG (`renderEditedPhotoJpeg`, sobre o `renderDrawingToImageBitmap`); sem marca, devolve os bytes originais sem
+  recomprimir. Marcas em coordenadas normalizadas (0..1) e espessura/letra em fração do menor lado: a foto salva sai
+  igual ao que se viu, em qualquer resolução.
+- Estado puro e testável: `PhotoEditorModel` (marcas, histórico por fotografia da lista, rascunho, texto pendente),
+  `PhotoEditorState` (+ `Saver`: marcas, ferramenta, cor e espessura sobrevivem a girar a tela), `PhotoEditorViewport`
+  (toque → ponto da imagem, pinça que mantém o ponto sob os dedos, arrasto travado na borda), `PhotoMark`
+  (`Freehand`/`Circle`/`Arrow`/`Text`), `PhotoEditorTool`, `PhotoEditorColor`, `PhotoEditorStrokeWidth`, `MarkPoint`,
+  `DrawScope.drawPhotoMarks` (a mesma função na tela e no JPEG).
+- Plataforma (expect/actual, internos): decodificar EM PÉ — Android `BitmapFactory` (com `inSampleSize`) +
+  `ExifInterface`; iOS pelo mesmo ImageIO do seletor de foto (`toPickedImage`, HEIC incluso) + Skia — e JPEG (Android
+  `Bitmap.compress`, iOS Skia `encodeToData`).
+- Textos nos 4 idiomas no `kmplib-ui` (`kmplib_photo_editor_*`, seguem o `KmpLibLocales`); ids `editor-foto-*`
+  (`PhotoEditorTestTags`).
+- Testes: `PhotoEditorModelTest`, `PhotoEditorViewportAndStateTest`.
+
 ## 2.384.0 — conformidade jurídica: identificação do fornecedor no Sobre e tela de licenças de código aberto (`kmplib-licenses`)
 
 **Aditivo. Não é aviso** (nada deixa de funcionar; é obrigação legal que passa a ser cumprida no próximo bump).
