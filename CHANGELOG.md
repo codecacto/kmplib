@@ -5,6 +5,49 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.387.0 — imagem não aceita AVISA sempre: motivo com o número, frase no campo, nunca calado
+
+**Aditivo na API. Não é aviso** (o que muda de comportamento é passar a falar onde antes calava). Padrão da fábrica
+(fundador, 30/nov/2026): todo campo de imagem (logo, capa, foto de perfil, anexo de imagem) avisa quando a imagem não é
+aceita — grande demais (dizendo o limite), tipo não aceito, dimensão mínima, câmera negada, falha no envio — com a frase
+visível no próprio campo/folha. Caso: no FotuNex uma logo grande foi recusada e a tela não disse nada.
+
+- **`ImageRejection`** (`ui.components`, novo): `TooLarge(sizeBytes, maxBytes)`, `UnsupportedType(mimeType,
+  acceptedMimeTypes)`, `TooSmall(w, h, minW, minH)`, `Unreadable`, `CameraPermissionDenied`, `CameraUnavailable`,
+  `UploadFailed(serverMessage)` — o motivo com os números que a frase precisa.
+- **`ImageRules(maxFileBytes = 10 MiB, acceptedMimeTypes = ["image/*"], minWidthPx = 0, minHeightPx = 0)`** +
+  `validatePickedImage(image, rules, maxDimension)` (o mínimo efetivo nunca passa do `maxDimension`; a máxima é garantida
+  REDUZINDO, nunca recusando) e `mimeTypeAccepted(mime, aceitos)` (curinga; tipo desconhecido passa).
+- **Frases nos 4 idiomas** (compose-resources `kmplib_image_rejection_*`): `rememberImageRejectionTexts()`,
+  `imageRejectionMessage(rejection[, texts])`, `formatImageBytes` ("10 MB", decimal da região), `imageFormatLabels`
+  ("JPG, PNG ou HEIC"), `joinWithOr`.
+- **Onde aparece:** `ImageFieldMessage(rejection | text)` = a frase embaixo do campo (cor de erro, ícone, região viva,
+  id `imagem-erro`); `rememberImageFieldFeedback()` → `ImageFieldFeedbackState` (`show`/`clear`/`rejection`) para ligar o
+  `onRejected` do seletor ao campo.
+- **Envio:** `imageUploadRejection(httpStatus, serverCode, serverMessage, maxBytes)` (413/`*_TOO_LARGE` → `TooLarge`;
+  415/`UNSUPPORTED`/`*TYPE_INVALID` → `UnsupportedType`; resto → `UploadFailed` com a frase do servidor) e
+  `DomainResult.Error.toImageUploadRejection(fallbackMaxBytes)` (limite de `details.maxBytes`/`limitBytes`/`maxSizeBytes`).
+  Mapas: `ImagePickerError.toImageRejection()`, `AttachmentPickerError.toImageRejection(maxBytes)`,
+  `FilePickResult.toImageRejection()`.
+- **`rememberImagePickerLauncher` / `rememberMultiImagePickerLauncher`**: `rules` e `onRejected` novos (no fim);
+  `onError` passou a `((ImagePickerError) -> Unit)? = null`. **Sem `onRejected` e sem `onError`, a lib mostra a frase
+  num diálogo** (`imagem-recusada`) — antes o default `onError = {}` era silêncio (inclusive na sobrecarga legada
+  `rememberImagePickerLauncher(onImageSelected)`). Com `onError`, ele recebe o que tem par no enum; o resto (tamanho,
+  medida) vai ao diálogo. Na seleção múltipla, a recusada sai da lista e as outras são entregues. As funções de
+  plataforma viraram `internal` (`rememberPlatform*`); a assinatura pública ficou em `commonMain`.
+- **`rememberAttachmentPicker`**: `imageRules`, `maxFileBytes` (default `DEFAULT_MAX_FILE_BYTES` = 25 MiB, o mesmo do
+  `readForUpload`) e `onRejected` novos (no fim). Foto de câmera/galeria/"Arquivo" passa pelas `imageRules`; o "Arquivo"
+  de só-foto confere TIPO antes de ler (PDF com nome de foto → `UnsupportedType`, antes "ilegível") e o tamanho informado
+  (`TooLarge` com tamanho e limite); arquivo entregue como está é recusado se o tipo estiver fora do `accept` (provedor que
+  ignora o filtro) ou o tamanho informado passar de `maxFileBytes`. Com `onRejected`, `onError` não é chamado; sem ele,
+  `onError` recebe o que tem par (`UnsupportedType` → `IMAGE_UNREADABLE`, como antes) e o resto vai ao diálogo.
+  ⚠️ Comportamento novo: app que lia anexo com `readForUpload` acima de 25 MiB deve passar `maxFileBytes` igual.
+- **`PhotoStrip`**: `rejection: ImageRejection?` (recusa da escolha) e `PhotoStripItem.errorMessage` (por que o envio
+  falhou). A frase aparece embaixo da faixa; foto `failed` sem frase própria mostra a padrão ("Não foi possível enviar a
+  foto. Toque nela para tentar de novo.") — o ícone de recarregar sozinho não dizia nada. A raiz virou `Column`.
+- O `FormRunner` (campo de anexo) já mostrava a recusa no campo e continua igual; a `GuidedCamera` já mostra os estados.
+- Teste: `ImageRejectionTest` (regras, mapas, envio, frases, roteador).
+
 ## 2.386.0 — atualização automática do app desktop Windows por MSI (`kmplib-desktop-update`) + `onUpdate` nos gates
 
 **Aditivo. Não é aviso.** Pedido do StatusHub (30/nov/2026: o app do PC tem de se atualizar sozinho). Estudo e

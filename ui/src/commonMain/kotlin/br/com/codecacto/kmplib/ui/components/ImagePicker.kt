@@ -1,6 +1,12 @@
 package br.com.codecacto.kmplib.ui.components
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 
 /**
  * De onde a foto pode vir.
@@ -266,15 +272,86 @@ enum class ImagePickerError {
  * `FileProvider` (authority `${applicationId}.fileprovider`) já vem do `kmplib-platform` — **não
  * redeclarar**, dois `FILE_PROVIDER_PATHS` na mesma authority param o merge. Com
  * [ImagePickerSource.GALLERY_ONLY] não é preciso nada.
+ *
+ * ## Imagem não aceita — nunca calado (2.387.0)
+ * [rules] confere a foto entregue (default: até [IMAGE_DEFAULT_MAX_FILE_BYTES]; medida mínima só
+ * se o lugar pedir — ver [ImageRules]). Cada recusa vai para **um** lugar:
+ * [onRejected] (o motivo com os números — ponha em [ImageFieldMessage] embaixo do campo) →
+ * senão [onError] (só os motivos que têm par em [ImagePickerError]) → senão **a lib mostra a frase
+ * num diálogo** (id `imagem-recusada`). Antes, sem `onError`, a recusa era silêncio.
+ * ```kotlin
+ * val aviso = rememberImageFieldFeedback()
+ * val capa = rememberImagePickerLauncher(
+ *     source = ImagePickerSource.GALLERY_ONLY,
+ *     onImagePicked = { aviso.clear(); vm.enviarCapa(it) },
+ *     rules = ImageRules(minWidthPx = 800, minHeightPx = 400),
+ *     onRejected = aviso::show,
+ * )
+ * ImageFieldMessage(aviso.rejection)
+ * ```
  */
 @Composable
-expect fun rememberImagePickerLauncher(
+fun rememberImagePickerLauncher(
     source: ImagePickerSource = ImagePickerSource.GALLERY_AND_CAMERA,
     onImagePicked: (PickedImage) -> Unit,
-    onError: (ImagePickerError) -> Unit = {},
+    onError: ((ImagePickerError) -> Unit)? = null,
     maxDimension: Int = PICKED_IMAGE_MAX_DIMENSION,
     jpegQuality: Int = PICKED_IMAGE_JPEG_QUALITY,
+    rules: ImageRules = ImageRules(),
+    onRejected: ((ImageRejection) -> Unit)? = null,
+): ImagePickerLauncher {
+    val entregar by rememberUpdatedState(onImagePicked)
+    val recusa = rememberImageRejectionRouter(onRejected, onError?.let { erro -> { r: ImageRejection -> r.toImagePickerErrorOrNull()?.let(erro) } })
+    val regras by rememberUpdatedState(rules)
+    val teto by rememberUpdatedState(maxDimension)
+    val aoEscolher: (PickedImage) -> Unit = remember {
+        { foto -> validatePickedImage(foto, regras, teto)?.let(recusa::reject) ?: entregar(foto) }
+    }
+    val aoFalhar: (ImagePickerError) -> Unit = remember { { erro -> recusa.reject(erro.toImageRejection()) } }
+    return rememberPlatformImagePickerLauncher(source, aoEscolher, aoFalhar, maxDimension, jpegQuality)
+}
+
+@Composable
+internal expect fun rememberPlatformImagePickerLauncher(
+    source: ImagePickerSource,
+    onImagePicked: (PickedImage) -> Unit,
+    onError: (ImagePickerError) -> Unit,
+    maxDimension: Int,
+    jpegQuality: Int,
 ): ImagePickerLauncher
+
+/**
+ * Para onde vai um motivo de recusa (2.387.0) — a regra do "nunca calado", num lugar só:
+ * 1. [onRejected] dado → ele recebe tudo;
+ * 2. senão, o ouvinte antigo ([legacy]) recebe o que tem par no enum dele;
+ * 3. o que sobrou (sem ouvinte, ou motivo sem par) → o diálogo da lib ([ImageRejectionDialog]).
+ */
+@Stable
+internal class ImageRejectionRouter internal constructor() {
+    internal var onRejected: ((ImageRejection) -> Unit)? = null
+    /** Devolve `true` se entregou ao ouvinte antigo. */
+    internal var legacy: ((ImageRejection) -> Boolean)? = null
+    internal var pending: ImageRejection? by mutableStateOf(null)
+
+    fun reject(rejection: ImageRejection) {
+        onRejected?.let { it(rejection); return }
+        if (legacy?.invoke(rejection) == true) return
+        pending = rejection
+    }
+}
+
+/** Cria o roteador e desenha o diálogo da lib quando há motivo sem dono. */
+@Composable
+internal fun rememberImageRejectionRouter(
+    onRejected: ((ImageRejection) -> Unit)?,
+    legacy: ((ImageRejection) -> Any?)?,
+): ImageRejectionRouter {
+    val router = remember { ImageRejectionRouter() }
+    router.onRejected = onRejected
+    router.legacy = legacy?.let { ouvir -> { r: ImageRejection -> ouvir(r) != null } }
+    ImageRejectionDialog(router.pending) { router.pending = null }
+    return router
+}
 
 // =================================================================================================
 // Legado — a API que devolve só os bytes. Continua funcionando; não use em código novo.
@@ -321,7 +398,8 @@ fun rememberImagePickerLauncher(
 ): ImagePickerLauncher = rememberImagePickerLauncher(
     source = ImagePickerSource.GALLERY_AND_CAMERA,
     onImagePicked = { foto -> onImageSelected(foto.bytes) },
-    onError = {},
+    // Sem ouvinte: a lib mostra o motivo (2.387.0) — antes era silêncio.
+    onError = null,
 )
 
 // =================================================================================================
@@ -379,12 +457,42 @@ expect class MultiImagePickerLauncher {
  * @param onError por que ao menos uma foto não veio — NUNCA silêncio na tela.
  * @param maxDimension teto do maior lado (2.278.0) — mesmas regras do [rememberImagePickerLauncher].
  * @param jpegQuality qualidade do JPEG, 1..100 (2.278.0).
+ * @param rules (2.387.0) o que cada foto precisa cumprir — a recusada sai da lista, as outras vão.
+ * @param onRejected (2.387.0) o motivo da primeira recusada; sem ele e sem [onError], a lib mostra
+ *   a frase num diálogo — mesma regra do [rememberImagePickerLauncher].
  */
 @Composable
-expect fun rememberMultiImagePickerLauncher(
+fun rememberMultiImagePickerLauncher(
     selectionLimit: Int = MULTI_IMAGE_PICKER_DEFAULT_LIMIT,
     onImagesPicked: (List<PickedImage>) -> Unit,
-    onError: (ImagePickerError) -> Unit = {},
+    onError: ((ImagePickerError) -> Unit)? = null,
     maxDimension: Int = PICKED_IMAGE_MAX_DIMENSION,
     jpegQuality: Int = PICKED_IMAGE_JPEG_QUALITY,
+    rules: ImageRules = ImageRules(),
+    onRejected: ((ImageRejection) -> Unit)? = null,
+): MultiImagePickerLauncher {
+    val entregar by rememberUpdatedState(onImagesPicked)
+    val recusa = rememberImageRejectionRouter(onRejected, onError?.let { erro -> { r: ImageRejection -> r.toImagePickerErrorOrNull()?.let(erro) } })
+    val regras by rememberUpdatedState(rules)
+    val teto by rememberUpdatedState(maxDimension)
+    val aoEscolher: (List<PickedImage>) -> Unit = remember {
+        { fotos ->
+            // Uma recusada não derruba as outras: entrega as aceitas e avisa UMA vez (a primeira).
+            val motivos = fotos.map { validatePickedImage(it, regras, teto) }
+            val aceitas = fotos.filterIndexed { i, _ -> motivos[i] == null }
+            if (aceitas.isNotEmpty()) entregar(aceitas)
+            motivos.firstOrNull { it != null }?.let(recusa::reject)
+        }
+    }
+    val aoFalhar: (ImagePickerError) -> Unit = remember { { erro -> recusa.reject(erro.toImageRejection()) } }
+    return rememberPlatformMultiImagePickerLauncher(selectionLimit, aoEscolher, aoFalhar, maxDimension, jpegQuality)
+}
+
+@Composable
+internal expect fun rememberPlatformMultiImagePickerLauncher(
+    selectionLimit: Int,
+    onImagesPicked: (List<PickedImage>) -> Unit,
+    onError: (ImagePickerError) -> Unit,
+    maxDimension: Int,
+    jpegQuality: Int,
 ): MultiImagePickerLauncher

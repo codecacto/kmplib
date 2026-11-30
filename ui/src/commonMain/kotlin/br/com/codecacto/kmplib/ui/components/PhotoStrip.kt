@@ -67,6 +67,9 @@ import coil3.compose.AsyncImage
  * @param source de onde vem a imagem, quando não é uma URL pública. Vence [url].
  * @param uploadingOverride força o estado "subindo" com uma imagem já visível (a prévia local);
  *   `null` = deduzir (sem imagem e sem falha → subindo).
+ * @param errorMessage (2.387.0) por que o envio desta foto falhou — a frase do servidor ou
+ *   `imageRejectionMessage(imageUploadRejection(…))`. Aparece embaixo da faixa; sem ela, com
+ *   [failed], a lib diz a frase padrão ("Não foi possível enviar a foto…"). Nunca calado.
  */
 data class PhotoStripItem(
     val id: String,
@@ -74,6 +77,7 @@ data class PhotoStripItem(
     val failed: Boolean = false,
     val source: PhotoSource? = null,
     val uploadingOverride: Boolean? = null,
+    val errorMessage: String? = null,
 ) {
     /** A imagem a desenhar: [source], ou [url] como fonte pública. `null` = ainda não há imagem. */
     val imageSource: PhotoSource? get() = source ?: url?.let { PhotoSource.Url(it) }
@@ -87,7 +91,7 @@ data class PhotoStripItem(
     /** Sem query da URL (assinatura de URL pré-assinada) — ver `redactMediaUrl`. */
     override fun toString(): String =
         "PhotoStripItem(id=$id, url=${url?.let(::redactMediaUrl)}, failed=$failed, source=$source, " +
-            "uploadingOverride=$uploadingOverride)"
+            "uploadingOverride=$uploadingOverride, errorMessage=${errorMessage != null})"
 }
 
 /**
@@ -138,6 +142,15 @@ data class PhotoStripItem(
  * @param onRetry toque numa miniatura que falhou. `null` = sem nova tentativa; resta remover.
  * @param canAdd o quadradinho de adicionar aparece. `false` esconde só ele — as fotos continuam.
  * @param itemSize o lado do quadrado, igual para a miniatura e para o "+".
+ * @param rejection (2.387.0) a última foto recusada na ESCOLHA (grande demais, tipo, medida,
+ *   câmera negada) — a frase aparece embaixo da faixa ([ImageFieldMessage]). Ligue ao `onRejected`
+ *   do seletor com [rememberImageFieldFeedback].
+ *
+ * ## A frase fica embaixo da faixa (2.387.0)
+ * Recusa na escolha ([rejection]) ou envio que falhou ([PhotoStripItem.failed]) aparece em texto,
+ * embaixo da faixa, com a cor de erro e anúncio ao leitor de tela — o ícone de recarregar sozinho
+ * não diz o que houve. Prioridade: a recusa da escolha (é a ação que a pessoa acabou de fazer);
+ * senão a primeira foto que falhou ([PhotoStripItem.errorMessage] ou a frase padrão).
  */
 @Composable
 fun PhotoStrip(
@@ -153,135 +166,146 @@ fun PhotoStrip(
     coverLabel: String = kmpStringResource(Res.string.kmplib_photo_cover),
     removeLabel: String = kmpStringResource(Res.string.kmplib_photo_remove),
     retryLabel: String = kmpStringResource(Res.string.kmplib_try_again_short),
+    rejection: ImageRejection? = null,
 ) {
     val scheme = MaterialTheme.colorScheme
     val canto = RoundedCornerShape(12.dp)
+    val textos = rememberImageRejectionTexts()
+    val falhou = items.firstOrNull { it.failed }
+    val frase = when {
+        rejection != null -> imageRejectionMessage(rejection, textos)
+        falhou != null -> falhou.errorMessage?.takeIf { it.isNotBlank() }
+            ?: if (onRetry != null) textos.uploadFailedRetry else textos.uploadFailed
+        else -> null
+    }
 
-    LazyRow(
-        modifier = modifier,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        // ⚠️ Padding SIMÉTRICO, e não só à direita: a faixa tem borda e selo encostados na quina,
-        // e um padding de um lado só recorta o outro. É a mesma armadilha do `overflow-y-auto` na
-        // web (constituição, §"armadilhas de web").
-        contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
-    ) {
-        if (canAdd) {
-            // `key` fixa, e FORA do `items`: é ela que mantém o quadradinho do "+" no lugar quando
-            // a lista de fotos muda inteira.
-            item(key = "kmplib-photo-strip-add") {
-                Column(
+    Column(modifier = modifier) {
+        LazyRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            // ⚠️ Padding SIMÉTRICO, e não só à direita: a faixa tem borda e selo encostados na quina,
+            // e um padding de um lado só recorta o outro. É a mesma armadilha do `overflow-y-auto` na
+            // web (constituição, §"armadilhas de web").
+            contentPadding = PaddingValues(horizontal = 2.dp, vertical = 2.dp),
+        ) {
+            if (canAdd) {
+                // `key` fixa, e FORA do `items`: é ela que mantém o quadradinho do "+" no lugar quando
+                // a lista de fotos muda inteira.
+                item(key = "kmplib-photo-strip-add") {
+                    Column(
+                        modifier = Modifier
+                            .size(itemSize)
+                            .clip(canto)
+                            .background(scheme.surfaceVariant.copy(alpha = 0.4f))
+                            .border(1.dp, scheme.outlineVariant, canto)
+                            .clickable(onClick = onAdd)
+                            .semantics { contentDescription = addLabel },
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center,
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Add,
+                            contentDescription = null,
+                            tint = scheme.primary,
+                            modifier = Modifier.size(28.dp),
+                        )
+                        Text(
+                            text = addLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp),
+                        )
+                    }
+                }
+            }
+
+            items(items, key = { it.id }) { foto ->
+                val ehCapa = foto.id == items.firstOrNull()?.id && foto.ready
+                Box(
                     modifier = Modifier
                         .size(itemSize)
                         .clip(canto)
                         .background(scheme.surfaceVariant.copy(alpha = 0.4f))
-                        .border(1.dp, scheme.outlineVariant, canto)
-                        .clickable(onClick = onAdd)
-                        .semantics { contentDescription = addLabel },
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center,
+                        .border(
+                            width = if (ehCapa) 2.dp else 1.dp,
+                            color = if (ehCapa) scheme.primary else scheme.outlineVariant,
+                            shape = canto,
+                        )
+                        .then(
+                            when {
+                                foto.failed && onRetry != null ->
+                                    Modifier.clickable { onRetry(foto) }
+                                        .semantics { contentDescription = retryLabel }
+                                foto.ready && onMakeCover != null ->
+                                    Modifier.clickable { onMakeCover(foto) }
+                                        .semantics { contentDescription = coverLabel }
+                                else -> Modifier
+                            },
+                        ),
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Add,
-                        contentDescription = null,
-                        tint = scheme.primary,
-                        modifier = Modifier.size(28.dp),
-                    )
-                    Text(
-                        text = addLabel,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = scheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(top = 4.dp, start = 4.dp, end = 4.dp),
-                    )
-                }
-            }
-        }
+                    val fonte = foto.imageSource
+                    var imagemFalhou by remember(fonte) { mutableStateOf(false) }
+                    if (fonte != null && !foto.failed) {
+                        AsyncImage(
+                            model = rememberPhotoSourceRequest(fonte),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            onError = { imagemFalhou = true },
+                            onSuccess = { imagemFalhou = false },
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    when {
+                        // Falha de upload OU de carregamento: a marca é a mesma, e sem ela a miniatura
+                        // de uma foto privada que não carregou seria um quadrado cinza sem explicação.
+                        foto.failed || imagemFalhou -> Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = null,
+                            tint = scheme.error,
+                            modifier = Modifier.align(Alignment.Center).size(24.dp),
+                        )
 
-        items(items, key = { it.id }) { foto ->
-            val ehCapa = foto.id == items.firstOrNull()?.id && foto.ready
-            Box(
-                modifier = Modifier
-                    .size(itemSize)
-                    .clip(canto)
-                    .background(scheme.surfaceVariant.copy(alpha = 0.4f))
-                    .border(
-                        width = if (ehCapa) 2.dp else 1.dp,
-                        color = if (ehCapa) scheme.primary else scheme.outlineVariant,
-                        shape = canto,
-                    )
-                    .then(
-                        when {
-                            foto.failed && onRetry != null ->
-                                Modifier.clickable { onRetry(foto) }
-                                    .semantics { contentDescription = retryLabel }
-                            foto.ready && onMakeCover != null ->
-                                Modifier.clickable { onMakeCover(foto) }
-                                    .semantics { contentDescription = coverLabel }
-                            else -> Modifier
-                        },
-                    ),
-            ) {
-                val fonte = foto.imageSource
-                var imagemFalhou by remember(fonte) { mutableStateOf(false) }
-                if (fonte != null && !foto.failed) {
-                    AsyncImage(
-                        model = rememberPhotoSourceRequest(fonte),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        onError = { imagemFalhou = true },
-                        onSuccess = { imagemFalhou = false },
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                when {
-                    // Falha de upload OU de carregamento: a marca é a mesma, e sem ela a miniatura
-                    // de uma foto privada que não carregou seria um quadrado cinza sem explicação.
-                    foto.failed || imagemFalhou -> Icon(
-                        imageVector = Icons.Filled.Refresh,
-                        contentDescription = null,
-                        tint = scheme.error,
-                        modifier = Modifier.align(Alignment.Center).size(24.dp),
-                    )
+                        foto.uploading -> CircularProgressIndicator(
+                            modifier = Modifier.align(Alignment.Center).size(24.dp),
+                            strokeWidth = 2.dp,
+                            color = scheme.primary,
+                        )
+                    }
 
-                    foto.uploading -> CircularProgressIndicator(
-                        modifier = Modifier.align(Alignment.Center).size(24.dp),
-                        strokeWidth = 2.dp,
-                        color = scheme.primary,
-                    )
-                }
-
-                // O "x" existe inclusive durante o upload: uma foto escolhida por engano não
-                // precisa esperar o envio terminar para sair da frente.
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(4.dp)
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(scheme.scrim.copy(alpha = 0.55f))
-                        .clickable { onRemove(foto) }
-                        .semantics { contentDescription = removeLabel },
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = null,
-                        tint = scheme.inverseOnSurface,
-                        modifier = Modifier.align(Alignment.Center).size(14.dp),
-                    )
-                }
-
-                if (ehCapa) {
-                    Icon(
-                        imageVector = Icons.Filled.Star,
-                        contentDescription = coverLabel,
-                        tint = scheme.primary,
+                    // O "x" existe inclusive durante o upload: uma foto escolhida por engano não
+                    // precisa esperar o envio terminar para sair da frente.
+                    Box(
                         modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(6.dp)
-                            .size(16.dp),
-                    )
+                            .align(Alignment.TopEnd)
+                            .padding(4.dp)
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(scheme.scrim.copy(alpha = 0.55f))
+                            .clickable { onRemove(foto) }
+                            .semantics { contentDescription = removeLabel },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = null,
+                            tint = scheme.inverseOnSurface,
+                            modifier = Modifier.align(Alignment.Center).size(14.dp),
+                        )
+                    }
+
+                    if (ehCapa) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = coverLabel,
+                            tint = scheme.primary,
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(6.dp)
+                                .size(16.dp),
+                        )
+                    }
                 }
             }
         }
+        ImageFieldMessage(text = frase)
     }
 }

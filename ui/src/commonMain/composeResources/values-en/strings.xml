@@ -1008,4 +1008,17 @@
     <string name="kmplib_photo_editor_discard_confirm">Discard</string>
     <string name="kmplib_photo_editor_keep_editing">Keep editing</string>
     <string name="kmplib_photo_editor_color_group">Color</string>
+    <string name="kmplib_image_rejection_title">Image not accepted</string>
+    <string name="kmplib_image_rejection_too_large">The image is too large to upload.</string>
+    <string name="kmplib_image_rejection_too_large_limit">The image is too large. The limit is %1$s.</string>
+    <string name="kmplib_image_rejection_too_large_size_limit">The image is too large (%1$s). The limit is %2$s.</string>
+    <string name="kmplib_image_rejection_unsupported">This file type is not accepted. Choose an image.</string>
+    <string name="kmplib_image_rejection_unsupported_types">This file type is not accepted. Upload a %1$s image.</string>
+    <string name="kmplib_image_rejection_too_small">The image is too small (%1$s). The minimum is %2$s.</string>
+    <string name="kmplib_image_rejection_unreadable">This image could not be opened. Choose another one.</string>
+    <string name="kmplib_image_rejection_camera_denied">No permission to use the camera. Allow it in the device settings or choose from the gallery.</string>
+    <string name="kmplib_image_rejection_camera_unavailable">The camera did not open. Try again or choose from the gallery.</string>
+    <string name="kmplib_image_rejection_upload_failed">The image could not be uploaded. Try again.</string>
+    <string name="kmplib_image_rejection_upload_failed_retry">The photo could not be uploaded. Tap it to try again.</string>
+    <string name="kmplib_image_rejection_list_or">%1$s or %2$s</string>
 </resources>

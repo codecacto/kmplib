@@ -23,7 +23,7 @@ actual class ImagePickerLauncher(private val onLaunch: () -> Unit) {
 
 @OptIn(KmpLibPlatformInternalApi::class)
 @Composable
-actual fun rememberImagePickerLauncher(
+internal actual fun rememberPlatformImagePickerLauncher(
     source: ImagePickerSource,
     onImagePicked: (PickedImage) -> Unit,
     onError: (ImagePickerError) -> Unit,
@@ -53,7 +53,7 @@ actual class MultiImagePickerLauncher(private val onLaunch: () -> Unit) {
 
 @OptIn(KmpLibPlatformInternalApi::class)
 @Composable
-actual fun rememberMultiImagePickerLauncher(
+internal actual fun rememberPlatformMultiImagePickerLauncher(
     selectionLimit: Int,
     onImagesPicked: (List<PickedImage>) -> Unit,
     onError: (ImagePickerError) -> Unit,

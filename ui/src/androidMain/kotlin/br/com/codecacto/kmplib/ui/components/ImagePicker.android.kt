@@ -57,7 +57,7 @@ actual class ImagePickerLauncher(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-actual fun rememberImagePickerLauncher(
+internal actual fun rememberPlatformImagePickerLauncher(
     source: ImagePickerSource,
     onImagePicked: (PickedImage) -> Unit,
     onError: (ImagePickerError) -> Unit,

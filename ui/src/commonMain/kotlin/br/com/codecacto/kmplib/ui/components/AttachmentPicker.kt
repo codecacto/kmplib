@@ -324,6 +324,51 @@ internal fun FilePickResult.toAttachmentError(): AttachmentPickerError? = when (
 }
 
 /**
+ * O motivo de recusar, ANTES de ler, um arquivo que deveria virar foto: tipo fora de
+ * [ImageRules.acceptedMimeTypes] (ou que nem é imagem) e tamanho informado acima de [maxReadBytes].
+ * `null` = pode ler. Pura e testada.
+ */
+internal fun imageFileRejectionBeforeRead(
+    mimeType: String?,
+    sizeBytes: Long,
+    rules: ImageRules,
+    maxReadBytes: Long,
+): ImageRejection? {
+    val tipo = mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    val conhecido = tipo.isNotEmpty() && tipo != "application/octet-stream"
+    if (conhecido && (!tipo.startsWith("image/") || !mimeTypeAccepted(tipo, rules.acceptedMimeTypes))) {
+        return ImageRejection.UnsupportedType(tipo, rules.acceptedMimeTypes)
+    }
+    if (maxReadBytes > 0 && sizeBytes > maxReadBytes) return ImageRejection.TooLarge(sizeBytes, maxReadBytes)
+    return null
+}
+
+/**
+ * O arquivo foi lido e não decodificou: se o tipo não diz "imagem", o motivo é TIPO (ex.: um PDF
+ * com nome de foto); se diz, a imagem está ilegível. Pura e testada.
+ */
+internal fun undecodableImageRejection(mimeType: String?, rules: ImageRules): ImageRejection {
+    val tipo = mimeType?.substringBefore(';')?.trim()?.lowercase().orEmpty()
+    return if (tipo.startsWith("image/")) ImageRejection.Unreadable else ImageRejection.UnsupportedType(tipo.ifEmpty { null }, rules.acceptedMimeTypes)
+}
+
+/**
+ * O motivo de recusar um arquivo entregue como está: tipo fora dos aceitos ou tamanho informado
+ * acima de [maxBytes] (tamanho desconhecido passa — o [readForUpload] lê com teto). Pura e testada.
+ */
+internal fun fileAttachmentRejection(
+    mimeType: String?,
+    sizeBytes: Long,
+    acceptedMimeTypes: List<String>,
+    maxBytes: Long,
+): ImageRejection? {
+    if (!mimeTypeAccepted(mimeType, acceptedMimeTypes)) return ImageRejection.UnsupportedType(mimeType, acceptedMimeTypes)
+    val teto = if (maxBytes <= 0) DEFAULT_MAX_FILE_BYTES else maxBytes
+    if (sizeBytes > teto) return ImageRejection.TooLarge(sizeBytes, teto)
+    return null
+}
+
+/**
  * Teto de leitura do arquivo de IMAGEM em [AttachmentAcceptKind.IMAGES_ONLY] (40 MiB): uma foto
  * HEIC/JPEG de 48 MP fica bem abaixo disso; acima, é outra coisa que não uma foto de celular.
  */
@@ -451,6 +496,22 @@ class AttachmentPickerLauncher internal constructor(
  * @param maxDimension/jpegQuality o tratamento da foto, como no [rememberImagePickerLauncher].
  * @param maxImageFileBytes teto de leitura do "Arquivo" em [AttachmentAcceptKind.IMAGES_ONLY].
  * @param texts textos da folha; default nos 4 idiomas.
+ * @param imageRules (2.387.0) o que a FOTO entregue precisa cumprir — tamanho (default 10 MiB),
+ *   tipo de origem (default qualquer imagem) e medida mínima (default nenhuma). Ver [ImageRules].
+ * @param maxFileBytes (2.387.0) teto do arquivo entregue COMO ESTÁ ([PickedAttachment.File]),
+ *   conferido na escolha pelo tamanho que o provedor informa (default [DEFAULT_MAX_FILE_BYTES], o
+ *   mesmo do [readForUpload]); acima dele o arquivo não é entregue e a pessoa é avisada.
+ * @param onRejected (2.387.0) o motivo completo de cada recusa ([ImageRejection], com o limite) —
+ *   ponha em [ImageFieldMessage] embaixo do campo (ver [rememberImageFieldFeedback]). Com ele,
+ *   [onError] NÃO é chamado (um motivo, um aviso). Sem ele, [onError] recebe o que tem par em
+ *   [AttachmentPickerError] e **a lib mostra o resto num diálogo** (imagem pequena, tipo não aceito
+ *   fora de "só foto"): nenhuma recusa fica calada.
+ *
+ * ### Nunca calado (2.387.0, regra do fundador de 30/nov/2026)
+ * Toda recusa chega a alguém: [onRejected], [onError] ou o diálogo da lib (id `imagem-recusada`).
+ * Arquivo de tipo fora de [accept] (o provedor às vezes ignora o filtro) é recusado com
+ * [ImageRejection.UnsupportedType]; foto acima de [ImageRules.maxFileBytes] ou abaixo da medida
+ * mínima, com [ImageRejection.TooLarge]/[ImageRejection.TooSmall] — sempre com o número na frase.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -464,10 +525,16 @@ fun rememberAttachmentPicker(
     jpegQuality: Int = PICKED_IMAGE_JPEG_QUALITY,
     maxImageFileBytes: Long = ATTACHMENT_IMAGE_FILE_MAX_BYTES,
     texts: AttachmentPickerTexts = rememberAttachmentPickerTexts(accept),
+    imageRules: ImageRules = ImageRules(),
+    maxFileBytes: Long = DEFAULT_MAX_FILE_BYTES,
+    onRejected: ((ImageRejection) -> Unit)? = null,
 ): AttachmentPickerLauncher {
     val plan = remember(accept) { attachmentPickerPlan(accept) }
     val entregar by rememberUpdatedState(onPicked)
-    val falhar by rememberUpdatedState(onError)
+    val falharAntigo by rememberUpdatedState(onError)
+    val recusa = rememberImageRejectionRouter(onRejected) { r -> r.toAttachmentErrorOrNull()?.let { falharAntigo(it) } }
+    val regras by rememberUpdatedState(imageRules)
+    val tetoDoArquivo by rememberUpdatedState(maxFileBytes)
     val tetoArquivo by rememberUpdatedState(maxImageFileBytes)
     val tetoFoto by rememberUpdatedState(maxDimension)
     val qualidade by rememberUpdatedState(jpegQuality)
@@ -478,29 +545,36 @@ fun rememberAttachmentPicker(
 
     fun agora(): LocalDateTime = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
 
+    // Foto aceita vai; a recusada é avisada UMA vez por escolha (a primeira), sem custar as outras.
     fun entregarFotos(fotos: List<PickedImage>, origem: AttachmentSource) {
         if (fotos.isEmpty()) return
         val hora = agora()
-        entregar(fotos.mapIndexed { i, foto -> PickedAttachment.Photo(foto, origem, photoAttachmentFileName(hora, i + 1)) })
+        val motivos = fotos.map { validatePickedImage(it, regras, tetoFoto) }
+        val aceitas = fotos.indices.filter { motivos[it] == null }
+            .map { i -> PickedAttachment.Photo(fotos[i], origem, photoAttachmentFileName(hora, i + 1)) }
+        if (aceitas.isNotEmpty()) entregar(aceitas)
+        motivos.firstOrNull { it != null }?.let(recusa::reject)
     }
 
     val camera = rememberCameraPhotoLauncher(
         onImagePicked = { entregarFotos(listOf(it), AttachmentSource.CAMERA) },
-        onError = { falhar(it.toAttachmentError()) },
+        onError = { recusa.reject(it.toImageRejection()) },
         maxDimension = maxDimension,
         jpegQuality = jpegQuality,
     )
-    val galeriaUma = rememberImagePickerLauncher(
+    // As plataformas direto (e não o `rememberImagePickerLauncher` público): a regra e o aviso são
+    // DESTE seletor, com um roteador só — senão cada motivo poderia aparecer duas vezes.
+    val galeriaUma = rememberPlatformImagePickerLauncher(
         source = ImagePickerSource.GALLERY_ONLY,
         onImagePicked = { entregarFotos(listOf(it), AttachmentSource.GALLERY) },
-        onError = { falhar(it.toAttachmentError()) },
+        onError = { recusa.reject(it.toImageRejection()) },
         maxDimension = maxDimension,
         jpegQuality = jpegQuality,
     )
-    val galeriaVarias = rememberMultiImagePickerLauncher(
+    val galeriaVarias = rememberPlatformMultiImagePickerLauncher(
         selectionLimit = selectionLimit,
         onImagesPicked = { entregarFotos(it, AttachmentSource.GALLERY) },
-        onError = { falhar(it.toAttachmentError()) },
+        onError = { recusa.reject(it.toImageRejection()) },
         maxDimension = maxDimension,
         jpegQuality = jpegQuality,
     )
@@ -510,37 +584,40 @@ fun rememberAttachmentPicker(
         val teto = tetoArquivo
         val dimensao = tetoFoto
         val q = qualidade
+        val regrasAgora = regras
         escopo.launch {
             val hora = agora()
             val fotos = ArrayList<PickedAttachment.Photo>(arquivos.size)
-            var primeiroErro: AttachmentPickerError? = null
+            var primeiroMotivo: ImageRejection? = null
             arquivos.forEachIndexed { i, arquivo ->
-                val erro: AttachmentPickerError? = try {
-                    when (val lido = arquivo.read(teto)) {
-                        is FilePickResult.Picked -> {
-                            val foto = withContext(Dispatchers.Default) {
-                                encodePickedImageFromBytes(lido.file.data, dimensao, q)
+                val motivo: ImageRejection? = try {
+                    imageFileRejectionBeforeRead(arquivo.mimeType, arquivo.sizeBytes, regrasAgora, teto)
+                        ?: when (val lido = arquivo.read(teto)) {
+                            is FilePickResult.Picked -> {
+                                val foto = withContext(Dispatchers.Default) {
+                                    encodePickedImageFromBytes(lido.file.data, dimensao, q)
+                                }
+                                when {
+                                    foto == null -> undecodableImageRejection(arquivo.mimeType, regrasAgora)
+                                    else -> validatePickedImage(foto, regrasAgora, dimensao) ?: run {
+                                        val nome = jpegFileNameFor(arquivo.name, photoAttachmentFileName(hora, i + 1))
+                                        fotos += PickedAttachment.Photo(foto, AttachmentSource.FILE, nome)
+                                        null
+                                    }
+                                }
                             }
-                            if (foto == null) {
-                                AttachmentPickerError.IMAGE_UNREADABLE
-                            } else {
-                                val nome = jpegFileNameFor(arquivo.name, photoAttachmentFileName(hora, i + 1))
-                                fotos += PickedAttachment.Photo(foto, AttachmentSource.FILE, nome)
-                                null
-                            }
+                            else -> lido.toImageRejection()
                         }
-                        else -> lido.toAttachmentError()
-                    }
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
                     AppLogger.w(TAG, "Arquivo de imagem não pôde ser tratado: ${e::class.simpleName}")
-                    AttachmentPickerError.IMAGE_UNREADABLE
+                    ImageRejection.Unreadable
                 }
-                if (erro != null && primeiroErro == null) primeiroErro = erro
+                if (motivo != null && primeiroMotivo == null) primeiroMotivo = motivo
             }
             if (fotos.isNotEmpty()) entregar(fotos)
-            primeiroErro?.let(falhar)
+            primeiroMotivo?.let(recusa::reject)
         }
     }
 
@@ -550,7 +627,15 @@ fun rememberAttachmentPicker(
     ) { escolhidos ->
         // Lista vazia = fechou o seletor: silêncio.
         if (escolhidos.isEmpty()) return@rememberMultiFilePicker
-        if (plan.fileDeliversPhoto) arquivosComoFotos(escolhidos) else entregar(escolhidos.map { PickedAttachment.File(it) })
+        if (plan.fileDeliversPhoto) {
+            arquivosComoFotos(escolhidos)
+        } else {
+            // Arquivo como está: confere tipo (o provedor às vezes ignora o filtro) e tamanho informado.
+            val motivos = escolhidos.map { fileAttachmentRejection(it.mimeType, it.sizeBytes, plan.fileMimeTypes, tetoDoArquivo) }
+            val aceitos = escolhidos.filterIndexed { i, _ -> motivos[i] == null }
+            if (aceitos.isNotEmpty()) entregar(aceitos.map { PickedAttachment.File(it) })
+            motivos.firstOrNull { it != null }?.let(recusa::reject)
+        }
     }
 
     fun abrir(origem: AttachmentSource) {

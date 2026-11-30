@@ -66,7 +66,7 @@ actual class ImagePickerLauncher(
 private var delegateDeFotoEmUso: NSObject? = null
 
 @Composable
-actual fun rememberImagePickerLauncher(
+internal actual fun rememberPlatformImagePickerLauncher(
     source: ImagePickerSource,
     onImagePicked: (PickedImage) -> Unit,
     onError: (ImagePickerError) -> Unit,

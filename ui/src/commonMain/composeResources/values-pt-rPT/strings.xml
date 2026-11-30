@@ -1008,4 +1008,17 @@
     <string name="kmplib_photo_editor_discard_confirm">Descartar</string>
     <string name="kmplib_photo_editor_keep_editing">Continuar a editar</string>
     <string name="kmplib_photo_editor_color_group">Cor</string>
+    <string name="kmplib_image_rejection_title">Imagem não aceite</string>
+    <string name="kmplib_image_rejection_too_large">A imagem é demasiado grande para enviar.</string>
+    <string name="kmplib_image_rejection_too_large_limit">A imagem é demasiado grande. O limite é %1$s.</string>
+    <string name="kmplib_image_rejection_too_large_size_limit">A imagem é demasiado grande (%1$s). O limite é %2$s.</string>
+    <string name="kmplib_image_rejection_unsupported">Este tipo de ficheiro não é aceite. Escolha uma imagem.</string>
+    <string name="kmplib_image_rejection_unsupported_types">Este tipo de ficheiro não é aceite. Envie uma imagem %1$s.</string>
+    <string name="kmplib_image_rejection_too_small">A imagem é demasiado pequena (%1$s). O mínimo é %2$s.</string>
+    <string name="kmplib_image_rejection_unreadable">Não foi possível abrir esta imagem. Escolha outra.</string>
+    <string name="kmplib_image_rejection_camera_denied">Sem permissão para usar a câmara. Autorize nas definições do dispositivo ou escolha da galeria.</string>
+    <string name="kmplib_image_rejection_camera_unavailable">A câmara não abriu. Tente de novo ou escolha da galeria.</string>
+    <string name="kmplib_image_rejection_upload_failed">Não foi possível enviar a imagem. Tente de novo.</string>
+    <string name="kmplib_image_rejection_upload_failed_retry">Não foi possível enviar a fotografia. Toque nela para tentar de novo.</string>
+    <string name="kmplib_image_rejection_list_or">%1$s ou %2$s</string>
 </resources>

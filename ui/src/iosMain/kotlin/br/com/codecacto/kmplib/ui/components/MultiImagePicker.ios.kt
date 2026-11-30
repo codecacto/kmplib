@@ -40,7 +40,7 @@ actual class MultiImagePickerLauncher(
 private var delegateDeSelecaoMultipla: NSObject? = null
 
 @Composable
-actual fun rememberMultiImagePickerLauncher(
+internal actual fun rememberPlatformMultiImagePickerLauncher(
     selectionLimit: Int,
     onImagesPicked: (List<PickedImage>) -> Unit,
     onError: (ImagePickerError) -> Unit,

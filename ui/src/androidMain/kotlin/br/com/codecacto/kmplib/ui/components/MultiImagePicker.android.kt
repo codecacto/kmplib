@@ -33,7 +33,7 @@ actual class MultiImagePickerLauncher(
  * recomposição perde o registro do resultado. Por isso o `remember(teto)` e o `coerceAtLeast(2)`.
  */
 @Composable
-actual fun rememberMultiImagePickerLauncher(
+internal actual fun rememberPlatformMultiImagePickerLauncher(
     selectionLimit: Int,
     onImagesPicked: (List<PickedImage>) -> Unit,
     onError: (ImagePickerError) -> Unit,
