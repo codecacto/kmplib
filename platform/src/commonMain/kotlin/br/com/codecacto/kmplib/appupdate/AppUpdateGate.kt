@@ -60,12 +60,14 @@ import androidx.compose.ui.unit.dp
  *
  * @param config Configuração da checagem. Mudanças de identidade re-disparam o `check()`.
  * @param texts Textos da UI (defaults pt-BR).
+ * @param onUpdate (2.386.0) O que o botão "Atualizar" faz. `null` (padrão) = abrir a loja, como sempre.
  * @param content Conteúdo real do app.
  */
 @Composable
 fun AppUpdateGate(
     config: AppUpdateConfig,
     texts: AppUpdateTexts = AppUpdateTexts(),
+    onUpdate: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     val service = remember(config) { AppUpdateService(config) }
@@ -83,6 +85,7 @@ fun AppUpdateGate(
         formatUntil = null,
         // Este gate não conhece manutenção, então a tela que teria "tentar de novo" nunca aparece.
         onRetry = {},
+        onUpdate = onUpdate,
         content = content,
     )
 }

@@ -137,6 +137,9 @@ data class AppServiceTexts(
  * @param formatUntil Formata o fim previsto da manutenção. Default: só o epoch não é mostrado —
  *   sem formatador, a linha de previsão é omitida, porque "1755302400000" não é informação.
  * @param recheckOnForeground Reconsulta ao voltar do segundo plano. Default `false`.
+ * @param onUpdate (2.386.0) O que o botão "Atualizar" faz — da tela obrigatória e do diálogo opcional. `null`
+ *   (padrão) = abrir a loja, como sempre. O app desktop passa `{ updater.applyNow() }` (`kmplib-desktop-update`):
+ *   ali não há loja, a lib baixa e instala o MSI.
  */
 @Composable
 fun AppServiceGate(
@@ -146,6 +149,7 @@ fun AppServiceGate(
     updateTexts: AppUpdateTexts = AppUpdateTexts(),
     formatUntil: ((Long) -> String)? = null,
     recheckOnForeground: Boolean = false,
+    onUpdate: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
     // SEM chave: o estado vive o tempo do gate. `remember(key)` era o defeito da 2.203.0.
@@ -182,6 +186,7 @@ fun AppServiceGate(
         updateTexts = updateTexts,
         formatUntil = formatUntil,
         onRetry = consultar,
+        onUpdate = onUpdate,
         content = content,
     )
 }
@@ -200,8 +205,10 @@ internal fun ServiceGateHost(
     updateTexts: AppUpdateTexts,
     formatUntil: ((Long) -> String)?,
     onRetry: () -> Unit,
+    onUpdate: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
+    val atualizarProprio = rememberUpdatedState(onUpdate)
     val blocking = state.isBlocking
     val foco = LocalFocusManager.current
     val teclado = LocalSoftwareKeyboardController.current
@@ -228,7 +235,7 @@ internal fun ServiceGateHost(
                 latestVersionName = soft.latestVersionName,
                 onUpdate = {
                     state.dismissSoft()
-                    abrirLoja(soft.storeUrl)
+                    atualizarProprio.value?.invoke() ?: abrirLoja(soft.storeUrl)
                 },
                 onDismiss = { state.dismissSoft() },
             )
@@ -250,7 +257,7 @@ internal fun ServiceGateHost(
             HardUpdateScreen(
                 texts = updateTexts,
                 serverMessage = update.message,
-                onUpdate = { abrirLoja(update.storeUrl) },
+                onUpdate = { atualizarProprio.value?.invoke() ?: abrirLoja(update.storeUrl) },
             )
         }
 

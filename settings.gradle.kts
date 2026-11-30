@@ -204,6 +204,12 @@ project(":kmplib-location-session").projectDir = file("location-session")
 include(":kmplib-alarm")
 project(":kmplib-alarm").projectDir = file("alarm")
 
+// `kmplib-desktop-update` (2.386.0) — atualização automática do app desktop Windows por MSI (major
+// upgrade silencioso, manifesto assinado Ed25519 na central). OPT-IN, fora do umbrella: só app desktop
+// declara; o código real é do alvo `jvm` (`kmplib.module.jvm`).
+include(":kmplib-desktop-update")
+project(":kmplib-desktop-update").projectDir = file("desktop-update")
+
 // O módulo se mantém na pasta `library/` no disco, mas é exposto ao Gradle como
 // `:kmplib`. Isso é necessário porque o Kotlin Multiplatform deriva o artifactId
 // dos artefatos por-target (iosArm64/iosSimulatorArm64/iosX64) do NOME DO PROJETO

@@ -5,6 +5,46 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.386.0 — atualização automática do app desktop Windows por MSI (`kmplib-desktop-update`) + `onUpdate` nos gates
+
+**Aditivo. Não é aviso.** Pedido do StatusHub (30/nov/2026: o app do PC tem de se atualizar sozinho). Estudo e
+contrato: `docs/estudos/atualizacao-automatica-desktop-2026-11-30/` (`README.md` §3.1 e §4, `contrato.md`).
+
+- Artefato novo **`kmplib-desktop-update`** (pacote `br.com.codecacto.kmplib.desktopupdate`), **OPT-IN, fora do
+  umbrella**. `kmplib.module` + `kmplib.module.jvm`: o código de verdade é do alvo `jvm`; o `commonMain` é puro (compila
+  em Android/iOS sem exigir `actual`).
+- `commonMain` (puro, testado): `DesktopRelease`/`DesktopUpdateResponse` (JSON do contrato v1: `tamanho`,
+  `assinatura`, `notas`), `DesktopUpdateResponse.toCheck(currentVersionCode)` → `DesktopUpdateCheck` (release não maior
+  que a instalada ou sem forma é descartada; `soft` sem release = `none`; `hard` continua `hard`) e
+  `.toAppUpdateStatus()`; `DesktopUpdateSignedPayload.canonical(project, platform, release)` (as 8 linhas assinadas);
+  `UpdateMomentPolicy(nightWindow, applyWhenIdle, applyOnQuit).decide(UpdateMomentInput)` → `UpdateMoment`
+  (`APPLY_NOW`/`WAIT`/`ON_QUIT`; fila ocupada sempre espera), `NightWindow`; `UpdateBackoff` (6 h depois de falha, 6 h
+  entre consultas); `DesktopUpdateLaunchArgs.parse/strip` (`--atualizado <código>`), `MsiExitCodes` (0 e 3010 =
+  sucesso), `InstallOutcome`; `DesktopUpdateState` (`Unavailable`, `Idle`, `Checking`, `Downloading`, `Ready`,
+  `Applying`, `Failed`); `DesktopUpdateFailure` (sem PII) + `redactUserPaths`.
+- `jvmMain`: `DesktopUpdateConfig` (+ `currentExecutablePath()` pelo `jpackage.app-path`), `DesktopUpdateService`
+  (`check()` best-effort — falhou, libera; `reportInstalled(resultCode)`), `MachineId` (UUID em
+  `atualizacao/maquina.id`), `UpdateVerifier` (Ed25519 com qualquer das chaves da lista, SHA-256 + tamanho,
+  Authenticode opcional por `Get-AuthenticodeSignature`), download com retomada por `Range` para `.msi.parcial` e troca
+  atômica (`HttpURLConnection`: sem o teto de tempo da chamada inteira do `createHttpClient`; teto de banda opcional),
+  `MsiInstaller.applyAndRestart` (PowerShell destacado por `-EncodedCommand` UTF-16LE: `Wait-Process` → `msiexec /i
+  /qn /norestart /l*v` → grava `resultado.txt` → solta a trava → reabre com `--atualizado <código>`; reserva `.cmd` com
+  laço de `tasklist` e `chcp 65001`), `InstallLock` (`instalando.lock`, 15 min, PID da troca),
+  **`DesktopUpdater`** (`state: StateFlow<DesktopUpdateState>`, `start()` na abertura + a cada 6 h, `checkNow()`,
+  `appServiceStatus()`, `onIdle(queueBusy)`, `onQuitting(queueBusy)` sem reabrir, `applyNow()` ignorando a espera,
+  `handleLaunchArgs(args): DesktopLaunch` — apaga o MSI, relata à central, manda a falha com o fim do log do msiexec
+  sem caminho de usuário ao `onFailure`; `exitBecauseInstalling` quando o Windows reabre o app no meio da troca). Fora
+  do Windows: `Unavailable`, nada roda.
+- **`kmplib-platform`**: `AppServiceGate(…, onUpdate: (() -> Unit)? = null)` e `AppUpdateGate(…, onUpdate)` — com ele,
+  o "Atualizar" da tela obrigatória e do diálogo opcional chama o app em vez de abrir a loja. Sem ele, idêntico.
+- Testes: `DesktopUpdateCommonTest` (payload, modelos, política, backoff, args), `UpdateVerifierTest` (par Ed25519 gerado
+  no teste, manifesto adulterado, chave errada, rotação, hash/tamanho, Authenticode por dublê), `DesktopUpdateServiceTest`
+  (MockEngine), `MsiDownloaderTest` (servidor HTTP da JDK com `Range`), `MsiInstallerTest` (scripts, reserva, trava, id),
+  `DesktopUpdaterTest` (fluxo pronto → ocioso → troca; sair; adulterado; volta com sucesso/falha).
+- ⚠️ **Escrito sem compilar nem rodar os testes**, por ordem do fundador (30/nov/2026: tudo vai junto no próximo build).
+  Primeiro build: `./gradlew :kmplib-desktop-update:jvmTest :kmplib-platform:jvmTest -Pkmplib.jvmTarget=true` e
+  `:kmplib-desktop-update:compileDebugKotlinAndroid`.
+
 ## 2.385.0 — editor de foto: riscar, círculo, seta, texto (`kmplib-image-editor`)
 
 **Aditivo. Não é aviso.** Pedido do CampoRaiz (29/nov/2026: "tirei a foto, quero riscar, escrever, circular"); serve a
