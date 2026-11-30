@@ -279,6 +279,52 @@ class DesktopUpdateLaunchArgsTest {
     }
 
     @Test
+    fun `log do msiexec sem PII - propriedades, dominio, SID, e-mail e nome do computador`() {
+        val log = listOf(
+            "MSI (c) (A8:5C) [10:00:01:001]: Product: StatusHub -- Installation failed.",
+            "Property(C): LogonUser = joao.silva",
+            "Property(S): USERNAME = Joao da Silva",
+            "Property(S): UserSID = S-1-5-21-111-222-333-1001",
+            "Property(C): ComputerName = PC-RECEPCAO",
+            "Property(N): COMPANYNAME = Clinica Bela Vista",
+            "MSI (s) (1C:2C) [10:00:00:000]: PROPERTY CHANGE: Adding USERDOMAIN property. Its value is 'ACME'.",
+            "MSI (s) (1C:2C) [10:00:02:000]: Note: 1: 1708 user ACME\\joao.silva on PC-RECEPCAO",
+            "MSI (s) (1C:2C) [10:00:03:000]: SID S-1-5-21-111-222-333-1001 contato joao@empresa.com.br",
+            "MSI (s) (1C:2C) [10:00:04:000]: Path C:\\Users\\joao.silva\\AppData\\Local\\x\\37.msi",
+            "MSI (s) (1C:2C) [10:00:05:000]: MainEngineThread is returning 1603",
+        ).joinToString("\n")
+        val r = redactInstallerLog(log, knownValues = listOf("PC-RECEPCAO", "x"))
+        for (pii in listOf("joao", "Joao da Silva", "S-1-5-21", "PC-RECEPCAO", "Clinica Bela Vista", "ACME", "empresa.com.br")) {
+            assertFalse(r.contains(pii, ignoreCase = true), "vazou: $pii\n$r")
+        }
+        assertFalse(r.contains("Property("))
+        assertFalse(r.contains("PROPERTY CHANGE"))
+        // O que diagnostica a falha fica.
+        assertTrue(r.contains("Installation failed"))
+        assertTrue(r.contains("returning 1603"))
+        assertTrue(r.contains("Note: 1: 1708"))
+        // Caminho não vira "domínio\\usuário": AppData\\Local segue legível.
+        assertTrue(r.contains("""AppData\Local"""))
+        // Valor conhecido curto (1 caractere) não é usado para mascarar.
+        assertTrue(r.contains("x"))
+    }
+
+    @Test
+    fun `linha de propriedade e reconhecida`() {
+        assertTrue(isInstallerPropertyLine("Property(S): ProductCode = {X}"))
+        assertTrue(isInstallerPropertyLine("MSI (c) (A8:5C) [10:00]: Property( C ): X = 1"))
+        assertTrue(isInstallerPropertyLine("PROPERTY CHANGE: Modifying X property."))
+        assertFalse(isInstallerPropertyLine("Product: StatusHub -- Installation failed."))
+    }
+
+    @Test
+    fun `dominio barra usuario solto e mascarado, caminho nao`() {
+        assertEquals("conta …\\… falhou", redactInstallerLog("conta ACME\\maria falhou"))
+        assertEquals("""pasta x\y\z""", redactInstallerLog("""pasta x\y\z"""))
+        assertEquals("""em C:\Windows""", redactInstallerLog("""em C:\Windows"""))
+    }
+
+    @Test
     fun `resumo da falha nao carrega detalhe`() {
         val f = DesktopUpdateFailure(DesktopUpdateFailureKind.INSTALL_FAILED, 37, 1603, detail = "log")
         assertEquals("Atualização desktop falhou: INSTALL_FAILED versão=37 msiexec=1603", f.summary())

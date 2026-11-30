@@ -16,6 +16,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -117,6 +118,13 @@ class DesktopUpdateServiceTest {
         assertEquals("36", obj["versionCode"]!!.jsonPrimitive.content)
         assertEquals("1603", obj["resultado"]!!.jsonPrimitive.content)
         assertTrue(MachineId.isUuid(obj["maquina"]!!.jsonPrimitive.content))
+    }
+
+    @Test
+    fun `argumento de reabertura perigoso e recusado na config`() {
+        assertFailsWith<IllegalArgumentException> {
+            config(HttpClient(MockEngine { respond("") })).copy(relaunchArgs = listOf("--bandeja & calc"))
+        }
     }
 
     @Test

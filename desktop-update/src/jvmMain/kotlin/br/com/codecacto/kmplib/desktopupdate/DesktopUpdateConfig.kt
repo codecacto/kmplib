@@ -32,7 +32,8 @@ import java.nio.file.Paths
  *   `HttpURLConnection`, fora dele, porque o teto de tempo do cliente vale para a chamada inteira.
  * @param channel canal (`estavel`/`beta`).
  * @param platform `windows` (único com instalador hoje).
- * @param relaunchArgs argumentos da reabertura (ex.: `--bandeja`); a lib acrescenta `--atualizado <código>`.
+ * @param relaunchArgs argumentos da reabertura (ex.: `--bandeja`); a lib acrescenta `--atualizado <código>`. Só
+ *   `A-Z a-z 0-9 . _ = : / -` ([MsiInstaller.isSafeRelaunchArg]) — outro caractere é recusado no `init`.
  * @param adminApiBaseUrl base da central.
  * @param expectedAuthenticodeSubject quando o MSI for assinado com certificado de código, o *subject* (ou só
  *   o CN) esperado; a lib exige `Get-AuthenticodeSignature` = `Valid` e esse emissor. `null` = não confere.
@@ -62,6 +63,10 @@ data class DesktopUpdateConfig(
         require(currentVersionCode in 0..DesktopRelease.MAX_MSI_BUILD) { "currentVersionCode fora de 0..65535" }
         require(publicKeysBase64.isNotEmpty()) { "sem chave pública: o atualizador não instala nada sem conferir" }
         require(checkIntervalMillis >= 60_000) { "checkIntervalMillis menor que 1 minuto" }
+        // Vão para dentro do script de troca (inclusive o `.cmd`, onde aspa, `&`, `|`, `%` mudariam a linha).
+        require(relaunchArgs.all { MsiInstaller.isSafeRelaunchArg(it) }) {
+            "relaunchArgs só com A-Z a-z 0-9 . _ = : / -"
+        }
     }
 
     companion object {

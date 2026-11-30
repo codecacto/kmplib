@@ -41,6 +41,23 @@ contrato: `docs/estudos/atualizacao-automatica-desktop-2026-11-30/` (`README.md`
   no teste, manifesto adulterado, chave errada, rotação, hash/tamanho, Authenticode por dublê), `DesktopUpdateServiceTest`
   (MockEngine), `MsiDownloaderTest` (servidor HTTP da JDK com `Range`), `MsiInstallerTest` (scripts, reserva, trava, id),
   `DesktopUpdaterTest` (fluxo pronto → ocioso → troca; sair; adulterado; volta com sucesso/falha).
+- **Revisão de segurança (30/nov/2026, `docs/estudos/atualizacao-automatica-desktop-2026-11-30/revisao-de-seguranca.md`),
+  corrigida na mesma versão (nunca publicada antes):**
+  - [Médio] **sem PII no relato de falha**: `redactInstallerLog(text, knownValues)` + `isInstallerPropertyLine` (common)
+    descartam as linhas `Property(…)`/`PROPERTY CHANGE` do log do msiexec (LogonUser, USERNAME, UserSID, ComputerName,
+    COMPANYNAME, USERDOMAIN) ANTES de cortar a cauda, e mascaram `DOMINIO\usuario` solto, SIDs, e-mails, caminhos de
+    perfil e os valores `USERNAME`/`USERDOMAIN`/`COMPUTERNAME` do ambiente (`DesktopUpdater.environmentIdentity`).
+  - **Caminho absoluto** de `powershell.exe`, `cmd.exe`, `msiexec.exe`, `tasklist`, `find`, `ping` e `certutil` em
+    `%SystemRoot%\System32` (`WindowsTools`; `SystemRoot` do ambiente, sem forma de pasta absoluta → `C:\Windows`).
+  - **Sem janela entre conferir e executar**: o script PowerShell abre o MSI com `[System.IO.File]::Open(…, Read,
+    FileShare.Read)`, recalcula o SHA-256 sobre esse handle, compara com o do manifesto (passado ao script) e só então
+    roda o msiexec, fechando o handle depois; divergiu ou não abriu = não instala, resultado `MsiExitCodes.PACKAGE_REJECTED`
+    (-3). `MsiInstaller.applyAndRestart` ganhou `expectedSha256` (64 hex, senão recusa). Reserva `.cmd`: confere por
+    `certutil -hashfile` antes do msiexec, sem segurar o arquivo (limitação documentada).
+  - `relaunchArgs` só `A-Z a-z 0-9 . _ = : / -` (`MsiInstaller.isSafeRelaunchArg`), recusado no `init` do
+    `DesktopUpdateConfig` e no instalador.
+  - Limitações conhecidas (retirada ≠ revogação, chave sem revogação no cliente, instalação por máquina + app elevado)
+    em `references/desktop-update.md` do catálogo.
 - ⚠️ **Escrito sem compilar nem rodar os testes**, por ordem do fundador (30/nov/2026: tudo vai junto no próximo build).
   Primeiro build: `./gradlew :kmplib-desktop-update:jvmTest :kmplib-platform:jvmTest -Pkmplib.jvmTarget=true` e
   `:kmplib-desktop-update:compileDebugKotlinAndroid`.

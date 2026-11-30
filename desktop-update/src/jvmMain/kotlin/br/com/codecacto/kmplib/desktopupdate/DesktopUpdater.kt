@@ -366,7 +366,7 @@ class DesktopUpdater internal constructor(
                 return false
             }
             store.setPendingInstall(release.versionCode)
-            when (val r = installer.applyAndRestart(msi, release.versionCode, config.executablePath, config.relaunchArgs, relaunch)) {
+            when (val r = installer.applyAndRestart(msi, release.versionCode, release.sha256, config.executablePath, config.relaunchArgs, relaunch)) {
                 is ApplyResult.Started -> {
                     disparou = true
                     _state.value = DesktopUpdateState.Applying(release)
@@ -416,10 +416,14 @@ class DesktopUpdater internal constructor(
         private const val LOG_TAIL_LINES = 40
 
         /**
-         * As últimas linhas do log do `msiexec` (`/l*v` grava em UTF-16LE com BOM), com os caminhos de usuário
-         * mascarados. `null` se não houver log.
+         * As últimas linhas do log do `msiexec` (`/l*v` grava em UTF-16LE com BOM) SEM dado pessoal: sem as linhas de
+         * propriedade (`Property(…)`/`PROPERTY CHANGE`) e com usuário, domínio, nome do computador, SIDs, e-mails e
+         * caminhos de perfil mascarados ([redactInstallerLog]). `null` se não houver log.
+         *
+         * @param knownValues valores a mascarar onde aparecerem: por padrão `USERNAME`, `USERDOMAIN` e `COMPUTERNAME`
+         *   do ambiente (o que o log repete fora das linhas de propriedade).
          */
-        internal fun readLogTail(log: Path): String? {
+        internal fun readLogTail(log: Path, knownValues: Collection<String> = environmentIdentity()): String? {
             if (!Files.isRegularFile(log)) return null
             return try {
                 RandomAccessFile(log.toFile(), "r").use { f ->
@@ -434,13 +438,20 @@ class DesktopUpdater internal constructor(
                     f.seek(inicio)
                     f.readFully(bytes)
                     val charset: Charset = if (utf16) StandardCharsets.UTF_16LE else StandardCharsets.UTF_8
-                    val linhas = String(bytes, charset).lines().map { it.trimEnd() }.filter { it.isNotEmpty() }
-                    redactUserPaths(linhas.takeLast(LOG_TAIL_LINES).joinToString("\n"))
+                    // Filtra ANTES de cortar as 40: as linhas de propriedade não ocupam a cauda.
+                    val linhas = String(bytes, charset).lines()
+                        .map { it.trimEnd() }
+                        .filter { it.isNotEmpty() && !isInstallerPropertyLine(it) }
+                    redactInstallerLog(linhas.takeLast(LOG_TAIL_LINES).joinToString("\n"), knownValues)
                 }
             } catch (e: Exception) {
                 null
             }
         }
+
+        /** Usuário, domínio e computador do Windows — mascarados no relato de falha. */
+        internal fun environmentIdentity(env: (String) -> String? = System::getenv): List<String> =
+            listOf("USERNAME", "USERDOMAIN", "COMPUTERNAME").mapNotNull { env(it)?.trim()?.takeIf { v -> v.length >= 2 } }
 
         /**
          * Atalho para o `main()` sem montar o atualizador: há instalação em andamento nesta pasta de dados? Se sim,

@@ -209,7 +209,9 @@ class DesktopUpdaterTest {
     fun `volta com falha manda o fim do log sem o usuario e espera 6 h`() = runTest {
         UpdateStateStore(paths).setPendingInstall(37)
         Files.createDirectories(paths.directory)
-        val log = "MSI (s): Note: C:\\Users\\joao\\AppData\\x\r\nProduct: StatusHub -- Installation failed.\r\n"
+        val log = "MSI (s): Note: C:\\Users\\joao\\AppData\\x\r\n" +
+            "Property(C): LogonUser = joao\r\nProperty(S): ComputerName = PC-RECEPCAO\r\n" +
+            "MSI (s): falha de ACME\\joao em PC-RECEPCAO\r\nProduct: StatusHub -- Installation failed.\r\n"
         Files.write(paths.log(37), byteArrayOf(0xFF.toByte(), 0xFE.toByte()) + log.toByteArray(Charsets.UTF_16LE))
         val falhas = mutableListOf<DesktopUpdateFailure>()
         val engine = MockEngine { respond("", HttpStatusCode.NoContent) }
@@ -234,8 +236,18 @@ class DesktopUpdaterTest {
         assertEquals(37, f.versionCode)
         assertTrue(f.detail!!.contains("Installation failed"))
         assertFalse(f.detail!!.contains("joao"))
+        assertFalse(f.detail!!.contains("Property("))
+        assertFalse(f.detail!!.contains("ACME"))
         assertIs<DesktopUpdateState.Failed>(u.state.value)
         advanceUntilIdle()
+    }
+
+    @Test
+    fun `cauda do log mascara o computador vindo do ambiente`() {
+        Files.createDirectories(paths.directory)
+        Files.write(paths.log(37), "Erro no PC-RECEPCAO\nProperty(S): ComputerName = PC-RECEPCAO\n".toByteArray())
+        val cauda = DesktopUpdater.readLogTail(paths.log(37), DesktopUpdater.environmentIdentity { if (it == "COMPUTERNAME") "PC-RECEPCAO" else null })
+        assertEquals("Erro no …", cauda)
     }
 
     @Test

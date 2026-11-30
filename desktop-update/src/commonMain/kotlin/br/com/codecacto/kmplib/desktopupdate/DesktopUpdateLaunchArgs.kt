@@ -14,6 +14,12 @@ object MsiExitCodes {
     /** Volta sem código legível (código próprio da lib). */
     const val UNKNOWN: Int = -1
 
+    /**
+     * O script de troca recusou o pacote antes do `msiexec`: não conseguiu abrir o MSI só para leitura, ou o SHA-256
+     * recalculado sobre o arquivo aberto não bateu com o do manifesto (código próprio da lib).
+     */
+    const val PACKAGE_REJECTED: Int = -3
+
     /** 0 e 3010 são sucesso (3010 = instalou, o Windows pede reinício que a lib nunca força). */
     fun isSuccess(code: Int): Boolean = code == SUCCESS || code == SUCCESS_REBOOT_REQUIRED
 }
@@ -87,7 +93,8 @@ enum class DesktopUpdateFailureKind {
  * Falha do atualizador, pronta para ir ao relatório de erros do app (GlitchTip) — sem PII.
  *
  * @property detail texto curto e técnico (sem caminho). Em [DesktopUpdateFailureKind.INSTALL_FAILED], o fim
- *   do log do `msiexec` com os caminhos de usuário mascarados ([redactUserPaths]).
+ *   do log do `msiexec` SEM dado pessoal ([redactInstallerLog]: sem as linhas de propriedade; usuário, domínio,
+ *   computador, SIDs, e-mails e caminhos de perfil mascarados).
  */
 data class DesktopUpdateFailure(
     val kind: DesktopUpdateFailureKind,
@@ -112,6 +119,48 @@ fun redactUserPaths(text: String): String =
         .replace(Regex("""(?i)([a-z]:\\users\\)[^\\\r\n"]+"""), "$1…")
         .replace(Regex("""(?i)([a-z]:/users/)[^/\r\n"]+"""), "$1…")
         .replace(Regex("""(?i)(\\\\[^\\\r\n]+\\)[^\r\n"]+"""), "$1…")
+
+/**
+ * Prepara o trecho do log do `msiexec` (`/l*v`) para ir ao relatório de erros SEM dado pessoal:
+ * 1. descarta as linhas de propriedade (`Property(S|C): … = …` e `PROPERTY CHANGE: …`) — o despejo verboso traz
+ *    `LogonUser`, `USERNAME`, `UserSID`, `ComputerName`, `COMPANYNAME`, `USERDOMAIN`, e a causa da falha nunca está ali;
+ * 2. troca por `…` cada valor de [knownValues] (no desktop: `USERNAME`, `USERDOMAIN`, `COMPUTERNAME` do ambiente),
+ *    sem diferenciar caixa, só os de 2+ caracteres;
+ * 3. mascara SIDs (`S-1-5-21-…`), e-mails, `DOMINIO\usuario` solto (um só `\`, fora de caminho) e os caminhos de
+ *    perfil ([redactUserPaths]).
+ */
+fun redactInstallerLog(text: String, knownValues: Collection<String> = emptyList()): String {
+    var t = text.lineSequence()
+        .filterNot { isInstallerPropertyLine(it) }
+        .joinToString("\n")
+    knownValues
+        .map { it.trim() }
+        .filter { it.length >= 2 }
+        .distinct()
+        .sortedByDescending { it.length }
+        .forEach { valor -> t = t.replace(valor, "…", ignoreCase = true) }
+    t = t.replace(SID_REGEX, "S-…")
+    t = t.replace(EMAIL_REGEX, "…@…")
+    t = redactUserPaths(t)
+    // Na substituição do Regex a barra se escapa: `\\\\` no código = `\\` na substituição = uma barra.
+    t = t.replace(DOMAIN_USER_REGEX, "$1…\\\\…")
+    return t
+}
+
+/** `true` para as linhas de propriedade do log verboso do `msiexec` (descartadas por [redactInstallerLog]). */
+fun isInstallerPropertyLine(line: String): Boolean =
+    PROPERTY_LINE_REGEX.containsMatchIn(line) || line.contains("PROPERTY CHANGE", ignoreCase = true)
+
+private val PROPERTY_LINE_REGEX = Regex("""(?i)\bProperty\(\s*[SCN]\s*\)""")
+private val SID_REGEX = Regex("""(?i)\bS-1-\d+(?:-\d+)+\b""")
+private val EMAIL_REGEX = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
+
+/**
+ * `DOMINIO\usuario` isolado: começa no início, depois de espaço, aspa, `=`, `(` ou `:` seguido de espaço, tem UM `\` e
+ * termina em espaço/aspa/pontuação/fim — caminho (`C:\…`, `AppData\Local\…`) não casa, porque continua com outro `\`.
+ */
+private val DOMAIN_USER_REGEX =
+    Regex("""(^|[\s'"=(])[A-Za-z0-9][A-Za-z0-9._-]{0,63}\\[A-Za-z0-9._$-]{1,64}(?=$|[\s'",;)])""", RegexOption.MULTILINE)
 
 /** Estado do atualizador, observável pela UI (bandeja, tela de atualização obrigatória). */
 sealed interface DesktopUpdateState {

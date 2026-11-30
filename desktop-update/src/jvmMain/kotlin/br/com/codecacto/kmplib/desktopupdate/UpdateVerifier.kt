@@ -93,6 +93,7 @@ class UpdateVerifier internal constructor(
     publicKeysBase64: List<String>,
     private val requireHttps: Boolean,
     private val commandRunner: CommandRunner,
+    private val tools: WindowsTools = WindowsTools(),
 ) {
     constructor(publicKeysBase64: List<String>) : this(publicKeysBase64, true, SystemCommandRunner)
 
@@ -152,7 +153,7 @@ class UpdateVerifier internal constructor(
             append("'STATUS=' + \$s.Status\n")
             append("'SUBJECT=' + \$s.SignerCertificate.Subject\n")
         }
-        val r = commandRunner.run(powerShellCommand(script), AUTHENTICODE_TIMEOUT_MILLIS)
+        val r = commandRunner.run(powerShellCommand(script, tools.powerShell), AUTHENTICODE_TIMEOUT_MILLIS)
             ?: return VerificationResult.Invalid(VerificationFailure.AUTHENTICODE_UNAVAILABLE)
         val linhas = r.stdout.lines().map { it.trim() }
         val status = linhas.firstOrNull { it.startsWith("STATUS=") }?.removePrefix("STATUS=")
@@ -231,9 +232,16 @@ internal fun psQuote(value: String): String {
     return sb.append('\'').toString()
 }
 
-/** `powershell … -EncodedCommand <UTF-16LE em Base64>` — o caminho que não sofre com aspas nem espaços. */
-internal fun powerShellCommand(script: String, hidden: Boolean = true): List<String> = buildList {
-    add("powershell.exe")
+/**
+ * `<%SystemRoot%>\System32\WindowsPowerShell\v1.0\powershell.exe … -EncodedCommand <UTF-16LE em Base64>` — caminho
+ * absoluto (nunca pelo `PATH`) e um comando que não sofre com aspas nem espaços.
+ */
+internal fun powerShellCommand(
+    script: String,
+    powerShellPath: String = WindowsTools().powerShell,
+    hidden: Boolean = true,
+): List<String> = buildList {
+    add(powerShellPath)
     add("-NoProfile")
     add("-NonInteractive")
     add("-ExecutionPolicy")
