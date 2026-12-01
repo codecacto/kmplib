@@ -3,6 +3,13 @@
 > Dono: lib-mobile. Itens para fazer a kmplib crescer. Priorizar o que serve a ≥2 apps.
 > Processo: skill `lib-evolution`. Detecção em massa: comando `/lib-audit`.
 
+### Registrado em 01/dez/2026 — origem: **Royal Doctor** (Biblioteca escondida pelo fundador; `Vitalis/docs/tarefas/2026-12-01-refatoracao-dos-fluxos.md` §0.2-3c)
+
+- [ ] **`help`: `onOpenLibrary` opcional no `HelpScreen`** (`HelpScreen.kt:86` e `:156`, hoje `() -> Unit` obrigatório) —
+      `onOpenLibrary: (() -> Unit)? = null`; nulo = o botão "Biblioteca" SOME (nunca cinza). Aditivo, não quebra quem passa a
+      lambda. Hoje o Royal Doctor esconde a Biblioteca no portal e no app, mas o botão da Ajuda do app continua à vista porque
+      a lib o exige. Ao entregar: o Royal Doctor passa `null` quando `RecursosOcultos.BIBLIOTECA == false`.
+
 ### Registrado em 29/nov/2026 — origem: **CampoRaiz** (foto do monitoramento: riscar, circular, escrever) — entregue na 2.385.0
 
 - [x] **ENTREGUE na 2.385.0:** `kmplib-image-editor` — `PhotoEditor` (Riscar, Círculo, Seta, Texto com fundo, 4 cores, 2
