@@ -5,6 +5,13 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.388.0 — `SearchTopBar(onSearch)`: o Enter da pesquisa faz alguma coisa
+
+**Aditivo. Não é aviso.** Padrão da fábrica (fundador, 30/nov e 01/dez/2026, LocaSys: "todo campo de pesquisa vai ser
+assim"): com algo digitado, o 1º resultado do termo atual vem destacado e o Enter/"buscar" do teclado o abre. O
+`SearchTopBar` tinha `KeyboardActions(onSearch = { })` — o Enter não fazia nada. Agora `onSearch: (String) -> Unit = {}`
+recebe o texto do campo; sem ele, igual a antes. (`AppSearchField` já tinha `onSearch`.)
+
 ## 2.387.0 — imagem não aceita AVISA sempre: motivo com o número, frase no campo, nunca calado
 
 **Aditivo na API. Não é aviso** (o que muda de comportamento é passar a falar onde antes calava). Padrão da fábrica

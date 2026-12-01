@@ -188,6 +188,9 @@ fun filterBadgeLabel(activeCount: Int): String? = when {
  *
  * @param onQueryChange espelha o texto para o ViewModel (aplique debounce lá, não aqui).
  * @param onSearchClosed opcional; disparado ao fechar (o `onQueryChange("")` já é emitido).
+ * @param onSearch (2.388.0) o "buscar"/Enter do teclado, com o texto do campo. Padrão da fábrica (30/nov e
+ *   01/dez/2026): a tela abre o PRIMEIRO resultado do termo atual, que ela mostra destacado — e não faz nada
+ *   enquanto a lista ainda é do termo anterior. Default = nada (comportamento de antes).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -204,6 +207,7 @@ fun SearchTopBar(
     backgroundColor: Color = MaterialTheme.colorScheme.surface,
     contentColor: Color = MaterialTheme.colorScheme.onSurface,
     onSearchClosed: () -> Unit = {},
+    onSearch: (String) -> Unit = {},
 ) {
     val focusRequester = remember { FocusRequester() }
 
@@ -242,7 +246,7 @@ fun SearchTopBar(
                     },
                     // Busca: sem autocorreção — trocar "Hygor" por "Higor" no meio da digitação some com o resultado.
                     keyboardOptions = appKeyboardOptions(imeAction = ImeAction.Search, autoCorrect = false),
-                    keyboardActions = KeyboardActions(onSearch = { }),
+                    keyboardActions = KeyboardActions(onSearch = { onSearch(state.query) }),
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
                         unfocusedContainerColor = Color.Transparent,
