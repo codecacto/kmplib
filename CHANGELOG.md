@@ -5,6 +5,30 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.389.0 — paywall: compra com a resposta perdida relê a loja antes do erro
+
+**Correção (piso `PaywallViewModel`/`PaywallHost`). Não é aviso.** Achado pelo nível mínimo de testes do Royal Doctor
+(fluxo de dinheiro `assinatura.loja-no-app`, caminho "conexão caiu"). Quando a compra voltava
+`PurchaseOutcome.Falha` por rede/resposta perdida, o `PaywallViewModel` só mostrava o erro: quem JÁ tinha sido cobrado na
+loja continuava vendo a oferta (e podia tocar "Assinar" de novo) até o próximo `Load`/`ON_RESUME`.
+
+- **`PurchaseErrorCode.mayHaveCompletedAtStore`** (novo, `monetization.purchase`): `true` para `NETWORK_ERROR`,
+  `STORE_ERROR` (`UnexpectedBackendResponseError`, `CustomerInfoError`…) e `UNKNOWN` — o resultado não chegou, a compra
+  pode ter passado; `false` para recusa explícita (`PAYMENT_DECLINED`, `PURCHASE_NOT_ALLOWED`,
+  `ALREADY_OWNED_BY_OTHER_USER`, `CONFIGURATION_ERROR`, `PRODUCT_NOT_FOUND`), pendente e cancelamento. Paywall próprio do
+  app usa a mesma régua.
+- **`PaywallViewModel`**: nessas falhas, compra **e** restauração releem a loja (`refresh()` + `isPremium` /
+  `subscriptionInfo()`) com `isPurchasing` ainda ligado; ativa ⇒ mesmo efeito do `Ativado` (assinatura ativa,
+  `onPremiumActivated`, `afterActivation`), sem erro e sem alerta `CompraFalhou`; inativa (ou releitura que falha) ⇒ o
+  erro de sempre, e o alerta de incidente continua. Só para quem **não** era premium antes (troca de degrau e liberação da
+  central já têm a loja ativa — a releitura não provaria nada sobre esta compra). Recusa não relê.
+- **Duplo toque**: conferido — `isPurchasing` já era ligado de forma síncrona antes do `launch`; agora com teste do toque
+  duplo antes de a loja responder (mesmo plano, outro plano e Restaurar ⇒ uma compra só).
+
+Por que não é aviso: nada deixa de funcionar — a cobrança não se perde (a loja e a RevenueCat registram, e o próximo
+`Load` já mostrava premium), e a 2ª compra da mesma assinatura a loja recusa (`ALREADY_OWNED`). É a tela mentindo por
+alguns segundos; entra pela baseline (piso).
+
 ## 2.388.0 — `SearchTopBar(onSearch)`: o Enter da pesquisa faz alguma coisa
 
 **Aditivo. Não é aviso.** Padrão da fábrica (fundador, 30/nov e 01/dez/2026, LocaSys: "todo campo de pesquisa vai ser

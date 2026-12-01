@@ -69,6 +69,40 @@ val PurchaseErrorCode.isPaymentIncident: Boolean
     }
 
 /**
+ * **A compra pode ter passado na loja apesar desta falha?** (2.389.0)
+ *
+ * `true` = o erro diz só que o RESULTADO não chegou ao app — rede caiu ou a resposta se perdeu
+ * ([PurchaseErrorCode.NETWORK_ERROR]), a loja/RevenueCat respondeu errado depois de processar
+ * ([PurchaseErrorCode.STORE_ERROR]: `UnexpectedBackendResponseError`, `CustomerInfoError`…) ou um código
+ * não classificado ([PurchaseErrorCode.UNKNOWN]). A pessoa pode JÁ TER SIDO COBRADA: antes de mostrar
+ * o erro, releia a loja (`EntitlementProvider.refresh()` + `isPremium`/`subscriptionInfo()`) e, se a
+ * assinatura estiver ativa, trate como sucesso. O `PaywallViewModel` já faz isso.
+ *
+ * `false` = a loja disse NÃO de forma explícita (cartão recusado, compra não permitida, conta de
+ * outra pessoa, configuração quebrada, produto fora da loja), o pagamento está pendente, ou a pessoa
+ * desistiu. Reler a loja aqui não muda nada e só atrasaria a mensagem certa.
+ */
+val PurchaseErrorCode.mayHaveCompletedAtStore: Boolean
+    get() = when (this) {
+        PurchaseErrorCode.NETWORK_ERROR,
+        PurchaseErrorCode.STORE_ERROR,
+        PurchaseErrorCode.UNKNOWN,
+        -> true
+
+        PurchaseErrorCode.PRODUCT_NOT_FOUND,
+        PurchaseErrorCode.PAYMENT_PENDING,
+        PurchaseErrorCode.PAYMENT_DECLINED,
+        PurchaseErrorCode.ALREADY_OWNED,
+        PurchaseErrorCode.CONFIGURATION_ERROR,
+        PurchaseErrorCode.PURCHASE_NOT_ALLOWED,
+        PurchaseErrorCode.ALREADY_OWNED_BY_OTHER_USER,
+        PurchaseErrorCode.PURCHASE_IN_PROGRESS,
+        PurchaseErrorCode.INELIGIBLE,
+        PurchaseErrorCode.USER_CANCELLED,
+        -> false
+    }
+
+/**
  * Textos de tela por [PurchaseErrorCode] — i18n injetavel, defaults em pt-BR.
  *
  * A lib traz o texto porque a **acao** que cada codigo pede e a mesma em todo app do ecossistema

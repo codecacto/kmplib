@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.389.0
+    motivo: "compra cobrada na loja com a resposta perdida (rede caiu) continuava mostrando a oferta e deixava comprar de novo"
+    simbolos: [PaywallViewModel, PaywallHost]
+
   - versao: 2.382.1
     motivo: "mapa só leitura com imagem (mapa da chuva) aparecia sem a imagem no Android (modo lite)"
     simbolos: [MapGroundOverlay]

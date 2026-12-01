@@ -9,6 +9,10 @@
       `onOpenLibrary: (() -> Unit)? = null`; nulo = o botão "Biblioteca" SOME (nunca cinza). Aditivo, não quebra quem passa a
       lambda. Hoje o Royal Doctor esconde a Biblioteca no portal e no app, mas o botão da Ajuda do app continua à vista porque
       a lib o exige. Ao entregar: o Royal Doctor passa `null` quando `RecursosOcultos.BIBLIOTECA == false`.
+- [x] **`monetization`: compra com resposta perdida não relia a loja** (nível mínimo de testes do Royal Doctor, fluxo
+      `assinatura.loja-no-app`, caminho "conexão caiu") — ✅ **2.389.0**: `PaywallViewModel` relê a loja nas falhas
+      `PurchaseErrorCode.mayHaveCompletedAtStore` (rede/loja/desconhecido) e, ativa, trata como `Ativado`; recusa não relê;
+      duplo toque coberto por teste. Piso em `docs/pisos.yaml`.
 
 ### Registrado em 29/nov/2026 — origem: **CampoRaiz** (foto do monitoramento: riscar, circular, escrever) — entregue na 2.385.0
 

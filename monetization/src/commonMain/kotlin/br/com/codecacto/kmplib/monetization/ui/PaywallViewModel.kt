@@ -19,6 +19,7 @@ import br.com.codecacto.kmplib.monetization.purchase.platformPurchaseStore
 import br.com.codecacto.kmplib.monetization.purchase.StoreIdentityStatus
 import br.com.codecacto.kmplib.monetization.purchase.TrialEligibility
 import br.com.codecacto.kmplib.monetization.purchase.isPaymentIncident
+import br.com.codecacto.kmplib.monetization.purchase.mayHaveCompletedAtStore
 import br.com.codecacto.kmplib.monetization.purchase.userMessage
 import br.com.codecacto.kmplib.ui.mvi.BaseViewModel
 import kotlinx.coroutines.CancellationException
@@ -60,6 +61,11 @@ import kotlinx.coroutines.launch
  *   pode chegar um instante atrasado depois do `refresh`). Quem assina vê "assinatura ativa" +
  *   "Gerenciar assinatura" na mesma tela.
  * - **Compra cancelada não é erro**; restaurar sem compra é mensagem, não erro.
+ * - **Resposta perdida não é recusa** (2.389.0): compra que volta com falha de rede/loja/desconhecida
+ *   ([mayHaveCompletedAtStore]) relê a loja antes do erro — quem já foi cobrado vê a assinatura ativa,
+ *   não a oferta de novo. Recusa explícita (cartão, permissão, outra conta) mostra o erro direto.
+ * - **Um toque = uma compra**: `isPurchasing` é ligado de forma síncrona antes do `launch`; o segundo
+ *   toque (no mesmo plano ou em outro) e o "Restaurar" no meio são ignorados.
  *
  * ## Régua de alertas (GlitchTip → Discord) — nem falso, nem perdido
  *
@@ -596,9 +602,13 @@ class PaywallViewModel(
 
     /** [packageId] = `PaywallPlan.id` (compra pela camada Offerings/Packages, nunca por id cru). */
     private fun purchase(packageId: String) {
+        // Trava SÍNCRONA (antes do launch): o duplo toque não abre duas compras.
         if (currentState.paywall.isPurchasing) return
         // O card do plano ativo não compra (o botão já vem desligado; isto cobre a tela própria do app).
         if (currentState.paywall.plans.any { it.id == packageId && it.isCurrent }) return
+        // Quem já é premium (troca de degrau, liberação da central) já tem a loja ativa: a releitura
+        // depois de uma falha não provaria nada sobre ESTA compra.
+        val reconcile = !currentState.paywall.isPremium
         setState {
             copy(
                 paywall = paywall.copy(
@@ -613,8 +623,11 @@ class PaywallViewModel(
         viewModelScope.launch {
             if (!identityAllowsPurchase()) return@launch
             when (val kind = tierPurchaseFor(packageId)) {
-                TierPurchase.Normal ->
-                    finish(entitlementProvider.purchasePackage(packageId, withoutFreeTrial), PaymentAlertKind.CompraFalhou)
+                TierPurchase.Normal -> finish(
+                    entitlementProvider.purchasePackage(packageId, withoutFreeTrial),
+                    PaymentAlertKind.CompraFalhou,
+                    reconcileLostResult = reconcile,
+                )
                 TierPurchase.OtherStore -> {
                     val m = messages()
                     setState {
@@ -633,12 +646,13 @@ class PaywallViewModel(
 
     private fun restore() {
         if (currentState.paywall.isPurchasing) return
+        val reconcile = !currentState.paywall.isPremium
         setState {
             copy(paywall = paywall.copy(isPurchasing = true, purchasingPlanId = null, error = null))
         }
         viewModelScope.launch {
             if (!identityAllowsPurchase()) return@launch
-            finish(entitlementProvider.restore(), PaymentAlertKind.RestauracaoFalhou)
+            finish(entitlementProvider.restore(), PaymentAlertKind.RestauracaoFalhou, reconcileLostResult = reconcile)
         }
     }
 
@@ -668,9 +682,29 @@ class PaywallViewModel(
     /**
      * @param scheduled troca que só vale na renovação (descer de degrau, trocar o ciclo): a loja conclui
      *   com sucesso e a assinatura ativa continua a antiga até a data — a tela avisa, não comemora.
+     * @param reconcileLostResult falha que pode ter passado na loja ([mayHaveCompletedAtStore]) relê a
+     *   loja e, ativa, vira [PurchaseOutcome.Ativado]. Só quem NÃO era premium antes da compra (senão a
+     *   loja ativa é a assinatura antiga, não esta compra).
      */
-    private suspend fun finish(outcome: PurchaseOutcome, failureKind: PaymentAlertKind, scheduled: Boolean = false) {
+    private suspend fun finish(
+        result: PurchaseOutcome,
+        failureKind: PaymentAlertKind,
+        scheduled: Boolean = false,
+        reconcileLostResult: Boolean = false,
+    ) {
         val m = messages()
+        // A releitura roda com `isPurchasing` ainda ligado: segura o 2º toque e o ON_RESUME.
+        val outcome = if (
+            reconcileLostResult &&
+            result is PurchaseOutcome.Falha &&
+            result.code.mayHaveCompletedAtStore &&
+            storeShowsActiveSubscription()
+        ) {
+            AppLogger.i(TAG, "compra voltou com falha (${result.code}) mas a loja está ativa — tratada como concluída")
+            PurchaseOutcome.Ativado
+        } else {
+            result
+        }
         setState { copy(paywall = paywall.copy(isPurchasing = false, purchasingPlanId = null)) }
         when (outcome) {
             PurchaseOutcome.Ativado -> {
@@ -710,6 +744,20 @@ class PaywallViewModel(
                 }
             }
         }
+    }
+
+    /**
+     * A loja, lida AGORA, diz que há assinatura ativa? Força o `refresh` (sem cache) e confere o
+     * `isPremium` e a assinatura. Falha de leitura = `false`: vale o erro de sempre.
+     */
+    private suspend fun storeShowsActiveSubscription(): Boolean = try {
+        entitlementProvider.refresh()
+        entitlementProvider.isPremium.value || entitlementProvider.subscriptionInfo()?.isActive == true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLogger.w(TAG, "releitura da loja depois da falha falhou (${e::class.simpleName})")
+        false
     }
 
     private companion object {

@@ -16,6 +16,7 @@ import br.com.codecacto.kmplib.monetization.purchase.PurchasePackageType
 import br.com.codecacto.kmplib.monetization.purchase.StoreIdentityStatus
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
 import br.com.codecacto.kmplib.monetization.purchase.TrialEligibility
+import br.com.codecacto.kmplib.monetization.purchase.userMessage
 import br.com.codecacto.kmplib.observability.CrashLevel
 import br.com.codecacto.kmplib.observability.CrashReporter
 import br.com.codecacto.kmplib.observability.CrashReporterConfig
@@ -54,7 +55,19 @@ private class FakeStore(
     /** Roda no meio da compra (a folha da loja fechando dispara um ON_RESUME). */
     var duringPurchase: (() -> Unit)? = null
 
-    override suspend fun refresh() = Unit
+    var refreshCount = 0
+    var purchaseCount = 0
+    /** Segura a compra até o teste soltar — para tocar de novo no meio dela. */
+    var purchaseGate: CompletableDeferred<Unit>? = null
+    /** A loja passa a dizer "ativo" (a compra passou lá, a resposta se perdeu no caminho). */
+    fun chargeAtStore(viaFlow: Boolean) {
+        if (viaFlow) _isPremium.value = true
+        subscription = SubscriptionInfo(isActive = true, productId = "premium_mensal_teste")
+    }
+
+    override suspend fun refresh() {
+        refreshCount++
+    }
     override suspend fun offerings(): List<PurchasePackage> = offerings.pacotes
     override suspend fun loadOfferings(): OfferingsOutcome {
         loadCount++
@@ -64,6 +77,8 @@ private class FakeStore(
     override suspend fun subscriptionInfo(): SubscriptionInfo? = subscription
     override suspend fun purchasePackage(packageId: String): PurchaseOutcome {
         purchasedPackageId = packageId
+        purchaseCount++
+        purchaseGate?.await()
         duringPurchase?.invoke()
         if (purchaseResult == PurchaseOutcome.Ativado) _isPremium.value = true
         return purchaseResult
@@ -488,6 +503,178 @@ class PaywallViewModelTest {
         }
         vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
         assertEquals(MENSAL.packageId, store.purchasedPackageId)
+    }
+
+    // ------------------------------------------------------------ resposta perdida (2.389.0)
+
+    private fun lostResultStore(code: PurchaseErrorCode) = FakeStore(
+        offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)),
+        purchaseResult = PurchaseOutcome.Falha("sdk", code),
+    )
+
+    @Test
+    fun `fluxo assinatura_loja-no-app conexao-caiu - loja ativa vira Ativado sem erro nem alerta`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        var activated = 0
+        val vm = viewModel(store, onActivated = { activated++ })
+        vm.onAction(PaywallHostAction.Load)
+        val refreshesBefore = store.refreshCount
+        // A loja cobrou; o app só não recebeu a resposta.
+        store.duringPurchase = { store.chargeAtStore(viaFlow = false) }
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+
+        val p = vm.paywall
+        assertTrue(p.isPremium)
+        assertEquals(true, p.subscription?.isActive)
+        assertNull(p.error)
+        assertFalse(p.isPurchasing)
+        assertEquals(1, activated)
+        assertEquals(refreshesBefore + 1, store.refreshCount)
+        assertTrue(crash.alertTypes.isEmpty())
+    }
+
+    @Test
+    fun `resposta perdida da loja (STORE_ERROR) com isPremium ligado tambem vira Ativado`() {
+        val store = lostResultStore(PurchaseErrorCode.STORE_ERROR)
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        store.duringPurchase = { store.chargeAtStore(viaFlow = true) }
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+
+        assertTrue(vm.paywall.isPremium)
+        assertNull(vm.paywall.error)
+        assertTrue(crash.alertTypes.isEmpty())
+    }
+
+    @Test
+    fun `fluxo assinatura_loja-no-app conexao-caiu - loja inativa mostra o erro de rede`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        var activated = 0
+        val vm = viewModel(store, onActivated = { activated++ })
+        vm.onAction(PaywallHostAction.Load)
+        val refreshesBefore = store.refreshCount
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+
+        val p = vm.paywall
+        assertFalse(p.isPremium)
+        assertFalse(p.isPurchasing)
+        assertEquals(PaywallMessages().purchaseErrors.networkError, p.error)
+        assertEquals(0, activated)
+        // Releu a loja antes de desistir.
+        assertEquals(refreshesBefore + 1, store.refreshCount)
+        assertTrue(crash.alertTypes.isEmpty())
+    }
+
+    @Test
+    fun `incidente com loja inativa continua alertando CompraFalhou depois da releitura`() {
+        val store = lostResultStore(PurchaseErrorCode.UNKNOWN)
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+        assertEquals(PaywallMessages().purchaseErrors.unknown, vm.paywall.error)
+        assertEquals(listOf(PaymentAlertKind.CompraFalhou.slug), crash.alertTypes)
+    }
+
+    @Test
+    fun `recusa do pagamento mostra o erro sem reler a loja`() {
+        for (code in listOf(
+            PurchaseErrorCode.PAYMENT_DECLINED,
+            PurchaseErrorCode.PURCHASE_NOT_ALLOWED,
+            PurchaseErrorCode.ALREADY_OWNED_BY_OTHER_USER,
+            PurchaseErrorCode.PAYMENT_PENDING,
+        )) {
+            val store = lostResultStore(code)
+            val vm = viewModel(store)
+            vm.onAction(PaywallHostAction.Load)
+            val refreshesBefore = store.refreshCount
+            // Mesmo que algo na loja dissesse "ativo", a recusa explícita não vira sucesso.
+            store.duringPurchase = { store.chargeAtStore(viaFlow = false) }
+            vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+
+            assertFalse(vm.paywall.isPremium, "code=$code")
+            assertEquals(code.userMessage(PaywallMessages().purchaseErrors), vm.paywall.error, "code=$code")
+            assertEquals(refreshesBefore, store.refreshCount, "code=$code")
+        }
+    }
+
+    @Test
+    fun `cancelamento nao rele a loja`() {
+        val store = FakeStore(
+            offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)),
+            purchaseResult = PurchaseOutcome.Cancelado,
+        )
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        val refreshesBefore = store.refreshCount
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+        assertEquals(refreshesBefore, store.refreshCount)
+        assertNull(vm.paywall.error)
+    }
+
+    @Test
+    fun `releitura da loja que lanca excecao mantem o erro de sempre`() {
+        val store = object : EntitlementProvider by lostResultStore(PurchaseErrorCode.NETWORK_ERROR) {
+            override suspend fun refresh() = throw IllegalStateException("sem rede")
+        }
+        val vm = PaywallViewModel(
+            entitlementProvider = store,
+            config = PaywallConfig(termsUrl = "https://exemplo.test/t", privacyUrl = "https://exemplo.test/p"),
+            paymentAlerts = PaymentAlertReporter(crash, projeto = "teste", umaVezPorSessao = false),
+            loadMessages = { PaywallMessages() },
+            identityGate = { StoreIdentityStatus.UNMANAGED },
+        )
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+        assertFalse(vm.paywall.isPremium)
+        assertEquals(PaywallMessages().purchaseErrors.networkError, vm.paywall.error)
+    }
+
+    @Test
+    fun `fluxo assinatura_loja-no-app duplo-toque - dois toques antes da loja responder fazem uma compra`() {
+        val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL, ANUAL)))
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        val gate = CompletableDeferred<Unit>()
+        store.purchaseGate = gate
+
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+        assertTrue(vm.paywall.isPurchasing)
+        // Segundo toque no mesmo plano, em outro plano e no Restaurar, com a loja ainda aberta.
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(ANUAL.packageId)))
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
+        gate.complete(Unit)
+
+        assertEquals(1, store.purchaseCount)
+        assertEquals(0, store.restoreCount)
+        assertEquals(MENSAL.packageId, store.purchasedPackageId)
+        assertTrue(vm.paywall.isPremium)
+        assertFalse(vm.paywall.isPurchasing)
+    }
+
+    @Test
+    fun `quem ja era premium nao transforma falha em sucesso pela loja antiga`() {
+        val store = FakeStore(
+            offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)),
+            restoreResult = PurchaseOutcome.Falha("sdk", PurchaseErrorCode.NETWORK_ERROR),
+            subscription = SubscriptionInfo(isActive = true, productId = "premium_mensal_teste"),
+        )
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        assertTrue(vm.paywall.isPremium)
+        val refreshesBefore = store.refreshCount
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
+        assertEquals(PaywallMessages().purchaseErrors.networkError, vm.paywall.error)
+        assertEquals(refreshesBefore, store.refreshCount)
+    }
+
+    @Test
+    fun `restauracao com resposta perdida e loja ativa vira premium`() {
+        val store = FakeStore(restoreResult = PurchaseOutcome.Falha("sdk", PurchaseErrorCode.NETWORK_ERROR))
+        val vm = viewModel(store)
+        store.chargeAtStore(viaFlow = false)
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
+        assertTrue(vm.paywall.isPremium)
+        assertNull(vm.paywall.error)
     }
 
     // ------------------------------------------------------------ restaurar
