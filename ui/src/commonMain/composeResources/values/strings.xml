@@ -1018,6 +1018,13 @@
     <string name="kmplib_photo_editor_discard_message">A foto será guardada como foi tirada, sem as marcas.</string>
     <string name="kmplib_photo_editor_discard_confirm">Descartar</string>
     <string name="kmplib_photo_editor_keep_editing">Continuar editando</string>
+    <string name="kmplib_photo_editor_delete_mark">Excluir marca</string>
+    <string name="kmplib_photo_editor_edit_text">Editar texto</string>
+    <string name="kmplib_photo_editor_trash">Solte aqui para excluir</string>
+    <string name="kmplib_photo_editor_select_next">Selecionar próxima marca</string>
+    <string name="kmplib_photo_editor_select_previous">Selecionar marca anterior</string>
+    <string name="kmplib_photo_editor_mark_selected">Marca selecionada. Arraste para mover; com dois dedos, gire e mude o tamanho.</string>
+    <string name="kmplib_photo_editor_done">Pronto</string>
     <string name="kmplib_photo_editor_color_group">Cor</string>
     <!-- Imagem não aceita (ui/components/ImageRejection.kt, 2.387.0). -->
     <string name="kmplib_image_rejection_title">Imagem não aceita</string>

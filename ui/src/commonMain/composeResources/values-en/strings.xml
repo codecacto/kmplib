@@ -1007,6 +1007,13 @@
     <string name="kmplib_photo_editor_discard_message">The photo will be kept as taken, without the marks.</string>
     <string name="kmplib_photo_editor_discard_confirm">Discard</string>
     <string name="kmplib_photo_editor_keep_editing">Keep editing</string>
+    <string name="kmplib_photo_editor_delete_mark">Delete mark</string>
+    <string name="kmplib_photo_editor_edit_text">Edit text</string>
+    <string name="kmplib_photo_editor_trash">Drop here to delete</string>
+    <string name="kmplib_photo_editor_select_next">Select next mark</string>
+    <string name="kmplib_photo_editor_select_previous">Select previous mark</string>
+    <string name="kmplib_photo_editor_mark_selected">Mark selected. Drag to move; use two fingers to rotate and resize.</string>
+    <string name="kmplib_photo_editor_done">Done</string>
     <string name="kmplib_photo_editor_color_group">Color</string>
     <string name="kmplib_image_rejection_title">Image not accepted</string>
     <string name="kmplib_image_rejection_too_large">The image is too large to upload.</string>

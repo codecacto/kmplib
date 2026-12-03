@@ -5,6 +5,39 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.390.0 — editor de foto: as marcas já colocadas se mexem, como no Instagram
+
+**Aditivo. Não é aviso; sem piso.** Pedido do cliente do CampoRaiz (02/dez/2026): "na foto dos relatórios, movimentar os
+símbolos, escrita, tudo, igual o Instagram". Quem usa `PhotoEditor`/`rememberPhotoEditorState` não muda uma linha.
+
+- **Mover:** arrastar qualquer marca (texto, seta, círculo, traço livre) a reposiciona; o centro dela fica sempre sobre
+  a foto. Regra de toque (`PhotoEditorModel.pressAction` → `PhotoEditorPress`): fora de marca, a ferramenta age; texto
+  se pega sempre; com Círculo/Seta/Texto, qualquer marca se pega direto; com **Riscar**, arrastar sobre um traço
+  DESENHA por cima (nunca bloqueia quem risca) e o TOQUE seleciona — selecionada, arrasta. O toque pega a LINHA da
+  marca (folga de 16 dp) e o balão inteiro do texto; o miolo do círculo segue livre.
+- **Tamanho e giro:** pinça com dois dedos sobre a marca sendo arrastada (ou com um dedo sobre a selecionada) muda a
+  escala (0,3–6×) e gira; em qualquer outro lugar a pinça continua sendo o zoom da foto. `MarkTransform(scale,
+  rotationDegrees)` novo em toda `PhotoMark` (último parâmetro, default sem nenhum), aplicado em torno do centro da
+  marca no espaço em PIXELS da foto (girar em coordenadas normalizadas deformaria) — a escala engrossa traço e letra
+  junto, com o mesmo peso na tela e no JPEG (`drawPhotoMarks`/`renderEditedPhotoJpeg` aplicam).
+- **Editar texto:** tocar num texto abre a edição com o texto dele (confirmar em branco tira o texto; lugar, cor,
+  tamanho e giro ficam). Com uma marca selecionada, cor e espessura escolhidas valem para ela.
+- **Excluir:** arrastar até a **lixeira** que aparece embaixo durante o arrasto (cresce e fica vermelha sobre ela) ou o
+  botão **Excluir marca** da barra da marca selecionada (Editar texto · Excluir marca · Pronto) — o caminho sem gesto.
+  Leitor de tela escolhe a marca pelas ações "Selecionar próxima/anterior marca" da foto.
+- **Desfazer/refazer** cobre mover, girar, redimensionar, editar, recolorir e excluir — um gesto inteiro = uma
+  entrada (`beginManipulation` … `endManipulation(delete)`; `cancelManipulation` se o sistema tira o toque).
+- API nova: `PhotoMark.transform/anchor/translated/withTransform/restyled`; modelo `selectedIndex`, `selectedMark`,
+  `editingTextIndex`, `editingText`, `isManipulating`, `isTextDialogOpen`, `select`, `clearSelection`, `cycleSelection`,
+  `beginManipulation`, `translateSelected`, `transformSelected`, `endManipulation`, `cancelManipulation`,
+  `deleteSelected`, `startTextEdit` (+ as mesmas no `PhotoEditorState`); geometria pura `MarkFrame`, `MarkBox`,
+  `hitTestMarks`, `PhotoMark.isHitAt/baseBounds/pivotOf`, `estimateTextMarkBox`, `PHOTO_EDITOR_MIN/MAX_MARK_SCALE`;
+  `PhotoEditorTexts` ganha `deleteMark`, `editText`, `trash`, `selectNextMark`, `selectPreviousMark`, `markSelected`,
+  `done` (com default, 4 idiomas no `rememberPhotoEditorTexts`); ids `editor-foto-lixeira`, `editor-foto-selecao`,
+  `editor-foto-btn-excluir-marca`, `editor-foto-btn-editar-texto`, `editor-foto-btn-pronto`.
+- `tapAt` com uma marca selecionada só tira a seleção (não abre texto novo nem faz pingo). Formato salvável ganhou escala
+  e giro; o de antes continua sendo lido.
+
 ## 2.389.0 — paywall: compra com a resposta perdida relê a loja antes do erro
 
 **Correção (piso `PaywallViewModel`/`PaywallHost`). Não é aviso.** Achado pelo nível mínimo de testes do Royal Doctor

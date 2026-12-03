@@ -20,7 +20,8 @@
       espessuras, desfazer/refazer, limpar com confirmação, pinça) com JPEG achatado na resolução original.
 - [ ] Guardar a ORIGINAL junto da editada ("Ver original" na revisão) — decisão do fundador pendente (estudo §2).
 - [ ] Editar de novo pela miniatura antes de enviar (exige guardar as marcas, não só o JPEG) — quando um app pedir.
-- [ ] Mover/apagar uma marca específica (hoje só desfazer) e borracha — quando um app pedir.
+- [x] **ENTREGUE na 2.390.0 (CampoRaiz, 02/dez):** mover, mudar o tamanho, girar, editar texto e excluir uma marca específica (lixeira no arrasto + "Excluir marca"), tudo no desfazer.
+- [ ] Borracha — quando um app pedir.
 - [ ] Par web (`@codecacto/weblib`) para o agrônomo marcar na revisão — só se pedirem.
 
 ### Registrado em 27/nov/2026 — origem: **Mais que atleta** (relatório mensal do professor, fotos datadas) — entregue na 2.383.0

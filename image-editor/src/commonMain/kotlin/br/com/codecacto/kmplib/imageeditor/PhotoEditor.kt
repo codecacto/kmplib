@@ -8,6 +8,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateRotation
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,7 +35,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DeleteSweep
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.NorthEast
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
@@ -67,10 +70,15 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFontFamilyResolver
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.font.FontWeight
@@ -90,9 +98,11 @@ import br.com.codecacto.kmplib.ui.components.UnsavedChangesGuard
 import br.com.codecacto.kmplib.ui.components.UnsavedChangesTexts
 import br.com.codecacto.kmplib.ui.components.rememberUnsavedChangesGuard
 import br.com.codecacto.kmplib.ui.theme.readableContentColorFor
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 private const val TAG = "PhotoEditor"
@@ -134,6 +144,23 @@ fun PhotoEditor(
  * - **4 cores** (vermelho, amarelo, branco, preto) e **2 espessuras** (valem para o texto também);
  * - **Desfazer / Refazer**, **Limpar tudo** com confirmação (e o limpar também se desfaz);
  * - **pinça** com dois dedos para ampliar e arrastar (um dedo desenha).
+ *
+ * **Mexer nas marcas já colocadas (2.390.0, como no Instagram):**
+ * - **Arrastar** uma marca a reposiciona. Texto se pega sempre; com Círculo/Seta/Texto escolhidos, qualquer marca se
+ *   pega direto. Com **Riscar**, arrastar começando sobre um traço/círculo/seta DESENHA por cima (riscar sobre o que
+ *   já foi riscado nunca é bloqueado) — para mexer nela, **toque** primeiro (seleciona) e depois arraste. O toque
+ *   pega a LINHA da marca (com folga de 16 dp) e o balão inteiro do texto; o miolo do círculo segue livre.
+ * - **Pinça com dois dedos** muda o tamanho e gira a marca quando ela está sendo arrastada ou quando um dos dedos
+ *   está sobre a marca selecionada; em qualquer outro lugar, a pinça amplia a FOTO, como antes. A escala também
+ *   engrossa o traço e a letra, com o mesmo peso visual na tela e na foto salva.
+ * - **Tocar num texto** abre a edição dele (confirmar em branco tira o texto). Tocar em outra marca a seleciona
+ *   (contorno tracejado); tocar fora tira a seleção. Com uma marca selecionada, a cor e a espessura escolhidas
+ *   passam a valer para ela.
+ * - **Excluir**: arrastar a marca até a **lixeira** que aparece embaixo durante o arrasto (cresce e fica vermelha
+ *   quando a marca está sobre ela) ou, com a marca selecionada, o botão **Excluir marca** da barra que aparece
+ *   embaixo — o caminho sem gesto, para leitor de tela (que escolhe a marca pelas ações "Selecionar próxima/anterior
+ *   marca" da foto).
+ * - Mover, girar, redimensionar, editar e excluir entram no **Desfazer/Refazer**, um gesto inteiro por vez.
  *
  * **Salvar** desenha a foto de novo na resolução original (até [maxOutputDimension]) com as marcas GRAVADAS nela e
  * entrega o JPEG a [onSave]; sem nenhuma marca, entrega os bytes originais sem recomprimir. **Pular** chama [onSkip]
@@ -254,7 +281,7 @@ fun PhotoEditor(
                     textAlign = TextAlign.Center,
                     modifier = Modifier.padding(24.dp).testTag(PhotoEditorTestTags.ERROR),
                 )
-                is Carga.Pronta -> AreaDeDesenho(c.imagem, state, texts.canvasDescription, habilitada = !salvando)
+                is Carga.Pronta -> AreaDeDesenho(c.imagem, state, texts, habilitada = !salvando)
             }
             if (salvando) {
                 Box(
@@ -294,94 +321,339 @@ fun PhotoEditor(
         primaryColor = MaterialTheme.colorScheme.error,
     )
 
-    LaunchedEffect(model.pendingTextAt) { if (model.pendingTextAt != null) textoDigitado = "" }
+    // Texto novo começa vazio; edição de um texto já colocado começa com ele (2.390.0).
+    val emEdicao = model.editingText
+    LaunchedEffect(model.pendingTextAt, model.editingTextIndex) {
+        if (model.isTextDialogOpen) textoDigitado = emEdicao?.text ?: ""
+    }
     AppInputDialog(
-        show = model.pendingTextAt != null,
+        show = model.isTextDialogOpen,
         onDismiss = state::cancelText,
-        title = texts.textTitle,
+        title = if (emEdicao != null) texts.editText else texts.textTitle,
         textFieldValue = textoDigitado,
         onTextFieldValueChange = { textoDigitado = it.take(PHOTO_EDITOR_MAX_TEXT_LENGTH) },
         textFieldLabel = texts.textLabel,
         confirmText = texts.textConfirm,
         dismissText = texts.cancel,
         onConfirm = { state.confirmText(textoDigitado) },
-        confirmEnabled = textoDigitado.isNotBlank(),
+        // Na edição, confirmar em branco tira o texto da foto (e se desfaz).
+        confirmEnabled = emEdicao != null || textoDigitado.isNotBlank(),
     )
 }
 
+/** O que o gesto em andamento está fazendo na área de desenho. */
+private enum class Modo { NENHUM, DESENHAR, MOVER, TRANSFORMAR, ZOOM }
+
 @Composable
-private fun AreaDeDesenho(imagem: ImageBitmap, state: PhotoEditorState, descricao: String, habilitada: Boolean) {
+private fun AreaDeDesenho(imagem: ImageBitmap, state: PhotoEditorState, texts: PhotoEditorTexts, habilitada: Boolean) {
     val medidor = rememberTextMeasurer()
+    val densidade = LocalDensity.current
     val habilitadaAtual by rememberUpdatedState(habilitada)
-    Canvas(
-        Modifier
-            .fillMaxSize()
-            .clipToBounds()
-            .onSizeChanged { state.onLayout(it.width.toFloat(), it.height.toFloat(), imagem.width.toFloat(), imagem.height.toFloat()) }
-            .semantics { contentDescription = descricao }
-            .testTag(PhotoEditorTestTags.CANVAS)
-            .pointerInput(state) {
-                awaitEachGesture {
-                    val primeiro = awaitFirstDown(requireUnconsumed = false)
-                    if (!habilitadaAtual) return@awaitEachGesture
-                    val inicio = primeiro.position
-                    val pontoInicial = state.viewport.toImage(inicio.x, inicio.y)
-                    val dentro = pontoInicial.x in -0.02f..1.02f && pontoInicial.y in -0.02f..1.02f
-                    var pinca = false
-                    var moveu = false
-                    var desenhando = false
-                    if (dentro && state.model.tool != PhotoEditorTool.TEXT) {
-                        state.beginStroke(pontoInicial)
-                        desenhando = true
+    // Lixeira: aparece embaixo só enquanto uma marca é arrastada; soltar sobre ela exclui.
+    var arrastando by remember { mutableStateOf(false) }
+    var sobreLixeira by remember { mutableStateOf(false) }
+    val model = state.model
+
+    Box(Modifier.fillMaxSize()) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .clipToBounds()
+                .onSizeChanged { state.onLayout(it.width.toFloat(), it.height.toFloat(), imagem.width.toFloat(), imagem.height.toFloat()) }
+                .semantics {
+                    contentDescription = texts.canvasDescription
+                    // Leitor de tela: escolhe a marca pelas ações; a barra embaixo exclui/edita.
+                    if (model.hasMarks) {
+                        customActions = listOf(
+                            CustomAccessibilityAction(texts.selectNextMark) { state.cycleSelection(forward = true); true },
+                            CustomAccessibilityAction(texts.selectPreviousMark) { state.cycleSelection(forward = false); true },
+                        )
                     }
-                    primeiro.consume()
-                    while (true) {
-                        val evento = awaitPointerEvent()
-                        val tocando = evento.changes.filter { it.pressed }
-                        if (tocando.isEmpty()) break
-                        if (tocando.size >= 2) {
-                            // Segundo dedo = pinça: a marca começada some (não era desenho).
-                            if (!pinca) {
-                                pinca = true
-                                if (desenhando) state.cancelStroke()
-                                desenhando = false
+                }
+                .testTag(PhotoEditorTestTags.CANVAS)
+                .pointerInput(state, densidade) {
+                    val folgaDoDedo = PHOTO_EDITOR_TOUCH_TOLERANCE_DP * densidade.density
+                    val provedorDeTexto = textMarkBoxProvider(medidor, densidade)
+                    fun marcaSob(x: Float, y: Float): Int? {
+                        val v = state.viewport
+                        if (v.fittedWidth <= 0f) return null
+                        return hitTestMarks(
+                            state.model.marks,
+                            v.toImage(x, y),
+                            MarkFrame(v.fittedWidth, v.fittedHeight),
+                            folgaDoDedo / v.zoom,
+                            provedorDeTexto,
+                        )
+                    }
+                    fun tocaNaMarca(indice: Int, x: Float, y: Float): Boolean {
+                        val v = state.viewport
+                        val marca = state.model.marks.getOrNull(indice) ?: return false
+                        if (v.fittedWidth <= 0f) return false
+                        return marca.isHitAt(v.toImage(x, y), MarkFrame(v.fittedWidth, v.fittedHeight), folgaDoDedo / v.zoom, provedorDeTexto)
+                    }
+                    fun naLixeira(x: Float, y: Float): Boolean {
+                        val cx = size.width / 2f
+                        val cy = size.height - (LIXEIRA_MARGEM_DP + LIXEIRA_TAMANHO_DP / 2f) * densidade.density
+                        return hypot(x - cx, y - cy) <= LIXEIRA_ALCANCE_DP * densidade.density
+                    }
+                    awaitEachGesture {
+                        val primeiro = awaitFirstDown(requireUnconsumed = false)
+                        if (!habilitadaAtual) return@awaitEachGesture
+                        val inicio = primeiro.position
+                        val pontoInicial = state.viewport.toImage(inicio.x, inicio.y)
+                        val dentro = pontoInicial.x in -0.02f..1.02f && pontoInicial.y in -0.02f..1.02f
+                        val selecionadaAntes = state.model.selectedIndex
+                        val tocada = marcaSob(inicio.x, inicio.y)
+                        val acao = state.model.pressAction(tocada)
+                        var modo = Modo.NENHUM
+                        when (acao) {
+                            PhotoEditorPress.MOVE_MARK -> {
+                                state.beginManipulation(tocada!!)
+                                modo = Modo.MOVER
                             }
-                            val centro = evento.calculateCentroid(useCurrent = true)
-                            val pan = evento.calculatePan()
-                            state.transform(evento.calculateZoom(), centro.x, centro.y, pan.x, pan.y)
-                            evento.changes.forEach { it.consume() }
-                        } else if (!pinca) {
-                            val dedo = tocando.first()
-                            if ((dedo.position - inicio).getDistance() > viewConfiguration.touchSlop) moveu = true
-                            if (desenhando) state.extendStroke(state.viewport.toImage(dedo.position.x, dedo.position.y))
-                            dedo.consume()
-                        } else {
-                            evento.changes.forEach { it.consume() }
+                            PhotoEditorPress.DRAW_OR_SELECT, PhotoEditorPress.USE_TOOL ->
+                                if (dentro && state.model.tool != PhotoEditorTool.TEXT) {
+                                    state.beginStroke(pontoInicial)
+                                    modo = Modo.DESENHAR
+                                }
+                        }
+                        primeiro.consume()
+                        var moveu = false
+                        try {
+                            while (true) {
+                                val evento = awaitPointerEvent()
+                                val tocando = evento.changes.filter { it.pressed }
+                                if (tocando.isEmpty()) break
+                                val v = state.viewport
+                                val larguraNaTela = (v.fittedWidth * v.zoom).coerceAtLeast(1f)
+                                val alturaNaTela = (v.fittedHeight * v.zoom).coerceAtLeast(1f)
+                                if (tocando.size >= 2) {
+                                    moveu = true
+                                    if (modo == Modo.MOVER) {
+                                        modo = Modo.TRANSFORMAR
+                                    } else if (modo == Modo.DESENHAR || modo == Modo.NENHUM) {
+                                        // Segundo dedo: o desenho começado some. Se um dos dedos está sobre a marca
+                                        // selecionada, a pinça é DELA; senão, é zoom da foto.
+                                        if (modo == Modo.DESENHAR) state.cancelStroke()
+                                        val alvo = selecionadaAntes?.takeIf { i -> tocando.any { tocaNaMarca(i, it.position.x, it.position.y) } }
+                                        modo = if (alvo != null) {
+                                            state.beginManipulation(alvo)
+                                            Modo.TRANSFORMAR
+                                        } else {
+                                            Modo.ZOOM
+                                        }
+                                    }
+                                    val pan = evento.calculatePan()
+                                    if (modo == Modo.TRANSFORMAR) {
+                                        sobreLixeira = false
+                                        state.transformSelected(
+                                            zoomChange = evento.calculateZoom(),
+                                            rotationChange = evento.calculateRotation(),
+                                            panDx = pan.x / larguraNaTela,
+                                            panDy = pan.y / alturaNaTela,
+                                        )
+                                    } else if (modo == Modo.ZOOM) {
+                                        val centro = evento.calculateCentroid(useCurrent = true)
+                                        state.transform(evento.calculateZoom(), centro.x, centro.y, pan.x, pan.y)
+                                    }
+                                    evento.changes.forEach { it.consume() }
+                                } else {
+                                    val dedo = tocando.first()
+                                    val passouDoLimite = (dedo.position - inicio).getDistance() > viewConfiguration.touchSlop
+                                    when (modo) {
+                                        Modo.DESENHAR -> {
+                                            if (passouDoLimite) moveu = true
+                                            state.extendStroke(state.viewport.toImage(dedo.position.x, dedo.position.y))
+                                        }
+                                        Modo.MOVER, Modo.TRANSFORMAR -> {
+                                            // Só começa a andar depois do limite de toque (um toque não desloca a
+                                            // marca); aí ela vem inteira para baixo do dedo.
+                                            val delta = when {
+                                                moveu -> dedo.position - dedo.previousPosition
+                                                passouDoLimite -> dedo.position - inicio
+                                                else -> null
+                                            }
+                                            if (delta != null) {
+                                                moveu = true
+                                                arrastando = true
+                                                state.translateSelected(delta.x / larguraNaTela, delta.y / alturaNaTela)
+                                                sobreLixeira = naLixeira(dedo.position.x, dedo.position.y)
+                                            }
+                                        }
+                                        Modo.NENHUM -> if (passouDoLimite) moveu = true
+                                        Modo.ZOOM -> Unit
+                                    }
+                                    dedo.consume()
+                                }
+                            }
+                        } catch (e: CancellationException) {
+                            // O sistema tirou o toque (tela recomposta, diálogo por cima): nada fica pela metade.
+                            state.cancelStroke()
+                            state.cancelManipulation()
+                            arrastando = false
+                            sobreLixeira = false
+                            throw e
+                        }
+
+                        val excluir = sobreLixeira
+                        arrastando = false
+                        sobreLixeira = false
+                        when (modo) {
+                            Modo.DESENHAR -> when {
+                                // Toque sem arrastar sobre traço/círculo/seta com Riscar: seleciona (não vira pingo).
+                                !moveu && acao == PhotoEditorPress.DRAW_OR_SELECT && tocada != null -> {
+                                    state.cancelStroke()
+                                    state.select(tocada)
+                                }
+                                // Toque fora com uma marca selecionada: só tira a seleção.
+                                !moveu && selecionadaAntes != null -> state.cancelStroke()
+                                else -> state.endStroke()
+                            }
+                            Modo.MOVER -> if (!moveu) {
+                                state.endManipulation()
+                                val marca = tocada?.let { state.model.marks.getOrNull(it) }
+                                when {
+                                    marca is PhotoMark.Text -> state.startTextEdit(tocada)
+                                    selecionadaAntes == tocada -> state.clearSelection()
+                                }
+                            } else {
+                                state.endManipulation(delete = excluir)
+                            }
+                            Modo.TRANSFORMAR -> state.endManipulation(delete = excluir)
+                            Modo.ZOOM -> Unit
+                            Modo.NENHUM -> if (!moveu) {
+                                if (dentro) state.tapAt(pontoInicial) else state.clearSelection()
+                            }
                         }
                     }
-                    if (desenhando) state.endStroke()
-                    if (!pinca && !moveu && dentro && state.model.tool == PhotoEditorTool.TEXT) state.tapAt(pontoInicial)
+                },
+        ) {
+            val v = state.viewport
+            if (v.fittedWidth <= 0f) return@Canvas
+            val esquerda = v.fittedLeft
+            val topo = v.fittedTop
+            withTransform({
+                translate(v.panX, v.panY)
+                scale(v.zoom, v.zoom, pivot = center)
+            }) {
+                drawImage(
+                    imagem,
+                    srcOffset = IntOffset.Zero,
+                    srcSize = IntSize(imagem.width, imagem.height),
+                    dstOffset = IntOffset(esquerda.roundToInt(), topo.roundToInt()),
+                    dstSize = IntSize(v.fittedWidth.roundToInt(), v.fittedHeight.roundToInt()),
+                    filterQuality = FilterQuality.Medium,
+                )
+                val area = Rect(esquerda, topo, esquerda + v.fittedWidth, topo + v.fittedHeight)
+                drawPhotoMarks(state.model.visibleMarks, area, medidor)
+                val selecionada = state.model.selectedMark
+                if (selecionada != null && !sobreLixeira && !state.model.isTextDialogOpen) {
+                    drawMarkSelection(selecionada, area, medidor, v.zoom)
                 }
-            },
-    ) {
-        val v = state.viewport
-        if (v.fittedWidth <= 0f) return@Canvas
-        val esquerda = v.fittedLeft
-        val topo = v.fittedTop
-        withTransform({
-            translate(v.panX, v.panY)
-            scale(v.zoom, v.zoom, pivot = center)
-        }) {
-            drawImage(
-                imagem,
-                srcOffset = IntOffset.Zero,
-                srcSize = IntSize(imagem.width, imagem.height),
-                dstOffset = IntOffset(esquerda.roundToInt(), topo.roundToInt()),
-                dstSize = IntSize(v.fittedWidth.roundToInt(), v.fittedHeight.roundToInt()),
-                filterQuality = FilterQuality.Medium,
-            )
-            drawPhotoMarks(state.model.visibleMarks, Rect(esquerda, topo, esquerda + v.fittedWidth, topo + v.fittedHeight), medidor)
+            }
         }
+
+        if (arrastando) {
+            Lixeira(texts.trash, ativa = sobreLixeira, modifier = Modifier.align(Alignment.BottomCenter))
+        } else if (model.selectedMark != null && !model.isTextDialogOpen) {
+            BarraDaMarca(
+                texts = texts,
+                eTexto = model.selectedMark is PhotoMark.Text,
+                habilitada = habilitada,
+                onEditar = { model.selectedIndex?.let(state::startTextEdit) },
+                onExcluir = state::deleteSelected,
+                onPronto = state::clearSelection,
+                modifier = Modifier.align(Alignment.BottomCenter),
+            )
+        }
+    }
+}
+
+/** Folga do dedo para pegar uma marca já colocada (sobre a linha dela ou o balão do texto). */
+private const val PHOTO_EDITOR_TOUCH_TOLERANCE_DP = 16f
+private const val LIXEIRA_TAMANHO_DP = 64f
+private const val LIXEIRA_MARGEM_DP = 28f
+private const val LIXEIRA_ALCANCE_DP = 56f
+
+/** A lixeira do arrasto, no padrão do Instagram: cresce e fica vermelha quando a marca está sobre ela. */
+@Composable
+private fun Lixeira(rotulo: String, ativa: Boolean, modifier: Modifier) {
+    val vermelho = MaterialTheme.colorScheme.error
+    Column(
+        modifier.padding(bottom = LIXEIRA_MARGEM_DP.dp).testTag(PhotoEditorTestTags.TRASH),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Box(Modifier.size(LIXEIRA_TAMANHO_DP.dp), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier
+                    .size(if (ativa) LIXEIRA_TAMANHO_DP.dp else 52.dp)
+                    .clip(CircleShape)
+                    .background(if (ativa) vermelho else Fundo.copy(alpha = 0.6f))
+                    .border(2.dp, TextoClaro, CircleShape)
+                    .semantics { contentDescription = rotulo },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Rounded.Delete,
+                    contentDescription = null,
+                    tint = if (ativa) readableContentColorFor(vermelho) else TextoClaro,
+                    modifier = Modifier.size(if (ativa) 32.dp else 26.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * As ações da marca selecionada, embaixo da foto: Editar texto (se for texto), Excluir marca e Pronto. É também o
+ * caminho para quem não arrasta (leitor de tela, mão ocupada): a lixeira é atalho, não a única forma de excluir.
+ */
+@Composable
+private fun BarraDaMarca(
+    texts: PhotoEditorTexts,
+    eTexto: Boolean,
+    habilitada: Boolean,
+    onEditar: () -> Unit,
+    onExcluir: () -> Unit,
+    onPronto: () -> Unit,
+    modifier: Modifier,
+) {
+    Column(
+        modifier
+            .fillMaxWidth()
+            .background(Fundo.copy(alpha = 0.72f))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+            .testTag(PhotoEditorTestTags.SELECTION_BAR),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(
+            texts.markSelected,
+            color = TextoClaro,
+            fontSize = 13.sp,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (eTexto) {
+                AcaoDaMarca(Icons.Rounded.Edit, texts.editText, habilitada, onEditar, PhotoEditorTestTags.EDIT_TEXT)
+            }
+            AcaoDaMarca(Icons.Rounded.Delete, texts.deleteMark, habilitada, onExcluir, PhotoEditorTestTags.DELETE_MARK)
+            AcaoDaMarca(Icons.Rounded.Check, texts.done, habilitada, onPronto, PhotoEditorTestTags.DONE)
+        }
+    }
+}
+
+@Composable
+private fun AcaoDaMarca(icone: ImageVector, rotulo: String, habilitada: Boolean, onClick: () -> Unit, tag: String) {
+    TextButton(
+        onClick = onClick,
+        enabled = habilitada,
+        modifier = Modifier.heightIn(min = 56.dp).testTag(tag),
+    ) {
+        Icon(icone, contentDescription = null, tint = TextoClaro, modifier = Modifier.size(24.dp))
+        Spacer(Modifier.width(6.dp))
+        Text(rotulo, color = TextoClaro, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -53,17 +53,49 @@ data class MarkPoint(val x: Float, val y: Float) {
     fun clamped(): MarkPoint = MarkPoint(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
 }
 
-/** Uma marca sobre a foto. Imutável: o histórico guarda listas delas. */
+/**
+ * Uma marca sobre a foto. Imutável: o histórico guarda listas delas.
+ *
+ * Desde a 2.390.0 toda marca tem [transform] (tamanho e giro, default sem nenhum) e pode ser movida depois de
+ * colocada ([translated]); quem já cria marcas pelos construtores não muda nada — o parâmetro novo é o último e tem
+ * default.
+ */
 sealed interface PhotoMark {
     val color: PhotoEditorColor
     val width: PhotoEditorStrokeWidth
+
+    /** Tamanho e giro aplicados em torno do centro da marca (ver [MarkTransform]). */
+    val transform: MarkTransform
+
+    /** O ponto que representa a marca para mantê-la sobre a foto ao arrastar (centro da geometria, normalizado). */
+    val anchor: MarkPoint
+
+    /** A mesma marca deslocada de ([dx], [dy]) em coordenadas normalizadas. */
+    fun translated(dx: Float, dy: Float): PhotoMark
+
+    /** A mesma marca com outra [MarkTransform]. */
+    fun withTransform(transform: MarkTransform): PhotoMark
+
+    /** A mesma marca com outra cor e espessura (marca selecionada + toque na paleta). */
+    fun restyled(color: PhotoEditorColor, width: PhotoEditorStrokeWidth): PhotoMark
 
     /** Traço livre. Um ponto só = um pingo (toque sem arrastar). */
     data class Freehand(
         val points: List<MarkPoint>,
         override val color: PhotoEditorColor,
         override val width: PhotoEditorStrokeWidth,
-    ) : PhotoMark
+        override val transform: MarkTransform = MarkTransform.Identity,
+    ) : PhotoMark {
+        override val anchor: MarkPoint
+            get() = if (points.isEmpty()) MarkPoint(0.5f, 0.5f) else MarkPoint(
+                (points.minOf { it.x } + points.maxOf { it.x }) / 2f,
+                (points.minOf { it.y } + points.maxOf { it.y }) / 2f,
+            )
+
+        override fun translated(dx: Float, dy: Float): PhotoMark = copy(points = points.map { MarkPoint(it.x + dx, it.y + dy) })
+        override fun withTransform(transform: MarkTransform): PhotoMark = copy(transform = transform)
+        override fun restyled(color: PhotoEditorColor, width: PhotoEditorStrokeWidth): PhotoMark = copy(color = color, width = width)
+    }
 
     /** Elipse inscrita no retângulo de [start] a [end]. */
     data class Circle(
@@ -71,7 +103,14 @@ sealed interface PhotoMark {
         val end: MarkPoint,
         override val color: PhotoEditorColor,
         override val width: PhotoEditorStrokeWidth,
-    ) : PhotoMark
+        override val transform: MarkTransform = MarkTransform.Identity,
+    ) : PhotoMark {
+        override val anchor: MarkPoint get() = MarkPoint((start.x + end.x) / 2f, (start.y + end.y) / 2f)
+        override fun translated(dx: Float, dy: Float): PhotoMark =
+            copy(start = MarkPoint(start.x + dx, start.y + dy), end = MarkPoint(end.x + dx, end.y + dy))
+        override fun withTransform(transform: MarkTransform): PhotoMark = copy(transform = transform)
+        override fun restyled(color: PhotoEditorColor, width: PhotoEditorStrokeWidth): PhotoMark = copy(color = color, width = width)
+    }
 
     /** Seta de [start] (cauda) a [end] (ponta). */
     data class Arrow(
@@ -79,7 +118,14 @@ sealed interface PhotoMark {
         val end: MarkPoint,
         override val color: PhotoEditorColor,
         override val width: PhotoEditorStrokeWidth,
-    ) : PhotoMark
+        override val transform: MarkTransform = MarkTransform.Identity,
+    ) : PhotoMark {
+        override val anchor: MarkPoint get() = MarkPoint((start.x + end.x) / 2f, (start.y + end.y) / 2f)
+        override fun translated(dx: Float, dy: Float): PhotoMark =
+            copy(start = MarkPoint(start.x + dx, start.y + dy), end = MarkPoint(end.x + dx, end.y + dy))
+        override fun withTransform(transform: MarkTransform): PhotoMark = copy(transform = transform)
+        override fun restyled(color: PhotoEditorColor, width: PhotoEditorStrokeWidth): PhotoMark = copy(color = color, width = width)
+    }
 
     /** Texto centrado em [center], com fundo que contrasta com a [color]. */
     data class Text(
@@ -87,9 +133,34 @@ sealed interface PhotoMark {
         val text: String,
         override val color: PhotoEditorColor,
         override val width: PhotoEditorStrokeWidth,
+        override val transform: MarkTransform = MarkTransform.Identity,
     ) : PhotoMark {
-        override fun toString(): String = "Text(center=$center, length=${text.length}, color=$color, width=$width)"
+        override val anchor: MarkPoint get() = center
+        override fun translated(dx: Float, dy: Float): PhotoMark = copy(center = MarkPoint(center.x + dx, center.y + dy))
+        override fun withTransform(transform: MarkTransform): PhotoMark = copy(transform = transform)
+        override fun restyled(color: PhotoEditorColor, width: PhotoEditorStrokeWidth): PhotoMark = copy(color = color, width = width)
+
+        override fun toString(): String =
+            "Text(center=$center, length=${text.length}, color=$color, width=$width, transform=$transform)"
     }
+}
+
+/**
+ * O que um dedo que DESCE faz no [PhotoEditor] (2.390.0) — a regra de "desenhar ou mexer", pura e testada
+ * ([PhotoEditorModel.pressAction]).
+ */
+enum class PhotoEditorPress {
+    /** Fora de qualquer marca: a ferramenta atual age (desenha; com Texto, o toque abre a digitação). */
+    USE_TOOL,
+
+    /** Sobre uma marca que se pega direto: arrastar move, pinça muda tamanho/giro, toque seleciona (texto: edita). */
+    MOVE_MARK,
+
+    /**
+     * Sobre um traço/círculo/seta NÃO selecionado com a ferramenta Riscar: arrastar DESENHA por cima (riscar sobre o
+     * que já foi riscado nunca é bloqueado); só o toque sem arrastar seleciona a marca.
+     */
+    DRAW_OR_SELECT,
 }
 
 /**
@@ -102,12 +173,14 @@ const val PHOTO_EDITOR_MIN_SHAPE_DRAG: Float = 0.015f
 const val PHOTO_EDITOR_MAX_TEXT_LENGTH: Int = 80
 
 /**
- * O estado PURO do editor: marcas, histórico de desfazer/refazer, a marca em andamento, o texto sendo digitado e a
- * ferramenta/cor/espessura escolhidas. Cada operação devolve um modelo novo — é o que o [PhotoEditorState] guarda e o
- * que o teste exercita sem Compose.
+ * O estado PURO do editor: marcas, histórico de desfazer/refazer, a marca em andamento, o texto sendo digitado, a
+ * marca selecionada e a ferramenta/cor/espessura escolhidas. Cada operação devolve um modelo novo — é o que o
+ * [PhotoEditorState] guarda e o que o teste exercita sem Compose.
  *
  * Histórico por FOTOGRAFIA da lista: cada mudança empilha a lista anterior. As listas são curtas (dezenas de marcas),
- * e assim "Limpar tudo" também se desfaz.
+ * e assim "Limpar tudo" também se desfaz. Mexer numa marca (2.390.0) — mover, girar, mudar o tamanho, trocar o texto,
+ * a cor ou excluir — também é UMA entrada: o gesto inteiro (descer o dedo, arrastar, pinçar, soltar) vira uma
+ * fotografia só ([beginManipulation] … [endManipulation]), e não uma por quadro.
  */
 data class PhotoEditorModel(
     val marks: List<PhotoMark> = emptyList(),
@@ -117,8 +190,14 @@ data class PhotoEditorModel(
     val tool: PhotoEditorTool = PhotoEditorTool.DRAW,
     val color: PhotoEditorColor = PhotoEditorColor.RED,
     val width: PhotoEditorStrokeWidth = PhotoEditorStrokeWidth.THICK,
-    /** Ponto onde o texto vai entrar enquanto a pessoa digita; `null` = sem diálogo de texto. */
+    /** Ponto onde o texto vai entrar enquanto a pessoa digita; `null` = sem diálogo de texto NOVO. */
     val pendingTextAt: MarkPoint? = null,
+    /** A marca selecionada (índice em [marks]); `null` = nenhuma. Não entra no histórico. */
+    val selectedIndex: Int? = null,
+    /** As marcas de ANTES do gesto em andamento sobre a marca selecionada; `null` = nenhum gesto. */
+    val manipulationBase: List<PhotoMark>? = null,
+    /** O texto já colocado que está sendo editado (índice em [marks]); `null` = nenhum. */
+    val editingTextIndex: Int? = null,
 ) {
     val canUndo: Boolean get() = undoStack.isNotEmpty()
     val canRedo: Boolean get() = redoStack.isNotEmpty()
@@ -127,9 +206,32 @@ data class PhotoEditorModel(
     /** O que se desenha: as marcas mais a que está sendo feita agora. */
     val visibleMarks: List<PhotoMark> get() = draft?.let { marks + it } ?: marks
 
-    fun selectTool(tool: PhotoEditorTool): PhotoEditorModel = copy(tool = tool, draft = null, pendingTextAt = null)
-    fun selectColor(color: PhotoEditorColor): PhotoEditorModel = copy(color = color)
-    fun selectWidth(width: PhotoEditorStrokeWidth): PhotoEditorModel = copy(width = width)
+    /** A marca selecionada, se houver. */
+    val selectedMark: PhotoMark? get() = selectedIndex?.let { marks.getOrNull(it) }
+
+    /** O texto em edição, se houver. */
+    val editingText: PhotoMark.Text? get() = editingTextIndex?.let { marks.getOrNull(it) as? PhotoMark.Text }
+
+    /** Há um gesto em andamento sobre a marca selecionada. */
+    val isManipulating: Boolean get() = manipulationBase != null
+
+    /** Há um diálogo de texto aberto (novo ou edição). */
+    val isTextDialogOpen: Boolean get() = pendingTextAt != null || editingText != null
+
+    fun selectTool(tool: PhotoEditorTool): PhotoEditorModel = copy(tool = tool, draft = null, pendingTextAt = null).semSelecao()
+
+    /** Escolhe a cor das próximas marcas; com uma marca selecionada, ela muda de cor também (entra no histórico). */
+    fun selectColor(color: PhotoEditorColor): PhotoEditorModel = copy(color = color).restyleSelected()
+
+    /** Escolhe a espessura das próximas marcas; com uma marca selecionada, ela muda também (entra no histórico). */
+    fun selectWidth(width: PhotoEditorStrokeWidth): PhotoEditorModel = copy(width = width).restyleSelected()
+
+    private fun restyleSelected(): PhotoEditorModel {
+        val i = selectedIndex ?: return this
+        val m = marks.getOrNull(i) ?: return this
+        if (m.color == color && m.width == width) return this
+        return commit(marks.replaced(i, m.restyled(color, width)))
+    }
 
     /** O dedo desceu no ponto [at]. Com a ferramenta de texto não faz nada: texto entra pelo toque ([tapAt]). */
     fun beginStroke(at: MarkPoint): PhotoEditorModel {
@@ -140,7 +242,7 @@ data class PhotoEditorModel(
             PhotoEditorTool.ARROW -> PhotoMark.Arrow(p, p, color, width)
             PhotoEditorTool.TEXT -> return this
         }
-        return copy(draft = nova)
+        return copy(draft = nova).semSelecao()
     }
 
     /** O dedo andou até [to]. */
@@ -172,19 +274,145 @@ data class PhotoEditorModel(
     /** A marca em andamento some sem entrar no histórico (o segundo dedo desceu: é pinça, não desenho). */
     fun cancelStroke(): PhotoEditorModel = copy(draft = null)
 
-    /** Toque simples em [at]: com a ferramenta de texto abre a digitação ali. */
-    fun tapAt(at: MarkPoint): PhotoEditorModel =
-        if (tool == PhotoEditorTool.TEXT) copy(pendingTextAt = at.clamped()) else this
+    /**
+     * Toque simples (sem arrastar) FORA das marcas em [at]: com uma marca selecionada, só tira a seleção; senão, com
+     * a ferramenta de texto, abre a digitação ali.
+     */
+    fun tapAt(at: MarkPoint): PhotoEditorModel = when {
+        selectedIndex != null -> semSelecao()
+        tool == PhotoEditorTool.TEXT -> copy(pendingTextAt = at.clamped())
+        else -> this
+    }
 
-    /** Confirma o texto digitado (em branco = nada entra). */
+    /**
+     * O que o dedo que desce sobre a marca [hitIndex] (de [hitTestMarks]; `null` = fora das marcas) deve fazer:
+     *
+     * - fora de marca → [PhotoEditorPress.USE_TOOL];
+     * - sobre a marca JÁ selecionada, ou sobre um TEXTO, ou com Círculo/Seta/Texto escolhidos → [PhotoEditorPress.MOVE_MARK];
+     * - sobre traço/círculo/seta não selecionado com Riscar → [PhotoEditorPress.DRAW_OR_SELECT] (arrastar risca por
+     *   cima, tocar seleciona) — quem risca não fica preso numa marca só por começar em cima dela.
+     */
+    fun pressAction(hitIndex: Int?): PhotoEditorPress {
+        val alvo = hitIndex?.let { marks.getOrNull(it) } ?: return PhotoEditorPress.USE_TOOL
+        return when {
+            hitIndex == selectedIndex -> PhotoEditorPress.MOVE_MARK
+            alvo is PhotoMark.Text -> PhotoEditorPress.MOVE_MARK
+            tool == PhotoEditorTool.DRAW -> PhotoEditorPress.DRAW_OR_SELECT
+            else -> PhotoEditorPress.MOVE_MARK
+        }
+    }
+
+    /** Seleciona a marca [index] (fora da lista = tira a seleção). */
+    fun select(index: Int?): PhotoEditorModel =
+        if (index == null || index !in marks.indices) semSelecao() else copy(selectedIndex = index, draft = null)
+
+    fun clearSelection(): PhotoEditorModel = semSelecao()
+
+    /** Seleção pelo leitor de tela: vai para a próxima marca ([forward]) ou a anterior, dando a volta. */
+    fun cycleSelection(forward: Boolean): PhotoEditorModel {
+        if (marks.isEmpty()) return this
+        val atual = selectedIndex
+        val proximo = when {
+            atual == null -> if (forward) marks.lastIndex else 0
+            forward -> (atual + 1) % marks.size
+            else -> (atual - 1 + marks.size) % marks.size
+        }
+        return select(proximo)
+    }
+
+    /** Começa um gesto sobre a marca [index]: ela fica selecionada e o estado de antes é guardado para UM desfazer. */
+    fun beginManipulation(index: Int): PhotoEditorModel {
+        if (index !in marks.indices) return this
+        return copy(selectedIndex = index, manipulationBase = marks, draft = null)
+    }
+
+    /**
+     * Arrasta a marca selecionada por ([dx], [dy]) normalizados. O centro dela fica sempre sobre a foto: ela pode
+     * encostar na borda, mas não sumir para fora.
+     */
+    fun translateSelected(dx: Float, dy: Float): PhotoEditorModel {
+        val i = selectedIndex ?: return this
+        val m = marks.getOrNull(i) ?: return this
+        val a = m.anchor
+        val ddx = (a.x + dx).coerceIn(0f, 1f) - a.x
+        val ddy = (a.y + dy).coerceIn(0f, 1f) - a.y
+        if (ddx == 0f && ddy == 0f) return this
+        return copy(marks = marks.replaced(i, m.translated(ddx, ddy)))
+    }
+
+    /**
+     * A pinça sobre a marca selecionada: multiplica o tamanho por [zoomChange], soma [rotationChange] graus (horário)
+     * e arrasta por ([panDx], [panDy]) normalizados.
+     */
+    fun transformSelected(zoomChange: Float, rotationChange: Float, panDx: Float = 0f, panDy: Float = 0f): PhotoEditorModel {
+        val i = selectedIndex ?: return this
+        val m = marks.getOrNull(i) ?: return this
+        val transformada = copy(marks = marks.replaced(i, m.withTransform(m.transform.combined(zoomChange, rotationChange))))
+        return transformada.translateSelected(panDx, panDy)
+    }
+
+    /**
+     * Fim do gesto: se a marca mudou, o estado de antes entra no histórico (um desfazer volta o gesto inteiro). Com
+     * [delete] (soltou sobre a lixeira), a marca sai — e também se desfaz.
+     */
+    fun endManipulation(delete: Boolean = false): PhotoEditorModel {
+        val base = manipulationBase ?: return this
+        val semGesto = copy(manipulationBase = null)
+        val i = selectedIndex
+        if (delete && i != null && i in marks.indices) {
+            return semGesto.copy(
+                marks = marks.filterIndexed { idx, _ -> idx != i },
+                undoStack = undoStack + listOf(base),
+                redoStack = emptyList(),
+                selectedIndex = null,
+            )
+        }
+        if (marks == base) return semGesto
+        return semGesto.copy(undoStack = undoStack + listOf(base), redoStack = emptyList())
+    }
+
+    /** O gesto foi interrompido (o sistema tirou o toque): a marca volta a como estava. */
+    fun cancelManipulation(): PhotoEditorModel {
+        val base = manipulationBase ?: return this
+        return copy(marks = base, manipulationBase = null)
+    }
+
+    /** Exclui a marca selecionada (botão "Excluir marca"); entra no histórico. */
+    fun deleteSelected(): PhotoEditorModel {
+        val i = selectedIndex ?: return this
+        if (i !in marks.indices) return semSelecao()
+        return commit(marks.filterIndexed { idx, _ -> idx != i }).copy(selectedIndex = null, manipulationBase = null)
+    }
+
+    /** Abre a edição do texto já colocado [index] (toque no texto, como no Instagram). */
+    fun startTextEdit(index: Int): PhotoEditorModel {
+        if (marks.getOrNull(index) !is PhotoMark.Text) return this
+        return copy(editingTextIndex = index, selectedIndex = index, pendingTextAt = null, draft = null, manipulationBase = null)
+    }
+
+    /**
+     * Confirma o texto digitado. Texto NOVO em branco = nada entra. Na EDIÇÃO de um texto já colocado: em branco =
+     * o texto sai (como apagar tudo no Instagram); igual ao de antes = nada muda; diferente = troca, mantendo lugar,
+     * cor, tamanho e giro. Tudo entra no histórico.
+     */
     fun confirmText(text: String): PhotoEditorModel {
-        val at = pendingTextAt ?: return this
         val limpo = text.trim().take(PHOTO_EDITOR_MAX_TEXT_LENGTH)
+        val editando = editingTextIndex
+        if (editando != null) {
+            val atual = marks.getOrNull(editando) as? PhotoMark.Text ?: return copy(editingTextIndex = null)
+            val fechado = copy(editingTextIndex = null)
+            return when {
+                limpo.isEmpty() -> fechado.commit(marks.filterIndexed { i, _ -> i != editando }).copy(selectedIndex = null)
+                limpo == atual.text -> fechado
+                else -> fechado.commit(marks.replaced(editando, atual.copy(text = limpo)))
+            }
+        }
+        val at = pendingTextAt ?: return this
         if (limpo.isEmpty()) return copy(pendingTextAt = null)
         return commit(marks + PhotoMark.Text(at, limpo, color, width)).copy(pendingTextAt = null)
     }
 
-    fun cancelText(): PhotoEditorModel = copy(pendingTextAt = null)
+    fun cancelText(): PhotoEditorModel = copy(pendingTextAt = null, editingTextIndex = null)
 
     fun undo(): PhotoEditorModel {
         if (!canUndo) return this
@@ -193,7 +421,7 @@ data class PhotoEditorModel(
             undoStack = undoStack.dropLast(1),
             redoStack = redoStack + listOf(marks),
             draft = null,
-        )
+        ).semSelecao()
     }
 
     fun redo(): PhotoEditorModel {
@@ -203,12 +431,17 @@ data class PhotoEditorModel(
             redoStack = redoStack.dropLast(1),
             undoStack = undoStack + listOf(marks),
             draft = null,
-        )
+        ).semSelecao()
     }
 
     /** Tira todas as marcas — e entra no histórico, então "Desfazer" traz de volta. */
-    fun clear(): PhotoEditorModel = if (!hasMarks) copy(draft = null) else commit(emptyList()).copy(draft = null)
+    fun clear(): PhotoEditorModel =
+        (if (!hasMarks) copy(draft = null) else commit(emptyList()).copy(draft = null)).semSelecao()
 
     private fun commit(novas: List<PhotoMark>): PhotoEditorModel =
         copy(marks = novas, undoStack = undoStack + listOf(marks), redoStack = emptyList())
+
+    private fun semSelecao(): PhotoEditorModel = copy(selectedIndex = null, manipulationBase = null, editingTextIndex = null)
 }
+
+private fun <T> List<T>.replaced(index: Int, value: T): List<T> = mapIndexed { i, v -> if (i == index) value else v }

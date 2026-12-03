@@ -33,6 +33,13 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_undo
 import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_unreadable
 import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_width_thick
 import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_width_thin
+import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_delete_mark
+import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_edit_text
+import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_trash
+import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_select_next
+import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_select_previous
+import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_mark_selected
+import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_done
 import br.com.codecacto.kmplib.ui.locale.kmpStringResource
 
 /** Textos do [PhotoEditor]. Default no idioma da tela ([rememberPhotoEditorTexts]: pt-BR, en, es, pt-PT). */
@@ -68,6 +75,15 @@ data class PhotoEditorTexts(
     val discardMessage: String,
     val discardConfirm: String,
     val keepEditing: String,
+    // 2.390.0 — mexer nas marcas já colocadas. Default em pt-BR para quem monta os textos à mão continuar compilando;
+    // o [rememberPhotoEditorTexts] traz os 4 idiomas.
+    val deleteMark: String = "Excluir marca",
+    val editText: String = "Editar texto",
+    val trash: String = "Solte aqui para excluir",
+    val selectNextMark: String = "Selecionar próxima marca",
+    val selectPreviousMark: String = "Selecionar marca anterior",
+    val markSelected: String = "Marca selecionada. Arraste para mover; com dois dedos, gire e mude o tamanho.",
+    val done: String = "Pronto",
 ) {
     fun tool(tool: PhotoEditorTool): String = when (tool) {
         PhotoEditorTool.DRAW -> toolDraw
@@ -123,6 +139,13 @@ fun rememberPhotoEditorTexts(): PhotoEditorTexts = PhotoEditorTexts(
     discardMessage = kmpStringResource(Res.string.kmplib_photo_editor_discard_message),
     discardConfirm = kmpStringResource(Res.string.kmplib_photo_editor_discard_confirm),
     keepEditing = kmpStringResource(Res.string.kmplib_photo_editor_keep_editing),
+    deleteMark = kmpStringResource(Res.string.kmplib_photo_editor_delete_mark),
+    editText = kmpStringResource(Res.string.kmplib_photo_editor_edit_text),
+    trash = kmpStringResource(Res.string.kmplib_photo_editor_trash),
+    selectNextMark = kmpStringResource(Res.string.kmplib_photo_editor_select_next),
+    selectPreviousMark = kmpStringResource(Res.string.kmplib_photo_editor_select_previous),
+    markSelected = kmpStringResource(Res.string.kmplib_photo_editor_mark_selected),
+    done = kmpStringResource(Res.string.kmplib_photo_editor_done),
 )
 
 /** Ids de automação (Maestro) do [PhotoEditor]. */
@@ -136,6 +159,15 @@ object PhotoEditorTestTags {
     const val CLEAR = "editor-foto-btn-limpar"
     const val SAVING = "editor-foto-salvando"
     const val ERROR = "editor-foto-erro"
+
+    /** A lixeira que aparece embaixo enquanto uma marca é arrastada (2.390.0). */
+    const val TRASH = "editor-foto-lixeira"
+
+    /** A barra de ações da marca selecionada (2.390.0). */
+    const val SELECTION_BAR = "editor-foto-selecao"
+    const val DELETE_MARK = "editor-foto-btn-excluir-marca"
+    const val EDIT_TEXT = "editor-foto-btn-editar-texto"
+    const val DONE = "editor-foto-btn-pronto"
 
     fun tool(tool: PhotoEditorTool): String = "editor-foto-ferramenta-" + when (tool) {
         PhotoEditorTool.DRAW -> "riscar"
