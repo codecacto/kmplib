@@ -5,6 +5,38 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.391.0 — código de 6 dígitos por e-mail em ação destrutiva + "Começar do zero" com lixeira de 30 dias
+
+**Aditivo. Não é aviso; sem piso.** Padrão da fábrica decidido pelo fundador em 06/dez/2026 (contrato em
+`docs/tarefas/2026-12-06-zerar-dados-e-codigo-por-email.md`, o mesmo da backlib `backlib-data-reset` e da weblib).
+Tudo no `kmplib-auth`, pacote `br.com.codecacto.kmplib.account`. Quem não liga nada não muda uma linha.
+
+- **Passo do código** — `SensitiveCodeRepository`/`RestSensitiveCodeRepository(api, mePath)` (`POST {me}/sensitive-code`
+  com `{"acao":"EXCLUIR_CONTA"|"ZERAR_DADOS"}` → `SensitiveCodeSent(sentTo, expiresInSeconds, resendInSeconds)`);
+  `SensitiveCodeController(repo, SensitiveAction, scope, clock)` (`request()` respeita a contagem do reenvio,
+  `updateCode` só algarismos até 6 — colar "Seu código: 123456" funciona, `handleFailure(e)` põe
+  `EMAIL_CODE_REQUIRED/INVALID/EXPIRED/LOCKED` no campo e devolve `true`; EXPIRED/LOCKED só saem com código novo;
+  429 `EMAIL_CODE_RATE_LIMITED` usa `details.reenviarEmSegundos` na contagem; 409 `EMAIL_REQUIRED` tem frase própria);
+  `rememberSensitiveCodeController`; tela `SensitiveCodeStep(controller)` ("Enviamos um código para lo***@gmail.com",
+  6 caixas do `DigitBoxField`, validade, "Reenviar código em N s"; completar NÃO confirma sozinho). Ids `codigo-email-*`.
+  `SensitiveCodeErrorKind`, `SensitiveCodeException`, `Throwable.sensitiveCodeErrorKind()`, `sanitizeSensitiveCode`.
+- **Exclusão de conta com código** — `AccountDeletionDialog(show, onDismiss, emailCode: SensitiveCodeController?,
+  onConfirm = { palavra, codigo -> })` (sobrecarga nova; `emailCode = null` = o diálogo de antes): EXCLUIR → Continuar
+  pede o código → "Excluir conta". `AccountDeletionService.scheduleAccountDeletion(confirmation, code)` e
+  `AccountDeletionRepository.requestDeletion(confirmation, code)` mandam `{"confirmacao":"EXCLUIR","codigo":"123456"}`
+  (método com default na interface: repositório próprio do app compila igual). Código válido dispensa a senha
+  (servidor com `AccountDeletionConfig(emailCode = true)`).
+- **Começar do zero** — `DataResetDialog(show, onDismiss, repository, codeRepository, onReset, options, keptItems)`:
+  dois cartões (`DataResetOption(scope, title, description)`, `DataResetScope.MOVEMENT`/`ALL` = `MOVIMENTO`/`TUDO`) +
+  "Ficam: …" → digitar ZERAR → código → "Apagar dados"; palavra recusada pelo servidor volta ao passo dela, código
+  errado fica no campo, o resto junto dos botões. `RestDataResetRepository(api, basePath)` (`POST {base}`,
+  `GET {base}`, `POST {base}/{id}/restaurar`), `DataResetFlow`/`rememberDataResetFlow`, `DataResetResult`,
+  `DataResetException`. **Lixeira**: `DataResetTrashScreen(repository, onBack, options)` / `DataResetTrashContent` /
+  `DataResetTrashController` — quando, quem, opção, "Pode desfazer até DD/MM", **Desfazer** com confirmação, puxar
+  para atualizar e recarga no `ON_RESUME`; `DataResetRecord.statusAt` (`RESTORABLE`/`RESTORED`/`EXPIRED`).
+  Ids `zerar-*`. Textos nos 4 idiomas (`rememberDataResetTexts`, `rememberSensitiveCodeTexts`).
+- `kmplib-auth` passa a declarar `androidx.lifecycle.runtime.compose` (o `LifecycleResumeEffect` da lixeira).
+
 ## 2.390.0 — editor de foto: as marcas já colocadas se mexem, como no Instagram
 
 **Aditivo. Não é aviso; sem piso.** Pedido do cliente do CampoRaiz (02/dez/2026): "na foto dos relatórios, movimentar os

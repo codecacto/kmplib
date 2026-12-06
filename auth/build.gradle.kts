@@ -25,6 +25,8 @@ kotlin {
             // segurado enquanto a conta com exclusão programada cobre a área logada.
             implementation(libs.androidx.lifecycle.viewmodel.compose)
             implementation(libs.compose.ui.backhandler)
+            // Lixeira do "Começar do zero" (2.391.0): recarrega no ON_RESUME (`LifecycleResumeEffect`).
+            implementation(libs.androidx.lifecycle.runtime.compose)
         }
 
         commonTest.dependencies {

@@ -86,6 +86,22 @@ interface AccountDeletionRepository {
      */
     suspend fun requestDeletion(confirmation: String? = null): Result<AccountDeletionStatus>
 
+    /**
+     * `DELETE {me}` com a palavra **e o código de 6 dígitos por e-mail** (2.391.0) —
+     * `{"confirmacao": "EXCLUIR", "codigo": "123456"}`, para backend com
+     * `AccountDeletionConfig(emailCode = true)`. Código errado/vencido/esgotado volta como
+     * [AccountDeletionRequestException] com `serverCode` `EMAIL_CODE_*` (passe ao
+     * `SensitiveCodeController.handleFailure`). [code] `null` = o mesmo que [requestDeletion].
+     *
+     * Default (repositório próprio do app): sem código, delega; com código, falha — implemente.
+     */
+    suspend fun requestDeletion(confirmation: String?, code: String?): Result<AccountDeletionStatus> =
+        if (code == null) {
+            requestDeletion(confirmation)
+        } else {
+            Result.failure(UnsupportedOperationException("Este AccountDeletionRepository não envia o código por e-mail"))
+        }
+
     /** `GET {me}/deletion` — a situação atual. Atualiza o [AccountDeletionState] (pendente cobre; não pendente limpa). */
     suspend fun deletionStatus(): Result<AccountDeletionStatus>
 
@@ -113,11 +129,14 @@ class RestAccountDeletionRepository(
     private val confirmationField: String = AccountDeletionService.DEFAULT_CONFIRMATION_FIELD,
 ) : AccountDeletionRepository {
 
-    override suspend fun requestDeletion(confirmation: String?): Result<AccountDeletionStatus> {
-        val resposta = if (confirmation == null) {
+    override suspend fun requestDeletion(confirmation: String?): Result<AccountDeletionStatus> =
+        requestDeletion(confirmation, code = null)
+
+    override suspend fun requestDeletion(confirmation: String?, code: String?): Result<AccountDeletionStatus> {
+        val resposta = if (confirmation == null && code == null) {
             api.deleteJson(paths.request)
         } else {
-            api.deleteJson(paths.request, accountDeletionConfirmationBody(confirmationField, confirmation))
+            api.deleteJson(paths.request, accountDeletionConfirmationBody(confirmationField, confirmation, code))
         }
         return resposta.toStatus("pedido de exclusão") { corpo ->
             // 202 sem corpo legível ainda é exclusão programada: o servidor aceitou o pedido.

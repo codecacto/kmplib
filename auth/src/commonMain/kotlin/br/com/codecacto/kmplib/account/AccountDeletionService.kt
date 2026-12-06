@@ -141,23 +141,33 @@ class AccountDeletionService(
      * que voltou ao login. Nunca lança. Sem [deletionRepository] configurado ⇒ falha (erro de
      * montagem, não do usuário).
      */
-    suspend fun scheduleAccountDeletion(confirmation: String?): Result<AccountDeletionScheduled> {
+    suspend fun scheduleAccountDeletion(confirmation: String?): Result<AccountDeletionScheduled> =
+        scheduleAccountDeletion(confirmation, code = null)
+
+    /**
+     * [scheduleAccountDeletion] com o **código de 6 dígitos por e-mail** (2.391.0) — para backend com
+     * `AccountDeletionConfig(emailCode = true)`. O código válido satisfaz a reautenticação recente no
+     * servidor (não pede a senha). Código recusado volta como [AccountDeletionRequestException] com
+     * `serverCode` `EMAIL_CODE_*`: passe a falha ao `SensitiveCodeController.handleFailure`.
+     */
+    suspend fun scheduleAccountDeletion(confirmation: String?, code: String?): Result<AccountDeletionScheduled> {
         val repo = deletionRepository ?: return Result.failure(
             IllegalStateException("AccountDeletionService sem deletionRepository: exclusão com carência não configurada"),
         )
         auth.currentUserSync?.id ?: return Result.failure(AuthException.NotAuthenticated)
 
-        val purger = localData ?: return programar(repo, contaLocal = null, confirmation = confirmation)
+        val purger = localData ?: return programar(repo, contaLocal = null, confirmation = confirmation, code = code)
         val conta = purger.activeAccountId()
-        return purger.withSyncPaused { programar(repo, contaLocal = conta, confirmation = confirmation) }
+        return purger.withSyncPaused { programar(repo, contaLocal = conta, confirmation = confirmation, code = code) }
     }
 
     private suspend fun programar(
         repo: AccountDeletionRepository,
         contaLocal: String?,
         confirmation: String?,
+        code: String?,
     ): Result<AccountDeletionScheduled> {
-        val pedido = repo.requestDeletion(confirmation)
+        val pedido = repo.requestDeletion(confirmation, code)
         val status = pedido.getOrElse { falha ->
             if (falha !is ReauthRequiredException) {
                 AppLogger.e(TAG, "Pedido de exclusão recusado; sessão preservada")
@@ -347,6 +357,21 @@ class AccountDeletionService(
  */
 internal fun accountDeletionConfirmationBody(field: String, confirmation: String): String =
     JsonObject(mapOf(field to JsonPrimitive(confirmation.trim()))).toString()
+
+/**
+ * Corpo com a palavra e o código por e-mail (2.391.0): `{"confirmacao": "EXCLUIR", "codigo": "123456"}`.
+ * Campo `null` não vai. O código sai só com os algarismos. Puro e testado.
+ */
+internal fun accountDeletionConfirmationBody(field: String, confirmation: String?, code: String?): String =
+    JsonObject(
+        buildMap {
+            confirmation?.let { put(field, JsonPrimitive(it.trim())) }
+            code?.let { put(ACCOUNT_DELETION_CODE_FIELD, JsonPrimitive(it.filter { c -> c in '0'..'9' })) }
+        },
+    ).toString()
+
+/** O campo do código por e-mail no corpo das ações destrutivas (contrato da fábrica, 06/dez/2026). */
+const val ACCOUNT_DELETION_CODE_FIELD: String = "codigo"
 
 /**
  * Resultado (sucesso) da exclusão LGPD. Distingue exclusão total de exclusão com resíduo benigno

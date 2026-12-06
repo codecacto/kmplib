@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import br.com.codecacto.kmplib.generated.resources.Res
+import br.com.codecacto.kmplib.generated.resources.kmplib_account_deletion_code_confirm
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_deletion_dialog_cancel
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_deletion_dialog_confirm
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_deletion_dialog_field_error
@@ -69,6 +70,7 @@ import br.com.codecacto.kmplib.ui.components.AppButton
 import br.com.codecacto.kmplib.ui.components.AppOutlinedButton
 import br.com.codecacto.kmplib.ui.components.RecentAuthHost
 import br.com.codecacto.kmplib.ui.components.AppInputDialog
+import br.com.codecacto.kmplib.ui.components.AppDialog
 import br.com.codecacto.kmplib.ui.components.typedConfirmationMatches
 import br.com.codecacto.kmplib.ui.locale.kmpStringResource
 import kotlin.time.Clock
@@ -190,6 +192,111 @@ fun AccountDeletionDialog(
         // Ação irreversível: confirmar no vermelho do tema, texto em `onError` (2.333.0).
         confirmButtonColor = MaterialTheme.colorScheme.error,
     )
+}
+
+/**
+ * **"Excluir sua conta?" com o código de 6 dígitos por e-mail** (2.391.0, padrão da fábrica de
+ * 06/dez/2026): digitar EXCLUIR → "Continuar" pede o código ([emailCode], ação
+ * [SensitiveAction.DELETE_ACCOUNT]) → digitar o código → "Excluir conta" chama [onConfirm] com a palavra
+ * e o código. Passe a `AccountDeletionService.scheduleAccountDeletion(typed, code)`; na falha,
+ * `emailCode.handleFailure(e)` (código errado/vencido/esgotado vai para o campo) e, se devolver `false`,
+ * mostre a frase em [errorMessage]. O código válido dispensa a reautenticação por senha (servidor).
+ *
+ * [emailCode] `null` = o diálogo de antes (só a palavra; [onConfirm] recebe `code = null`) — para o
+ * projeto cujo servidor ainda não ligou `AccountDeletionConfig(emailCode = true)`.
+ *
+ * ```kotlin
+ * val codigo = rememberSensitiveCodeController(koinInject<SensitiveCodeRepository>(), SensitiveAction.DELETE_ACCOUNT)
+ * AccountDeletionDialog(show = aberto, onDismiss = { aberto = false }, emailCode = codigo,
+ *     onConfirm = { palavra, cod -> vm.excluir(palavra, cod) }, isLoading = st.excluindo, errorMessage = st.erro)
+ * ```
+ */
+@Composable
+fun AccountDeletionDialog(
+    show: Boolean,
+    onDismiss: () -> Unit,
+    emailCode: SensitiveCodeController?,
+    onConfirm: (typed: String, code: String?) -> Unit,
+    modifier: Modifier = Modifier,
+    isLoading: Boolean = false,
+    confirmationWord: String = ACCOUNT_DELETION_CONFIRMATION_WORD,
+    texts: AccountDeletionDialogTexts = rememberAccountDeletionDialogTexts(confirmationWord),
+    errorMessage: String? = null,
+    codeTexts: SensitiveCodeTexts = rememberSensitiveCodeTexts(),
+    confirmWithCodeText: String = kmpStringResource(Res.string.kmplib_account_deletion_code_confirm),
+) {
+    if (emailCode == null) {
+        AccountDeletionDialog(
+            show = show,
+            onDismiss = onDismiss,
+            onConfirm = { onConfirm(it, null) },
+            modifier = modifier,
+            isLoading = isLoading,
+            confirmationWord = confirmationWord,
+            texts = texts,
+            errorMessage = errorMessage,
+        )
+        return
+    }
+    var typed by remember { mutableStateOf("") }
+    var noCodigo by remember { mutableStateOf(false) }
+    LaunchedEffect(show) {
+        if (!show) {
+            typed = ""
+            noCodigo = false
+            emailCode.reset()
+        }
+    }
+    val codigo by emailCode.state.collectAsState()
+    val confere = typedConfirmationMatches(typed, confirmationWord)
+    val confirmar = { if (confere && codigo.canSubmit && !isLoading) onConfirm(typed, codigo.code) }
+
+    AppDialog(
+        show = show,
+        onDismiss = { if (!isLoading) onDismiss() },
+        title = texts.title,
+        dismissOnClickOutside = !isLoading,
+        dismissOnBackPress = !isLoading,
+        modifier = modifier,
+    ) {
+        if (!noCodigo) {
+            DialogMessage(texts.message)
+            DialogWordField(
+                typed = typed,
+                onTyped = { typed = it },
+                label = texts.fieldLabel,
+                placeholder = confirmationWord,
+                error = accountDeletionFieldError(typed, confirmationWord, texts.fieldError),
+                enabled = !isLoading,
+            )
+            DialogButtons(
+                dismissText = texts.cancel,
+                onDismiss = onDismiss,
+                confirmText = codeTexts.continueLabel,
+                onConfirm = {
+                    if (confere) {
+                        noCodigo = true
+                        if (emailCode.state.value.sent == null) emailCode.request()
+                    }
+                },
+                confirmEnabled = confere,
+                isLoading = false,
+                destructive = false,
+            )
+        } else {
+            SensitiveCodeStep(controller = emailCode, enabled = !isLoading, texts = codeTexts, onDone = confirmar)
+            DialogError(errorMessage)
+            DialogButtons(
+                dismissText = codeTexts.back,
+                onDismiss = { noCodigo = false },
+                confirmText = confirmWithCodeText,
+                onConfirm = confirmar,
+                confirmEnabled = codigo.canSubmit,
+                isLoading = isLoading,
+                destructive = true,
+            )
+        }
+    }
 }
 
 // ------------------------------------------------------------------------- tela da conta pendente
