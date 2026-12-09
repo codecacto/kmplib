@@ -13,7 +13,10 @@ enum class PhotoEditorTool {
     /** Seta do ponto onde o dedo desceu (cauda) até onde soltou (ponta). */
     ARROW,
 
-    /** Toca no ponto, digita, o texto aparece ali com fundo legível. */
+    /**
+     * Texto digitado DIRETO sobre a foto (2.392.0, como no Instagram): o botão abre a caixa no meio da área visível,
+     * o toque na foto abre a caixa naquele ponto; o texto sai com fundo legível.
+     */
     TEXT,
 }
 
@@ -190,7 +193,7 @@ data class PhotoEditorModel(
     val tool: PhotoEditorTool = PhotoEditorTool.DRAW,
     val color: PhotoEditorColor = PhotoEditorColor.RED,
     val width: PhotoEditorStrokeWidth = PhotoEditorStrokeWidth.THICK,
-    /** Ponto onde o texto vai entrar enquanto a pessoa digita; `null` = sem diálogo de texto NOVO. */
+    /** Ponto onde o texto NOVO vai entrar enquanto a pessoa digita; `null` = nenhum texto novo em digitação. */
     val pendingTextAt: MarkPoint? = null,
     /** A marca selecionada (índice em [marks]); `null` = nenhuma. Não entra no histórico. */
     val selectedIndex: Int? = null,
@@ -215,18 +218,39 @@ data class PhotoEditorModel(
     /** Há um gesto em andamento sobre a marca selecionada. */
     val isManipulating: Boolean get() = manipulationBase != null
 
-    /** Há um diálogo de texto aberto (novo ou edição). */
+    /**
+     * Há um texto em digitação (novo ou edição). O nome vem de quando a digitação era num diálogo; desde a 2.392.0 é a
+     * caixa sobre a foto ([isEditingText] é o mesmo valor).
+     */
     val isTextDialogOpen: Boolean get() = pendingTextAt != null || editingText != null
+
+    /** Há um texto sendo digitado sobre a foto (novo ou edição) — 2.392.0. */
+    val isEditingText: Boolean get() = isTextDialogOpen
+
+    /**
+     * O que se desenha na foto enquanto a caixa de texto está aberta (2.392.0): as marcas visíveis SEM o texto que está
+     * sendo editado — ele aparece na caixa de digitação, não duas vezes.
+     */
+    val marksOnCanvas: List<PhotoMark>
+        get() {
+            val editando = editingTextIndex?.takeIf { editingText != null } ?: return visibleMarks
+            return visibleMarks.filterIndexed { i, _ -> i != editando }
+        }
 
     fun selectTool(tool: PhotoEditorTool): PhotoEditorModel = copy(tool = tool, draft = null, pendingTextAt = null).semSelecao()
 
-    /** Escolhe a cor das próximas marcas; com uma marca selecionada, ela muda de cor também (entra no histórico). */
+    /**
+     * Escolhe a cor das próximas marcas; com uma marca selecionada, ela muda de cor também (entra no histórico).
+     * Com um texto em digitação (2.392.0), a cor vale para a caixa na hora e entra no histórico junto com o texto, ao
+     * concluir ([confirmText]) — uma entrada só.
+     */
     fun selectColor(color: PhotoEditorColor): PhotoEditorModel = copy(color = color).restyleSelected()
 
     /** Escolhe a espessura das próximas marcas; com uma marca selecionada, ela muda também (entra no histórico). */
     fun selectWidth(width: PhotoEditorStrokeWidth): PhotoEditorModel = copy(width = width).restyleSelected()
 
     private fun restyleSelected(): PhotoEditorModel {
+        if (editingTextIndex != null) return this // aplicado no confirmText, junto com o texto
         val i = selectedIndex ?: return this
         val m = marks.getOrNull(i) ?: return this
         if (m.color == color && m.width == width) return this
@@ -384,16 +408,35 @@ data class PhotoEditorModel(
         return commit(marks.filterIndexed { idx, _ -> idx != i }).copy(selectedIndex = null, manipulationBase = null)
     }
 
-    /** Abre a edição do texto já colocado [index] (toque no texto, como no Instagram). */
+    /**
+     * Abre a caixa de um texto NOVO em [at] (2.392.0): toque no botão Texto (no meio da área visível) ou na foto com a
+     * ferramenta Texto. A ferramenta passa a ser Texto e a seleção sai.
+     */
+    fun openNewText(at: MarkPoint = MarkPoint(0.5f, 0.5f)): PhotoEditorModel =
+        copy(tool = PhotoEditorTool.TEXT, draft = null).semSelecao().copy(pendingTextAt = at.clamped())
+
+    /**
+     * Abre a edição do texto já colocado [index] (toque no texto, como no Instagram), NO LUGAR. A cor e a espessura
+     * escolhidas passam a ser as dele, para a paleta mostrar o que ele tem e a troca valer para ele.
+     */
     fun startTextEdit(index: Int): PhotoEditorModel {
-        if (marks.getOrNull(index) !is PhotoMark.Text) return this
-        return copy(editingTextIndex = index, selectedIndex = index, pendingTextAt = null, draft = null, manipulationBase = null)
+        val texto = marks.getOrNull(index) as? PhotoMark.Text ?: return this
+        return copy(
+            editingTextIndex = index,
+            selectedIndex = index,
+            pendingTextAt = null,
+            draft = null,
+            manipulationBase = null,
+            color = texto.color,
+            width = texto.width,
+        )
     }
 
     /**
-     * Confirma o texto digitado. Texto NOVO em branco = nada entra. Na EDIÇÃO de um texto já colocado: em branco =
-     * o texto sai (como apagar tudo no Instagram); igual ao de antes = nada muda; diferente = troca, mantendo lugar,
-     * cor, tamanho e giro. Tudo entra no histórico.
+     * Confirma o texto digitado ("Concluir" ou toque fora da caixa). Texto NOVO em branco = nada entra (a caixa é
+     * descartada). Na EDIÇÃO de um texto já colocado: em branco = o texto sai (como apagar tudo no Instagram); texto e
+     * cor/espessura iguais aos de antes = nada muda; senão troca, mantendo lugar, tamanho e giro, com a cor e a
+     * espessura escolhidas durante a digitação. Tudo entra no histórico, uma entrada só.
      */
     fun confirmText(text: String): PhotoEditorModel {
         val limpo = text.trim().take(PHOTO_EDITOR_MAX_TEXT_LENGTH)
@@ -403,8 +446,8 @@ data class PhotoEditorModel(
             val fechado = copy(editingTextIndex = null)
             return when {
                 limpo.isEmpty() -> fechado.commit(marks.filterIndexed { i, _ -> i != editando }).copy(selectedIndex = null)
-                limpo == atual.text -> fechado
-                else -> fechado.commit(marks.replaced(editando, atual.copy(text = limpo)))
+                limpo == atual.text && color == atual.color && width == atual.width -> fechado
+                else -> fechado.commit(marks.replaced(editando, atual.copy(text = limpo, color = color, width = width)))
             }
         }
         val at = pendingTextAt ?: return this

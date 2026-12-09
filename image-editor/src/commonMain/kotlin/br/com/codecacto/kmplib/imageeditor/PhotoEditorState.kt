@@ -53,6 +53,19 @@ class PhotoEditorState(initial: PhotoEditorModel = PhotoEditorModel()) {
     fun deleteSelected() { model = model.deleteSelected() }
     fun startTextEdit(index: Int) { model = model.startTextEdit(index) }
 
+    /**
+     * Abre a caixa de um texto NOVO (2.392.0). Sem [at], no meio do que está À VISTA da foto (com zoom, o meio da
+     * imagem pode estar fora da tela).
+     */
+    fun openNewText(at: MarkPoint? = null) { model = model.openNewText(at ?: visibleCenter()) }
+
+    /** O ponto da foto no meio da área de desenho (preso à foto). */
+    fun visibleCenter(): MarkPoint {
+        val v = viewport
+        if (v.fittedWidth <= 0f) return MarkPoint(0.5f, 0.5f)
+        return v.toImage(v.canvasWidth / 2f, v.canvasHeight / 2f).clamped()
+    }
+
     /** A área de desenho ou a foto mudou de tamanho (abriu, girou a tela). */
     fun onLayout(canvasWidth: Float, canvasHeight: Float, imageWidth: Float, imageHeight: Float) {
         val v = viewport

@@ -21,6 +21,8 @@ kotlin {
             api(project(":kmplib-ui"))
             implementation(libs.compose.components.resources)
             implementation(libs.kotlinx.coroutines.core)
+            // Voltar do sistema com a caixa de texto aberta conclui o texto (2.392.0).
+            implementation(libs.compose.ui.backhandler)
         }
         androidMain.dependencies {
             // Orientação da foto que chega com tag EXIF (galeria): a imagem é posta em pé antes de editar.

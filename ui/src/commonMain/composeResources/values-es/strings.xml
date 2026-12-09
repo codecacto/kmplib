@@ -1014,6 +1014,7 @@
     <string name="kmplib_photo_editor_select_previous">Seleccionar la marca anterior</string>
     <string name="kmplib_photo_editor_mark_selected">Marca seleccionada. Arrastra para mover; con dos dedos, gira y cambia el tamaño.</string>
     <string name="kmplib_photo_editor_done">Listo</string>
+    <string name="kmplib_photo_editor_text_done">Listo</string>
     <string name="kmplib_photo_editor_color_group">Color</string>
     <string name="kmplib_image_rejection_title">Imagen no aceptada</string>
     <string name="kmplib_image_rejection_too_large">La imagen es demasiado grande para enviar.</string>

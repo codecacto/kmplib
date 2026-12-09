@@ -18,6 +18,8 @@
 
 - [x] **ENTREGUE na 2.385.0:** `kmplib-image-editor` — `PhotoEditor` (Riscar, Círculo, Seta, Texto com fundo, 4 cores, 2
       espessuras, desfazer/refazer, limpar com confirmação, pinça) com JPEG achatado na resolução original.
+- [x] **ENTREGUE na 2.390.0 / 2.392.0:** marcas editáveis (arrastar, pinça, lixeira) e texto digitado direto sobre
+      a foto, como no Instagram (CampoRaiz).
 - [ ] Guardar a ORIGINAL junto da editada ("Ver original" na revisão) — decisão do fundador pendente (estudo §2).
 - [ ] Editar de novo pela miniatura antes de enviar (exige guardar as marcas, não só o JPEG) — quando um app pedir.
 - [x] **ENTREGUE na 2.390.0 (CampoRaiz, 02/dez):** mover, mudar o tamanho, girar, editar texto e excluir uma marca específica (lixeira no arrasto + "Excluir marca"), tudo no desfazer.

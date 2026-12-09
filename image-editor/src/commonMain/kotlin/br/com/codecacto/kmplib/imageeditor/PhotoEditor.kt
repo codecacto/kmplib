@@ -91,8 +91,32 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldBuffer
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.backhandler.BackHandler
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.unit.Constraints
+import kotlin.math.min
 import br.com.codecacto.kmplib.core.util.AppLogger
-import br.com.codecacto.kmplib.ui.components.AppInputDialog
 import br.com.codecacto.kmplib.ui.components.ConfirmationDialog
 import br.com.codecacto.kmplib.ui.components.UnsavedChangesGuard
 import br.com.codecacto.kmplib.ui.components.UnsavedChangesTexts
@@ -139,8 +163,11 @@ fun PhotoEditor(
  * **Editor de foto** em tela cheia (2.385.0): a foto encaixada no meio, marcas por cima e as ferramentas numa barra
  * embaixo, com botões grandes (uso no sol e com luva).
  *
- * - **Riscar** (traço livre), **Círculo** e **Seta** (arrasta e solta), **Texto** (toca no ponto, digita; o texto sai
- *   com fundo que contrasta com a cor);
+ * - **Riscar** (traço livre), **Círculo** e **Seta** (arrasta e solta), **Texto** (2.392.0, como no Instagram: o
+ *   botão já abre uma caixa no meio da foto com o teclado, e tocar na foto com Texto escolhido abre a caixa naquele
+ *   ponto; digita-se DIRETO sobre a foto, com a cor e o fundo de contraste finais, a foto escurecida por trás e
+ *   "Concluir" no topo; tocar fora ou "Concluir" confirma, vazio descarta; a cor e a espessura trocam durante a
+ *   digitação, pela paleta acima do teclado);
  * - **4 cores** (vermelho, amarelo, branco, preto) e **2 espessuras** (valem para o texto também);
  * - **Desfazer / Refazer**, **Limpar tudo** com confirmação (e o limpar também se desfaz);
  * - **pinça** com dois dedos para ampliar e arrastar (um dedo desenha).
@@ -153,7 +180,7 @@ fun PhotoEditor(
  * - **Pinça com dois dedos** muda o tamanho e gira a marca quando ela está sendo arrastada ou quando um dos dedos
  *   está sobre a marca selecionada; em qualquer outro lugar, a pinça amplia a FOTO, como antes. A escala também
  *   engrossa o traço e a letra, com o mesmo peso visual na tela e na foto salva.
- * - **Tocar num texto** abre a edição dele (confirmar em branco tira o texto). Tocar em outra marca a seleciona
+ * - **Tocar num texto** abre a edição dele NO LUGAR, na mesma caixa (concluir em branco tira o texto). Tocar em outra marca a seleciona
  *   (contorno tracejado); tocar fora tira a seleção. Com uma marca selecionada, a cor e a espessura escolhidas
  *   passam a valer para ela.
  * - **Excluir**: arrastar a marca até a **lixeira** que aparece embaixo durante o arrasto (cresce e fica vermelha
@@ -212,13 +239,16 @@ fun PhotoEditor(
     var salvando by remember { mutableStateOf(false) }
     var erroAoSalvar by remember { mutableStateOf(false) }
     var confirmarLimpar by remember { mutableStateOf(false) }
-    var textoDigitado by remember { mutableStateOf("") }
     val model = state.model
+    // Onde a área de desenho está na tela (para a caixa de texto abrir sobre o ponto certo da foto).
+    var origemDaArea by remember { mutableStateOf(Offset.Zero) }
 
     val guarda = rememberUnsavedChangesGuard(dirty = model.hasMarks && !salvando)
     UnsavedChangesGuard(
         state = guarda,
         onBack = onSkip,
+        // Com a caixa de texto aberta, o voltar do sistema CONCLUI o texto (a caixa tem o seu BackHandler).
+        interceptSystemBack = !model.isEditingText,
         texts = UnsavedChangesTexts(
             title = texts.discardTitle,
             message = texts.discardMessage,
@@ -258,56 +288,68 @@ fun PhotoEditor(
         }
     }
 
-    Column(modifier.fillMaxSize().background(Fundo).testTag(PhotoEditorTestTags.ROOT)) {
-        BarraDoTopo(
-            texts = texts,
-            podeSalvar = carga is Carga.Pronta && !salvando,
-            podeDesfazer = model.canUndo && !salvando,
-            podeRefazer = model.canRedo && !salvando,
-            podeLimpar = model.hasMarks && !salvando,
-            onPular = { guarda.requestExit(onSkip) },
-            onDesfazer = state::undo,
-            onRefazer = state::redo,
-            onLimpar = { confirmarLimpar = true },
-            onSalvar = salvar,
-        )
-        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-            when (val c = carga) {
-                Carga.Carregando -> CircularProgressIndicator(color = TextoClaro)
-                Carga.Falhou -> Text(
-                    texts.unreadable,
-                    color = TextoClaro,
-                    fontSize = 18.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.padding(24.dp).testTag(PhotoEditorTestTags.ERROR),
-                )
-                is Carga.Pronta -> AreaDeDesenho(c.imagem, state, texts, habilitada = !salvando)
-            }
-            if (salvando) {
-                Box(
-                    Modifier.fillMaxSize().background(Fundo.copy(alpha = 0.55f)).testTag(PhotoEditorTestTags.SAVING),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        CircularProgressIndicator(color = TextoClaro)
-                        Text(texts.saving, color = TextoClaro, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+    Box(modifier.fillMaxSize().background(Fundo).testTag(PhotoEditorTestTags.ROOT)) {
+        Column(Modifier.fillMaxSize()) {
+            BarraDoTopo(
+                texts = texts,
+                podeSalvar = carga is Carga.Pronta && !salvando,
+                podeDesfazer = model.canUndo && !salvando,
+                podeRefazer = model.canRedo && !salvando,
+                podeLimpar = model.hasMarks && !salvando,
+                onPular = { guarda.requestExit(onSkip) },
+                onDesfazer = state::undo,
+                onRefazer = state::redo,
+                onLimpar = { confirmarLimpar = true },
+                onSalvar = salvar,
+            )
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                when (val c = carga) {
+                    Carga.Carregando -> CircularProgressIndicator(color = TextoClaro)
+                    Carga.Falhou -> Text(
+                        texts.unreadable,
+                        color = TextoClaro,
+                        fontSize = 18.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(24.dp).testTag(PhotoEditorTestTags.ERROR),
+                    )
+                    is Carga.Pronta -> AreaDeDesenho(
+                        c.imagem,
+                        state,
+                        texts,
+                        habilitada = !salvando && !model.isEditingText,
+                        onPosicionada = { origemDaArea = it },
+                    )
+                }
+                if (salvando) {
+                    Box(
+                        Modifier.fillMaxSize().background(Fundo.copy(alpha = 0.55f)).testTag(PhotoEditorTestTags.SAVING),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            CircularProgressIndicator(color = TextoClaro)
+                            Text(texts.saving, color = TextoClaro, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
+                if (erroAoSalvar) {
+                    Text(
+                        texts.exportFailed,
+                        color = TextoClaro,
+                        fontSize = 16.sp,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.error.copy(alpha = 0.9f))
+                            .padding(12.dp)
+                            .testTag(PhotoEditorTestTags.ERROR),
+                    )
+                }
             }
-            if (erroAoSalvar) {
-                Text(
-                    texts.exportFailed,
-                    color = TextoClaro,
-                    fontSize = 16.sp,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.error.copy(alpha = 0.9f))
-                        .padding(12.dp)
-                        .testTag(PhotoEditorTestTags.ERROR),
-                )
-            }
+            if (carga is Carga.Pronta) BarraDeFerramentas(state, texts, habilitada = !salvando)
         }
-        if (carga is Carga.Pronta) BarraDeFerramentas(state, texts, habilitada = !salvando)
+        // Texto digitado direto sobre a foto (2.392.0): por cima de TUDO, com a paleta acima do teclado.
+        if (carga is Carga.Pronta && model.isEditingText && !salvando) {
+            CaixaDeTexto(state, texts, origemDaArea)
+        }
     }
 
     ConfirmationDialog(
@@ -320,32 +362,171 @@ fun PhotoEditor(
         onDismiss = { confirmarLimpar = false },
         primaryColor = MaterialTheme.colorScheme.error,
     )
+}
 
-    // Texto novo começa vazio; edição de um texto já colocado começa com ele (2.390.0).
+/** Folga mínima entre a caixa de texto e a borda da tela. */
+private const val TEXTO_FOLGA_DP = 16f
+
+/**
+ * A caixa de texto SOBRE a foto (2.392.0), como no Instagram: a foto escurece por trás, a caixa abre no ponto do texto
+ * (preso à área visível acima do teclado), com a letra, a cor e o fundo que o [PhotoMark.Text] terá na foto — o que se
+ * digita é o que fica. Em cima, "Concluir"; acima do teclado, a paleta (cor e espessura valem na hora). Tocar fora da
+ * caixa, "Concluir", a tecla de ação do teclado e o voltar do sistema concluem; vazio descarta (texto novo) ou tira o
+ * texto (edição) — regra em [PhotoEditorModel.confirmText].
+ */
+@Composable
+private fun CaixaDeTexto(state: PhotoEditorState, texts: PhotoEditorTexts, origemDaArea: Offset) {
+    val model = state.model
     val emEdicao = model.editingText
-    LaunchedEffect(model.pendingTextAt, model.editingTextIndex) {
-        if (model.isTextDialogOpen) textoDigitado = emEdicao?.text ?: ""
+    // Uma sessão por texto aberto: novo (no ponto) ou edição (pelo índice). O texto não vai a estado salvo.
+    val sessao = model.editingTextIndex?.let { "edicao-$it" } ?: "novo-${model.pendingTextAt}"
+    val campo = remember(sessao) { TextFieldState(emEdicao?.text.orEmpty()) }
+    val foco = remember { FocusRequester() }
+    val teclado = LocalSoftwareKeyboardController.current
+    val concluir: () -> Unit = {
+        teclado?.hide()
+        state.confirmText(campo.text.toString())
     }
-    AppInputDialog(
-        show = model.isTextDialogOpen,
-        onDismiss = state::cancelText,
-        title = if (emEdicao != null) texts.editText else texts.textTitle,
-        textFieldValue = textoDigitado,
-        onTextFieldValueChange = { textoDigitado = it.take(PHOTO_EDITOR_MAX_TEXT_LENGTH) },
-        textFieldLabel = texts.textLabel,
-        confirmText = texts.textConfirm,
-        dismissText = texts.cancel,
-        onConfirm = { state.confirmText(textoDigitado) },
-        // Na edição, confirmar em branco tira o texto da foto (e se desfaz).
-        confirmEnabled = emEdicao != null || textoDigitado.isNotBlank(),
-    )
+    VoltarConcluiTexto(concluir)
+    LaunchedEffect(sessao) {
+        foco.requestFocus()
+        teclado?.show()
+    }
+
+    val densidade = LocalDensity.current
+    val v = state.viewport
+    val ponto = emEdicao?.center ?: model.pendingTextAt ?: MarkPoint(0.5f, 0.5f)
+    val (pontoX, pontoY) = v.toScreen(ponto)
+    // A mesma conta do desenho (textMarkLayout), na escala em que a foto está na tela.
+    val escala = emEdicao?.transform?.scale ?: 1f
+    val ladoNaTela = min(v.fittedWidth, v.fittedHeight) * v.zoom
+    val letraPx = (model.width.textFraction * ladoNaTela * escala).coerceAtLeast(1f)
+    val margemPx = letraPx * 0.35f
+    val larguraMaxDoBalaoPx = (v.fittedWidth * v.zoom * 0.9f * escala).coerceAtLeast(letraPx * 2f)
+    val cor = model.color
+    var origemDoMeio by remember { mutableStateOf(Offset.Zero) }
+    var origemDoVeu by remember { mutableStateOf(Offset.Zero) }
+    var caixaNaTela by remember { mutableStateOf(Rect.Zero) }
+
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Fundo.copy(alpha = 0.5f))
+            .onGloballyPositioned { origemDoVeu = it.positionInRoot() }
+            // Toque fora da caixa conclui (a paleta e o "Concluir" consomem o próprio toque).
+            .pointerInput(Unit) {
+                detectTapGestures { toque ->
+                    if (!caixaNaTela.contains(toque + origemDoVeu)) concluir()
+                }
+            }
+            .semantics { paneTitle = texts.textTitle }
+            .testTag(PhotoEditorTestTags.TEXT_EDITOR),
+    ) {
+        Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Spacer(Modifier.weight(1f))
+                TextButton(onClick = concluir, modifier = Modifier.heightIn(min = 56.dp).testTag(PhotoEditorTestTags.TEXT_DONE)) {
+                    Text(texts.textDone, color = TextoClaro, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+            Layout(
+                content = {
+                    BasicTextField(
+                        state = campo,
+                        modifier = Modifier
+                            .focusRequester(foco)
+                            .onGloballyPositioned { caixaNaTela = it.boundsInRoot() }
+                            .semantics { contentDescription = texts.textLabel }
+                            .testTag(PhotoEditorTestTags.TEXT_FIELD),
+                        inputTransformation = EtiquetaDaFoto,
+                        textStyle = TextStyle(
+                            color = cor.composeColor,
+                            fontSize = with(densidade) { letraPx.toSp() },
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center,
+                        ),
+                        keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
+                        onKeyboardAction = { concluir() },
+                        lineLimits = TextFieldLineLimits.MultiLine(),
+                        cursorBrush = SolidColor(cor.composeColor),
+                        decorator = { campoInterno ->
+                            val raio = with(densidade) { (margemPx * 1.2f).toDp() }
+                            Box(
+                                Modifier
+                                    .background(cor.textBackground(), RoundedCornerShape(raio))
+                                    .padding(with(densidade) { margemPx.toDp() })
+                                    .widthIn(min = with(densidade) { (letraPx * 0.6f).toDp() }),
+                                contentAlignment = Alignment.Center,
+                            ) { campoInterno() }
+                        },
+                    )
+                },
+                modifier = Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { origemDoMeio = it.positionInRoot() },
+            ) { medidos, limites ->
+                val folga = (TEXTO_FOLGA_DP * density).roundToInt()
+                val larguraMax = min(larguraMaxDoBalaoPx, (limites.maxWidth - 2 * folga).toFloat()).roundToInt().coerceAtLeast(1)
+                val caixa = medidos.first().measure(Constraints(maxWidth = larguraMax, maxHeight = limites.maxHeight))
+                layout(limites.maxWidth, limites.maxHeight) {
+                    // Centro da caixa = o ponto do texto na foto; presa à área acima do teclado (sobe junto com ele).
+                    val cx = origemDaArea.x + pontoX - origemDoMeio.x
+                    val cy = origemDaArea.y + pontoY - origemDoMeio.y
+                    val maxX = (limites.maxWidth - caixa.width).coerceAtLeast(0)
+                    val x = (cx - caixa.width / 2f).roundToInt().coerceIn(folga.coerceAtMost(maxX), (maxX - folga).coerceAtLeast(folga.coerceAtMost(maxX)))
+                    val y = (cy - caixa.height / 2f).roundToInt().coerceIn(0, (limites.maxHeight - caixa.height).coerceAtLeast(0))
+                    caixa.place(x, y)
+                }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                SeletorDeCor(state, texts, habilitada = true)
+                SeletorDeEspessura(state, texts, habilitada = true)
+            }
+        }
+    }
+}
+
+/**
+ * O texto da foto é uma etiqueta: sem quebra de linha digitada (a quebra é automática pela largura) e no máximo
+ * [PHOTO_EDITOR_MAX_TEXT_LENGTH] caracteres — passou digitando, a tecla não entra; colado, corta no limite.
+ */
+private object EtiquetaDaFoto : InputTransformation {
+    override fun TextFieldBuffer.transformInput() {
+        val atual = asCharSequence().toString()
+        val semQuebra = atual.replace('\n', ' ').replace('\r', ' ')
+        if (semQuebra.length > PHOTO_EDITOR_MAX_TEXT_LENGTH && originalText.length >= PHOTO_EDITOR_MAX_TEXT_LENGTH) {
+            revertAllChanges()
+            return
+        }
+        val final = semQuebra.take(PHOTO_EDITOR_MAX_TEXT_LENGTH)
+        if (final != atual) replace(0, length, final)
+    }
+}
+
+/**
+ * O voltar do sistema com a caixa aberta CONCLUI o texto. `@Suppress("DEPRECATION")`: o `BackHandler` multiplataforma
+ * está marcado em favor do `NavigationEventHandler`, sem variante Kotlin/Native (mesmo motivo do `ProductTourHost`).
+ */
+@OptIn(ExperimentalComposeUiApi::class)
+@Suppress("DEPRECATION")
+@Composable
+private fun VoltarConcluiTexto(onBack: () -> Unit) {
+    BackHandler(enabled = true, onBack = onBack)
 }
 
 /** O que o gesto em andamento está fazendo na área de desenho. */
 private enum class Modo { NENHUM, DESENHAR, MOVER, TRANSFORMAR, ZOOM }
 
 @Composable
-private fun AreaDeDesenho(imagem: ImageBitmap, state: PhotoEditorState, texts: PhotoEditorTexts, habilitada: Boolean) {
+private fun AreaDeDesenho(
+    imagem: ImageBitmap,
+    state: PhotoEditorState,
+    texts: PhotoEditorTexts,
+    habilitada: Boolean,
+    onPosicionada: (Offset) -> Unit,
+) {
     val medidor = rememberTextMeasurer()
     val densidade = LocalDensity.current
     val habilitadaAtual by rememberUpdatedState(habilitada)
@@ -359,6 +540,7 @@ private fun AreaDeDesenho(imagem: ImageBitmap, state: PhotoEditorState, texts: P
             Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .onGloballyPositioned { onPosicionada(it.positionInRoot()) }
                 .onSizeChanged { state.onLayout(it.width.toFloat(), it.height.toFloat(), imagem.width.toFloat(), imagem.height.toFloat()) }
                 .semantics {
                     contentDescription = texts.canvasDescription
@@ -545,7 +727,7 @@ private fun AreaDeDesenho(imagem: ImageBitmap, state: PhotoEditorState, texts: P
                     filterQuality = FilterQuality.Medium,
                 )
                 val area = Rect(esquerda, topo, esquerda + v.fittedWidth, topo + v.fittedHeight)
-                drawPhotoMarks(state.model.visibleMarks, area, medidor)
+                drawPhotoMarks(state.model.marksOnCanvas, area, medidor)
                 val selecionada = state.model.selectedMark
                 if (selecionada != null && !sobreLixeira && !state.model.isTextDialogOpen) {
                     drawMarkSelection(selecionada, area, medidor, v.zoom)
@@ -742,7 +924,10 @@ private fun BarraDeFerramentas(state: PhotoEditorState, texts: PhotoEditorTexts,
                         .height(64.dp)
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (selecionada) primaria else BotaoNeutro)
-                        .selectable(selected = selecionada, enabled = habilitada, role = Role.RadioButton) { state.selectTool(ferramenta) }
+                        .selectable(selected = selecionada, enabled = habilitada, role = Role.RadioButton) {
+                            // Texto (2.392.0): o botão já abre a caixa no meio da foto à vista, com o teclado.
+                            if (ferramenta == PhotoEditorTool.TEXT) state.openNewText() else state.selectTool(ferramenta)
+                        }
                         .testTag(PhotoEditorTestTags.tool(ferramenta)),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center,
@@ -754,53 +939,70 @@ private fun BarraDeFerramentas(state: PhotoEditorState, texts: PhotoEditorTexts,
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
-            Row(
-                Modifier.selectableGroup().semantics { contentDescription = texts.colorGroup },
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            SeletorDeCor(state, texts, habilitada)
+            SeletorDeEspessura(state, texts, habilitada)
+        }
+    }
+}
+
+/** As 4 cores (rádios de 56 dp). Na barra de ferramentas e acima do teclado, na digitação do texto. */
+@Composable
+private fun SeletorDeCor(state: PhotoEditorState, texts: PhotoEditorTexts, habilitada: Boolean) {
+    val model = state.model
+    val primaria = MaterialTheme.colorScheme.primary
+    Row(
+        Modifier.selectableGroup().semantics { contentDescription = texts.colorGroup },
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        PhotoEditorColor.entries.forEach { cor ->
+            val selecionada = model.color == cor
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(CircleShape)
+                    .selectable(selected = selecionada, enabled = habilitada, role = Role.RadioButton) { state.selectColor(cor) }
+                    .semantics { contentDescription = texts.color(cor) }
+                    .testTag(PhotoEditorTestTags.color(cor)),
+                contentAlignment = Alignment.Center,
             ) {
-                PhotoEditorColor.entries.forEach { cor ->
-                    val selecionada = model.color == cor
-                    Box(
-                        Modifier
-                            .size(56.dp)
-                            .clip(CircleShape)
-                            .selectable(selected = selecionada, enabled = habilitada, role = Role.RadioButton) { state.selectColor(cor) }
-                            .semantics { contentDescription = texts.color(cor) }
-                            .testTag(PhotoEditorTestTags.color(cor)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Box(
-                            Modifier
-                                .size(if (selecionada) 44.dp else 36.dp)
-                                .clip(CircleShape)
-                                .background(cor.composeColor)
-                                .border(if (selecionada) 4.dp else 2.dp, if (selecionada) primaria else TextoClaro.copy(alpha = 0.6f), CircleShape),
-                        )
-                    }
-                }
+                Box(
+                    Modifier
+                        .size(if (selecionada) 44.dp else 36.dp)
+                        .clip(CircleShape)
+                        .background(cor.composeColor)
+                        .border(if (selecionada) 4.dp else 2.dp, if (selecionada) primaria else TextoClaro.copy(alpha = 0.6f), CircleShape),
+                )
             }
-            Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                PhotoEditorStrokeWidth.entries.forEach { espessura ->
-                    val selecionada = model.width == espessura
-                    Box(
-                        Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(if (selecionada) primaria else BotaoNeutro)
-                            .selectable(selected = selecionada, enabled = habilitada, role = Role.RadioButton) { state.selectWidth(espessura) }
-                            .semantics { contentDescription = texts.width(espessura) }
-                            .testTag(PhotoEditorTestTags.width(espessura)),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        // A amostra da espessura é um traço da própria cor escolhida.
-                        Box(
-                            Modifier
-                                .size(width = 28.dp, height = if (espessura == PhotoEditorStrokeWidth.THIN) 4.dp else 10.dp)
-                                .clip(RoundedCornerShape(5.dp))
-                                .background(if (selecionada) sobrePrimaria else TextoClaro),
-                        )
-                    }
-                }
+        }
+    }
+}
+
+/** As 2 espessuras (no texto, o tamanho da letra). */
+@Composable
+private fun SeletorDeEspessura(state: PhotoEditorState, texts: PhotoEditorTexts, habilitada: Boolean) {
+    val model = state.model
+    val primaria = MaterialTheme.colorScheme.primary
+    val sobrePrimaria = readableContentColorFor(primaria)
+    Row(Modifier.selectableGroup(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        PhotoEditorStrokeWidth.entries.forEach { espessura ->
+            val selecionada = model.width == espessura
+            Box(
+                Modifier
+                    .size(56.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(if (selecionada) primaria else BotaoNeutro)
+                    .selectable(selected = selecionada, enabled = habilitada, role = Role.RadioButton) { state.selectWidth(espessura) }
+                    .semantics { contentDescription = texts.width(espessura) }
+                    .testTag(PhotoEditorTestTags.width(espessura)),
+                contentAlignment = Alignment.Center,
+            ) {
+                // A amostra da espessura é um traço da própria cor escolhida.
+                Box(
+                    Modifier
+                        .size(width = 28.dp, height = if (espessura == PhotoEditorStrokeWidth.THIN) 4.dp else 10.dp)
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(if (selecionada) sobrePrimaria else TextoClaro),
+                )
             }
         }
     }

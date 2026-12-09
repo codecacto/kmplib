@@ -40,6 +40,7 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_select_ne
 import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_select_previous
 import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_mark_selected
 import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_done
+import br.com.codecacto.kmplib.generated.resources.kmplib_photo_editor_text_done
 import br.com.codecacto.kmplib.ui.locale.kmpStringResource
 
 /** Textos do [PhotoEditor]. Default no idioma da tela ([rememberPhotoEditorTexts]: pt-BR, en, es, pt-PT). */
@@ -84,6 +85,8 @@ data class PhotoEditorTexts(
     val selectPreviousMark: String = "Selecionar marca anterior",
     val markSelected: String = "Marca selecionada. Arraste para mover; com dois dedos, gire e mude o tamanho.",
     val done: String = "Pronto",
+    // 2.392.0 — texto digitado direto sobre a foto.
+    val textDone: String = "Concluir",
 ) {
     fun tool(tool: PhotoEditorTool): String = when (tool) {
         PhotoEditorTool.DRAW -> toolDraw
@@ -146,6 +149,7 @@ fun rememberPhotoEditorTexts(): PhotoEditorTexts = PhotoEditorTexts(
     selectPreviousMark = kmpStringResource(Res.string.kmplib_photo_editor_select_previous),
     markSelected = kmpStringResource(Res.string.kmplib_photo_editor_mark_selected),
     done = kmpStringResource(Res.string.kmplib_photo_editor_done),
+    textDone = kmpStringResource(Res.string.kmplib_photo_editor_text_done),
 )
 
 /** Ids de automação (Maestro) do [PhotoEditor]. */
@@ -168,6 +172,11 @@ object PhotoEditorTestTags {
     const val DELETE_MARK = "editor-foto-btn-excluir-marca"
     const val EDIT_TEXT = "editor-foto-btn-editar-texto"
     const val DONE = "editor-foto-btn-pronto"
+
+    /** A caixa de texto sobre a foto (2.392.0): o véu, o campo e o "Concluir". */
+    const val TEXT_EDITOR = "editor-foto-texto"
+    const val TEXT_FIELD = "editor-foto-texto-campo"
+    const val TEXT_DONE = "editor-foto-btn-concluir-texto"
 
     fun tool(tool: PhotoEditorTool): String = "editor-foto-ferramenta-" + when (tool) {
         PhotoEditorTool.DRAW -> "riscar"

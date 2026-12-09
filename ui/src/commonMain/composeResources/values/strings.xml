@@ -1025,6 +1025,7 @@
     <string name="kmplib_photo_editor_select_previous">Selecionar marca anterior</string>
     <string name="kmplib_photo_editor_mark_selected">Marca selecionada. Arraste para mover; com dois dedos, gire e mude o tamanho.</string>
     <string name="kmplib_photo_editor_done">Pronto</string>
+    <string name="kmplib_photo_editor_text_done">Concluir</string>
     <string name="kmplib_photo_editor_color_group">Cor</string>
     <!-- Imagem não aceita (ui/components/ImageRejection.kt, 2.387.0). -->
     <string name="kmplib_image_rejection_title">Imagem não aceita</string>

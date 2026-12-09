@@ -5,6 +5,29 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.392.0 — editor de foto: o texto se digita DIRETO sobre a foto, como no Instagram
+
+**Aditivo (comportamento da ferramenta Texto). Não é aviso; sem piso.** Pedido do fundador para o CampoRaiz (o editor
+depois da câmera). Tudo no `kmplib-image-editor`; a API pública do `PhotoEditor` é a mesma.
+
+- **Botão "Texto" já abre a caixa** no meio do que está à vista da foto, com o teclado aberto e o cursor nela; **tocar
+  na foto** com Texto escolhido abre a caixa naquele ponto. Digita-se sobre a imagem com a letra, a cor e o fundo de
+  contraste finais (a mesma conta do `PhotoMark.Text`, centralizado, quebrando linha pela largura); a foto escurece por
+  trás e há **"Concluir"** no topo. Tocar fora da caixa, "Concluir", a tecla de ação do teclado ou o voltar do sistema
+  confirmam; vazio descarta. A caixa fica presa à área acima do teclado (`safeDrawing`, que inclui o IME).
+- **Cor e espessura trocam durante a digitação** (a paleta aparece acima do teclado). Na edição de um texto já
+  colocado, a troca entra no histórico JUNTO com o texto, numa entrada só.
+- **Tocar num texto já colocado volta a editá-lo NO LUGAR** (sem diálogo); o resto (arrastar, pinça, lixeira) segue
+  igual à 2.390.0. O `AppInputDialog` deixou de ser usado no texto.
+- Limite de 80 caracteres e sem quebra de linha digitada (`InputTransformation` própria; colar corta no limite).
+- API nova: `PhotoEditorModel.openNewText(at)`, `isEditingText`, `marksOnCanvas` (sem o texto em edição);
+  `PhotoEditorState.openNewText(at = centro visível)`, `visibleCenter()`; `startTextEdit` passa a pôr a cor/espessura
+  do texto como as escolhidas. `PhotoEditorTexts.textDone` ("Concluir", 4 idiomas, default em pt-BR). Ids
+  `editor-foto-texto` (véu), `editor-foto-texto-campo`, `editor-foto-btn-concluir-texto`.
+- `kmplib-image-editor` passa a depender de `compose-ui-backhandler` (voltar conclui o texto).
+- 81 testes do módulo verdes (9 novos); `compileDebugKotlinAndroid` e `:kmplib-image-editor:compileKotlinIosArm64` sem
+  SKIPPED.
+
 ## 2.391.0 — código de 6 dígitos por e-mail em ação destrutiva + "Começar do zero" com lixeira de 30 dias
 
 **Aditivo. Não é aviso; sem piso.** Padrão da fábrica decidido pelo fundador em 06/dez/2026 (contrato em
