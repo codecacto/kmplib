@@ -1076,4 +1076,31 @@
     <string name="kmplib_data_reset_undo_message">The data deleted on %1$s comes back as it was.</string>
     <string name="kmplib_data_reset_undo_failed">We couldn't undo it. Try again.</string>
     <string name="kmplib_data_reset_undone">Data restored.</string>
+    <!-- 2.393.0 — kmplib-docsigning: assinatura de documento pelo cliente, lado da equipe -->
+    <string name="kmplib_docsigning_status_pending">Awaiting signature</string>
+    <string name="kmplib_docsigning_status_signed">Signed</string>
+    <string name="kmplib_docsigning_status_refused">Declined</string>
+    <string name="kmplib_docsigning_status_expired">Expired</string>
+    <string name="kmplib_docsigning_status_revoked">Cancelled</string>
+    <string name="kmplib_docsigning_status_unknown">Status unavailable</string>
+    <string name="kmplib_docsigning_card_title">Signature</string>
+    <string name="kmplib_docsigning_sent_at">Sent</string>
+    <string name="kmplib_docsigning_expires_at">Expires</string>
+    <string name="kmplib_docsigning_expired_at">Expired</string>
+    <string name="kmplib_docsigning_opened_at">Opened</string>
+    <string name="kmplib_docsigning_not_opened">Not opened yet</string>
+    <string name="kmplib_docsigning_signed_at">Signed</string>
+    <string name="kmplib_docsigning_refused_at">Declined</string>
+    <string name="kmplib_docsigning_refusal_reason">Reason</string>
+    <string name="kmplib_docsigning_no_reason">No reason given</string>
+    <string name="kmplib_docsigning_view_signed">View signed document</string>
+    <string name="kmplib_docsigning_view_original">View original</string>
+    <string name="kmplib_docsigning_resend">Resend</string>
+    <string name="kmplib_docsigning_revoke">Cancel link</string>
+    <string name="kmplib_docsigning_revoke_title">Cancel the link?</string>
+    <string name="kmplib_docsigning_revoke_message">The link sent will stop working. To sign, you will need to resend it.</string>
+    <string name="kmplib_docsigning_revoke_confirm">Cancel link</string>
+    <string name="kmplib_docsigning_signed_suffix">signed</string>
+    <string name="kmplib_docsigning_open_failed">Could not open the document.</string>
+    <string name="kmplib_docsigning_not_pdf">The file received is not a PDF.</string>
 </resources>

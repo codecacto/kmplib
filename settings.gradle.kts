@@ -150,6 +150,11 @@ project(":kmplib-inspection").projectDir = file("inspection")
 include(":kmplib-fiscal")
 project(":kmplib-fiscal").projectDir = file("fiscal")
 
+// `kmplib-docsigning` (2.393.0) — assinatura de documento pelo cliente por link, LADO DA EQUIPE: resumo, selo de
+// situação, cartão do detalhe e abrir o PDF assinado/original. OPT-IN, fora do umbrella.
+include(":kmplib-docsigning")
+project(":kmplib-docsigning").projectDir = file("docsigning")
+
 // 2.354.0 — família cristã (Onda 0), todos OPT-IN (fora do umbrella).
 include(":kmplib-bible")
 project(":kmplib-bible").projectDir = file("bible")

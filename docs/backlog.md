@@ -3,6 +3,15 @@
 > Dono: lib-mobile. Itens para fazer a kmplib crescer. Priorizar o que serve a ≥2 apps.
 > Processo: skill `lib-evolution`. Detecção em massa: comando `/lib-audit`.
 
+### Registrado em 12/dez/2026 — origem: **LocaSys** (assinatura do contrato por link; `LocaSys/docs/tarefas/2026-12-12-assinatura-do-contrato.md` T4)
+
+- [x] **ENTREGUE na 2.393.0:** `kmplib-docsigning` — lado da equipe da assinatura de documento pelo cliente por link
+      (`SignatureSummary`, `SignatureStatusChip`, `SignatureStatusCard`, `openSignatureDocument`), par do
+      `backlib-document-signing` e do `/document-signing` da weblib. Opt-in.
+- [ ] **`docsigning`: cliente REST das rotas da equipe** — hoje cada projeto chama as próprias rotas (status, PDFs,
+      reenviar, revogar). Promover a um `SignatureTeamApi(basePath)` quando o 2º produto adotar e as rotas da equipe
+      tiverem forma comum no `backlib-document-signing`.
+
 ### Registrado em 01/dez/2026 — origem: **Royal Doctor** (Biblioteca escondida pelo fundador; `Vitalis/docs/tarefas/2026-12-01-refatoracao-dos-fluxos.md` §0.2-3c)
 
 - [ ] **`help`: `onOpenLibrary` opcional no `HelpScreen`** (`HelpScreen.kt:86` e `:156`, hoje `() -> Unit` obrigatório) —

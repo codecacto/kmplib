@@ -5,6 +5,34 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.393.0 — `kmplib-docsigning`: assinatura de documento pelo cliente por link, lado da EQUIPE (novo, opt-in)
+
+O par mobile do `backlib-document-signing` e do `/document-signing` da weblib (contrato em
+`LocaSys/docs/tarefas/2026-12-12-assinatura-do-contrato.md`). O cliente assina numa página WEB; no app, o operador
+envia, acompanha e abre o PDF. Genérico: o projeto só entrega o PDF e as rotas autenticadas dele.
+
+- **Artefato novo `br.com.codecacto:kmplib-docsigning`** (pacote `br.com.codecacto.kmplib.docsigning`), FORA do
+  umbrella: só produto com assinatura de documento declara. Depende de `kmplib-core`, `-ui`, `-platform`.
+- **Modelo** `SignatureSummary {id, status, sentAt, expiresAt, openedAt?, signedAt?, refusedAt?, refusalReason?,
+  originalSha256, signedSha256?}` (`@Serializable`, instantes em epoch millis UTC; `decode`/`decodeList` tolerantes) e
+  `SignatureStatus` `PENDING`/`SIGNED`/`REFUSED`/`EXPIRED`/`REVOKED` + `UNKNOWN` (valor novo do servidor não derruba a
+  leitura; `SignatureStatusSerializer`, `fromWire`). Regras puras: `effectiveStatus(agora)` (pendente vencido já é
+  vencido), `availableActions(agora)`, `visibleSignatureActions`, `signatureDetailLines`; `toString` sem motivo nem hash.
+- **`SignatureStatusChip(status | summary)`** — Aguardando assinatura · Assinado · Recusado · Vencido · Cancelado, sobre
+  o `StatusChip` (tom `SignatureStatus.tone`, ícone `SignatureStatus.icon`), id `assinatura-selo-<status>`.
+- **`SignatureStatusCard(summary, onViewSigned, onViewOriginal, onResend, onRevoke, busyAction, title, texts, timeZone,
+  nowMillis)`** — enviado/vence/venceu/aberto (ou "Ainda não aberto")/assinado/recusado em + motivo; ações só se o app
+  passou o callback E a situação permite; "Cancelar link" confirma antes; ids `assinatura-*` (`SignatureTestTags`).
+- **`openSignatureDocument(bytes, documentTitle, SignatureDocumentKind.SIGNED|ORIGINAL)`** →
+  `SignatureDocumentOpenResult` (`OPENED`/`SHARED`/`NOT_A_PDF`/`FAILED`): o visualizador do sistema pelo `FileOpener`
+  (Android `ACTION_VIEW` + FileProvider da lib; iOS `QLPreviewController`), sem visualizador cai no compartilhar,
+  confere `%PDF-` antes; `signatureDocumentFileName` ("Contrato 12 - assinado.pdf"). No app, dentro da tela, segue o
+  `PdfViewer` do `kmplib-pdf`.
+- **Textos** `SignatureTexts`/`rememberSignatureTexts()` em pt-BR, en, es e pt-PT (recursos `kmplib_docsigning_*` no
+  `kmplib-ui`); "Ver documento assinado" é genérico — o produto troca com `copy(viewSigned = "Ver contrato assinado")`.
+- 26 testes do módulo verdes; `:kmplib-docsigning:compileDebugKotlinAndroid` e `compileKotlinIosArm64` (alvos Apple
+  forçados) sem SKIPPED. Aditivo: nenhum piso.
+
 ## 2.392.0 — editor de foto: o texto se digita DIRETO sobre a foto, como no Instagram
 
 **Aditivo (comportamento da ferramenta Texto). Não é aviso; sem piso.** Pedido do fundador para o CampoRaiz (o editor

@@ -1076,4 +1076,31 @@
     <string name="kmplib_data_reset_undo_message">Los datos borrados el %1$s vuelven como estaban.</string>
     <string name="kmplib_data_reset_undo_failed">No fue posible deshacerlo. Inténtalo de nuevo.</string>
     <string name="kmplib_data_reset_undone">Datos restaurados.</string>
+    <!-- 2.393.0 — kmplib-docsigning: assinatura de documento pelo cliente, lado da equipe -->
+    <string name="kmplib_docsigning_status_pending">Pendiente de firma</string>
+    <string name="kmplib_docsigning_status_signed">Firmado</string>
+    <string name="kmplib_docsigning_status_refused">Rechazado</string>
+    <string name="kmplib_docsigning_status_expired">Vencido</string>
+    <string name="kmplib_docsigning_status_revoked">Cancelado</string>
+    <string name="kmplib_docsigning_status_unknown">Estado no disponible</string>
+    <string name="kmplib_docsigning_card_title">Firma</string>
+    <string name="kmplib_docsigning_sent_at">Enviado el</string>
+    <string name="kmplib_docsigning_expires_at">Vence el</string>
+    <string name="kmplib_docsigning_expired_at">Venció el</string>
+    <string name="kmplib_docsigning_opened_at">Abierto el</string>
+    <string name="kmplib_docsigning_not_opened">Aún no abierto</string>
+    <string name="kmplib_docsigning_signed_at">Firmado el</string>
+    <string name="kmplib_docsigning_refused_at">Rechazado el</string>
+    <string name="kmplib_docsigning_refusal_reason">Motivo</string>
+    <string name="kmplib_docsigning_no_reason">Sin motivo indicado</string>
+    <string name="kmplib_docsigning_view_signed">Ver documento firmado</string>
+    <string name="kmplib_docsigning_view_original">Ver original</string>
+    <string name="kmplib_docsigning_resend">Reenviar</string>
+    <string name="kmplib_docsigning_revoke">Cancelar enlace</string>
+    <string name="kmplib_docsigning_revoke_title">¿Cancelar el enlace?</string>
+    <string name="kmplib_docsigning_revoke_message">El enlace enviado dejará de abrirse. Para firmar, habrá que reenviarlo.</string>
+    <string name="kmplib_docsigning_revoke_confirm">Cancelar enlace</string>
+    <string name="kmplib_docsigning_signed_suffix">firmado</string>
+    <string name="kmplib_docsigning_open_failed">No se pudo abrir el documento.</string>
+    <string name="kmplib_docsigning_not_pdf">El archivo recibido no es un PDF.</string>
 </resources>
