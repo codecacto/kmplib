@@ -99,6 +99,7 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.focus.FocusRequester
@@ -449,15 +450,22 @@ private fun CaixaDeTexto(state: PhotoEditorState, texts: PhotoEditorTexts, orige
                         onKeyboardAction = { concluir() },
                         lineLimits = TextFieldLineLimits.MultiLine(),
                         cursorBrush = SolidColor(cor.composeColor),
-                        decorator = { campoInterno ->
-                            val raio = with(densidade) { (margemPx * 1.2f).toDp() }
-                            Box(
-                                Modifier
-                                    .background(cor.textBackground(), RoundedCornerShape(raio))
-                                    .padding(with(densidade) { margemPx.toDp() })
-                                    .widthIn(min = with(densidade) { (letraPx * 0.6f).toDp() }),
-                                contentAlignment = Alignment.Center,
-                            ) { campoInterno() }
+                        // OBJETO com o `@Composable` explícito, nunca a lambda SAM `decorator = { … }` (2.392.1): o compilador
+                        // do Compose no Kotlin 2.3.0 gerava, para a lambda dentro de lambdas, a sobrescrita SEM o Composer
+                        // (`Decoration(Function2)`), que o foundation não tem — no iPhone o link falha em tempo de execução
+                        // (IrLinkageError) e o app fecha ao tocar em Texto. O Android não sofre (JVM não liga por assinatura).
+                        decorator = object : TextFieldDecorator {
+                            @Composable
+                            override fun Decoration(innerTextField: @Composable () -> Unit) {
+                                val raio = with(densidade) { (margemPx * 1.2f).toDp() }
+                                Box(
+                                    Modifier
+                                        .background(cor.textBackground(), RoundedCornerShape(raio))
+                                        .padding(with(densidade) { margemPx.toDp() })
+                                        .widthIn(min = with(densidade) { (letraPx * 0.6f).toDp() }),
+                                    contentAlignment = Alignment.Center,
+                                ) { innerTextField() }
+                            }
                         },
                     )
                 },
