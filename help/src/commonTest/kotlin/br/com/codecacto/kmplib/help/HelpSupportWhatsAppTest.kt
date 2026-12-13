@@ -16,8 +16,8 @@ class HelpSupportWhatsAppTest {
     @Test
     fun `numero default e o da CodeCacto`() {
         val support = HelpSupportWhatsApp()
-        assertEquals("5565998030240", CodeCactoContact.WHATSAPP_PHONE)
-        assertEquals(CodeCactoContact.WHATSAPP_PHONE, support.phone)
+        assertEquals("5565998030240", CodeCactoContact.SUPPORT_WHATSAPP_PHONE)
+        assertEquals(CodeCactoContact.SUPPORT_WHATSAPP_PHONE, support.phone)
         assertEquals("5565998030240", support.normalizedPhone)
     }
 

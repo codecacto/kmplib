@@ -68,11 +68,12 @@ internal fun List<DeveloperApp>.withoutCurrentApp(currentAppName: String?): List
  *
  * A partir da kmplib 2.36.0 vem do bloco `contact` de `GET /public/developer` (apps-api).
  * Os valores padrão funcionam como fallback caso o endpoint não responda. O WhatsApp vai com o DDI
- * (55): o link é montado com os dígitos crus, e sem ele o número cai em outro país.
+ * (55): o link é montado com os dígitos crus, e sem ele o número cai em outro país. O reserva é o
+ * WhatsApp COMERCIAL (2.396.0): "Desenvolvido por" é contato de venda, não de suporte.
  */
 @Serializable
 data class DeveloperContact(
-    val whatsapp: String = br.com.codecacto.kmplib.core.config.CodeCactoContact.WHATSAPP_PHONE,
+    val whatsapp: String = br.com.codecacto.kmplib.core.config.CodeCactoContact.SALES_WHATSAPP_PHONE,
     val email: String = "contato@codecacto.com.br",
     val site: String = "https://codecacto.com.br",
 )

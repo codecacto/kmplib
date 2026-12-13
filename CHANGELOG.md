@@ -5,6 +5,23 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.396.0 — DOIS WHATSAPPS DA CODECACTO: comercial e suporte (aditivo + troca de default)
+
+A empresa passou a ter dois WhatsApps (fundador, 13/dez/2026). Cada tela da lib agora usa o do seu papel.
+
+- **`kmplib-core` — `CodeCactoContact.SALES_WHATSAPP_PHONE`** = `5565992311302`, (65) 99231-1302 (COMERCIAL:
+  contratar, assinar, plano, teste vencido, "Desenvolvido por") e **`SUPPORT_WHATSAPP_PHONE`** = `5565998030240`,
+  (65) 99803-0240 (SUPORTE: dúvida/problema, a Ajuda). `WHATSAPP_PHONE` fica como alias `@Deprecated` do de SUPORTE
+  (mesmo valor de antes) — nenhum consumidor quebra; o aviso diz qual escolher.
+- **Vão para o COMERCIAL:** `SubscriptionBlockDefaults.WHATSAPP_PHONE` (default do `SubscriptionBlockGate`/
+  `SubscriptionBlockedScreen` — "Seu teste acabou" e o modo sem compra) e o reserva do `DeveloperContact`
+  (`DeveloperScreen`, "Desenvolvido por"). ⚠️ A `DeveloperScreen` usa primeiro o `contact.whatsapp` que o apps-api
+  devolve em `GET /public/developer`; o número comercial só aparece ali quando o servidor também o devolver (ou não
+  devolver nenhum).
+- **Continua no SUPORTE:** `HelpSupportWhatsApp.phone` (a `HelpScreen`), agora apontando para `SUPPORT_WHATSAPP_PHONE`.
+- **Sem mudança:** `AnnouncementWhatsApp` (lê o número do link do comunicado, não tem número fixo de papel).
+- App que passa `whatsAppPhone`/`phone` explicitamente não muda nada. Sem piso: não corrige defeito.
+
 ## 2.395.0 — PDF de documento: linha de assinatura PROVADA no renderizador Android; cartão de assinatura sem recalcular a cada recomposição (manutenção)
 
 Dois ajustes da revisão da assinatura de contrato do LocaSys. Sem mudança de API pública nem de PDF gerado.

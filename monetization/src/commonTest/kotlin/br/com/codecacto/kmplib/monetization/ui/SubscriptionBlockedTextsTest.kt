@@ -44,7 +44,8 @@ class SubscriptionBlockedTextsTest {
 
     @Test
     fun whatsAppDaEmpresa() {
-        assertEquals("5565998030240", SubscriptionBlockDefaults.WHATSAPP_PHONE)
+        // Teste vencido = assunto comercial: o WhatsApp de vendas (2.396.0), não o de suporte.
+        assertEquals("5565992311302", SubscriptionBlockDefaults.WHATSAPP_PHONE)
     }
 
     // ---- 2.308.0: paywallEnabled = false (sistema B2B, GAP-M-01) ----

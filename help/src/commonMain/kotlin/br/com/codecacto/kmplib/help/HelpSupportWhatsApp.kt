@@ -44,14 +44,14 @@ import br.com.codecacto.kmplib.ui.components.WhatsAppGlyph
  * )
  * ```
  *
- * @property phone número do WhatsApp de suporte. Default: o da CodeCacto ([CodeCactoContact.WHATSAPP_PHONE]). Passa por
+ * @property phone número do WhatsApp de suporte. Default: o da CodeCacto ([CodeCactoContact.SUPPORT_WHATSAPP_PHONE]). Passa por
  *   [whatsAppPhoneNumber] (sem DDI ganha o 55). Número inválido = a tela volta ao botão antigo, com o `onSupport`.
  * @property message mensagem pronta; vence a default. Em branco = a default.
  * @property productName nome do produto na mensagem default ("Olá! Uso o LocAki e gostaria de falar com o suporte.").
  *   Sem ele: "Olá! Gostaria de falar com o suporte." — no idioma da tela (pt-BR, en, es, pt-PT).
  */
 data class HelpSupportWhatsApp(
-    val phone: String = CodeCactoContact.WHATSAPP_PHONE,
+    val phone: String = CodeCactoContact.SUPPORT_WHATSAPP_PHONE,
     val message: String? = null,
     val productName: String? = null,
 ) {

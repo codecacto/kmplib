@@ -100,7 +100,7 @@ class DeveloperInfoServiceTest {
     fun `contato ausente cai no fallback`() = runTest {
         init(body = """{ "apps": [] }""")
         val contact = DeveloperInfoService.fetchContact().getOrThrow()
-        assertEquals("5565998030240", contact.whatsapp)
+        assertEquals("5565992311302", contact.whatsapp)
         assertEquals("contato@codecacto.com.br", contact.email)
         assertEquals("https://codecacto.com.br", contact.site)
     }
@@ -109,7 +109,7 @@ class DeveloperInfoServiceTest {
     fun `campos de contato em branco caem no fallback`() = runTest {
         init(body = """{ "contact": { "whatsapp": "", "email": "", "site": "" }, "apps": [] }""")
         val contact = DeveloperInfoService.fetchContact().getOrThrow()
-        assertEquals("5565998030240", contact.whatsapp)
+        assertEquals("5565992311302", contact.whatsapp)
         assertEquals("contato@codecacto.com.br", contact.email)
         assertEquals("https://codecacto.com.br", contact.site)
     }
@@ -129,7 +129,7 @@ class DeveloperInfoServiceTest {
         )
         val contact = DeveloperInfoService.fetchContact().getOrThrow()
         val apps = DeveloperInfoService.fetchApps().getOrThrow()
-        assertEquals("5565998030240", contact.whatsapp)
+        assertEquals("5565992311302", contact.whatsapp)
         assertTrue(apps.isEmpty())
     }
 
@@ -137,7 +137,7 @@ class DeveloperInfoServiceTest {
     fun `corpo invalido nao lanca e usa fallback`() = runTest {
         init(body = "nao e json")
         val contact = DeveloperInfoService.fetchContact().getOrThrow()
-        assertEquals("5565998030240", contact.whatsapp)
+        assertEquals("5565992311302", contact.whatsapp)
         assertTrue(DeveloperInfoService.fetchApps().getOrThrow().isEmpty())
     }
 }
