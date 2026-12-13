@@ -16,7 +16,11 @@ import java.io.ByteArrayOutputStream
  * variantes de [DocumentSection] (Info / Table / Cards / Paragraph / Total), com
  * paginação automática e marca d'água -45° opcional.
  */
-class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
+class AndroidDocumentPdfGenerator internal constructor(
+    private val newPageSink: () -> AndroidPdfPageSink,
+) : DocumentPdfGenerator {
+
+    constructor() : this(::PdfDocumentPageSink)
 
     private companion object {
         const val PAGE_WIDTH = 595
@@ -42,7 +46,7 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
     private val right get() = PAGE_WIDTH - MARGIN
 
     override fun generate(data: DocumentPdfData): ByteArray {
-        val doc = PdfDocument()
+        val doc = newPageSink()
         val letterhead = prepareAndroidLetterhead(
             data.letterhead, PAGE_WIDTH.toFloat(), PAGE_HEIGHT.toFloat(), MARGIN, COLOR_TEXT, COLOR_LINE,
         )
@@ -65,14 +69,11 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
         ctx.finish()
         letterhead?.recycle()
 
-        val out = ByteArrayOutputStream()
-        doc.writeTo(out)
-        doc.close()
-        return out.toByteArray()
+        return doc.toByteArray()
     }
 
     private inner class RenderCtx(
-        val doc: PdfDocument,
+        val doc: AndroidPdfPageSink,
         val watermark: Boolean,
         val watermarkText: String?,
         val letterhead: AndroidLetterhead?,
@@ -84,9 +85,7 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
         val contentBottom: Float = letterhead?.frame?.contentBottom ?: (PAGE_HEIGHT - MARGIN)
 
         var pageNum = 1
-        var pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create()
-        var page = doc.startPage(pageInfo)
-        var canvas: Canvas = page.canvas.also { letterhead?.drawOn(it) }
+        var canvas: Canvas = doc.startPage(PAGE_WIDTH, PAGE_HEIGHT, pageNum).also { letterhead?.drawOn(it) }
         var y = contentTop
 
         /** Garante espaço para [needed] pt; abre nova página se necessário. */
@@ -98,18 +97,16 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
 
         fun newPage() {
             drawWatermarkIfNeeded()
-            doc.finishPage(page)
+            doc.finishPage()
             pageNum++
-            pageInfo = PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create()
-            page = doc.startPage(pageInfo)
-            canvas = page.canvas
+            canvas = doc.startPage(PAGE_WIDTH, PAGE_HEIGHT, pageNum)
             letterhead?.drawOn(canvas)
             y = contentTop
         }
 
         fun finish() {
             drawWatermarkIfNeeded()
-            doc.finishPage(page)
+            doc.finishPage()
         }
 
         private fun drawWatermarkIfNeeded() {
@@ -476,6 +473,50 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
             y += lineHeight
         }
         return y
+    }
+}
+
+/**
+ * Destino das páginas do [AndroidDocumentPdfGenerator] (2.395.0). Em produção é o `PdfDocument` do
+ * sistema ([PdfDocumentPageSink]); o teste de JVM troca por um que grava cada chamada de desenho — o
+ * backend PDF do Skia não existe fora do aparelho (nem no Robolectric), e é a sequência de desenho que
+ * decide se o rótulo-âncora sai como um texto inteiro e na mesma página do espaço de assinatura.
+ */
+internal interface AndroidPdfPageSink {
+    /** Abre a página [number] (1-based) e devolve o canvas dela, em pontos. */
+    fun startPage(width: Int, height: Int, number: Int): Canvas
+
+    /** Fecha a página aberta. */
+    fun finishPage()
+
+    /** Serializa o documento e libera os recursos. */
+    fun toByteArray(): ByteArray
+}
+
+/** O caminho de produção: `android.graphics.pdf.PdfDocument`. */
+internal class PdfDocumentPageSink : AndroidPdfPageSink {
+    private val doc = PdfDocument()
+    private var page: PdfDocument.Page? = null
+
+    override fun startPage(width: Int, height: Int, number: Int): Canvas {
+        val started = doc.startPage(PdfDocument.PageInfo.Builder(width, height, number).create())
+        page = started
+        return started.canvas
+    }
+
+    override fun finishPage() {
+        page?.let { doc.finishPage(it) }
+        page = null
+    }
+
+    override fun toByteArray(): ByteArray {
+        val out = ByteArrayOutputStream()
+        try {
+            doc.writeTo(out)
+        } finally {
+            doc.close()
+        }
+        return out.toByteArray()
     }
 }
 

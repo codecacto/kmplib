@@ -64,6 +64,35 @@ class SignatureTextsAndOpenerTest {
         assertEquals(SignatureDetailLine("Aberto em", "t20"), aberto[2])
     }
 
+    /**
+     * 2.395.0 — o cartão guarda as linhas com a SITUAÇÃO EFETIVA na chave, não o instante: prova de que o instante
+     * só muda as linhas quando a situação muda (pendente → vencido), para qualquer situação.
+     */
+    @Test
+    fun linhas_so_mudam_com_o_agora_quando_a_situacao_efetiva_muda() {
+        val pendente = SignatureSummary("x", SignatureStatus.PENDING, sentAt = 10, expiresAt = 100, originalSha256 = "h")
+        val antes = listOf(11L, 50L, 99L).map { signatureDetailLines(pendente, texts, it, formatInstant = ::fmt) }
+        assertTrue(antes.all { it == antes.first() }, "mesmo pendente, mesmas linhas a qualquer instante")
+        assertTrue(listOf(11L, 50L, 99L).all { pendente.effectiveStatus(it) == SignatureStatus.PENDING })
+
+        val depois = listOf(100L, 500L, 10_000L).map { signatureDetailLines(pendente, texts, it, formatInstant = ::fmt) }
+        assertTrue(depois.all { it == depois.first() }, "mesmo vencido, mesmas linhas a qualquer instante")
+        assertFalse(antes.first() == depois.first(), "virar vencido muda as linhas — e muda a chave")
+
+        val fechados = listOf(
+            pendente.copy(status = SignatureStatus.SIGNED, signedAt = 40),
+            pendente.copy(status = SignatureStatus.REFUSED, refusedAt = 40, refusalReason = "Valor errado"),
+            pendente.copy(status = SignatureStatus.REVOKED),
+        )
+        fechados.forEach { s ->
+            assertEquals(
+                signatureDetailLines(s, texts, 50, formatInstant = ::fmt),
+                signatureDetailLines(s, texts, 10_000, formatInstant = ::fmt),
+                "${s.status}: o prazo passar não muda nada",
+            )
+        }
+    }
+
     @Test
     fun linhas_do_vencido_dizem_venceu_em() {
         val s = SignatureSummary("x", SignatureStatus.PENDING, sentAt = 10, expiresAt = 100, originalSha256 = "h")

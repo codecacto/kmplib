@@ -26,10 +26,24 @@ kotlin {
             implementation(libs.androidx.exifinterface)
         }
 
+        // 2.395.0: o PDF REAL do Android (linha de assinatura com o rótulo extraído pelo PDFBox-Android).
+        // Roda em aparelho/emulador (`connectedDebugAndroidTest`); no servidor só compila.
+        androidInstrumentedTest.dependencies {
+            implementation(libs.androidx.test.runner)
+            implementation(libs.androidx.test.ext.junit)
+            implementation(libs.pdfbox.android)
+        }
+
         commonTest.dependencies {
             // `MockEngine` — o caminho remoto do visualizador (cache primeiro, 404, resposta que
             // não é PDF) se prova sem rede.
             implementation(libs.ktor.client.mock)
         }
+    }
+}
+
+android {
+    defaultConfig {
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 }

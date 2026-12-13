@@ -192,7 +192,9 @@ fun SignatureStatusCard(
     nowMillis: Long = Clock.System.now().toEpochMilliseconds(),
 ) {
     val status = summary.effectiveStatus(nowMillis)
-    val linhas = remember(summary, texts, nowMillis, timeZone) {
+    // O "agora" só muda as linhas pela situação EFETIVA (pendente → vencido): é ela a chave, não o instante —
+    // com `nowMillis` na chave, o default `Clock.System.now()` refazia as linhas a cada recomposição (2.395.0).
+    val linhas = remember(summary, texts, status, timeZone) {
         signatureDetailLines(summary, texts, nowMillis, timeZone)
     }
     val ligadas = buildSet {

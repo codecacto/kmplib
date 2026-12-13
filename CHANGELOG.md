@@ -5,6 +5,28 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.395.0 — PDF de documento: linha de assinatura PROVADA no renderizador Android; cartão de assinatura sem recalcular a cada recomposição (manutenção)
+
+Dois ajustes da revisão da assinatura de contrato do LocaSys. Sem mudança de API pública nem de PDF gerado.
+
+- **`kmplib-pdf` — teste do caminho de desenho Android da 2.394.0** (`drawSignatureLine`, `drawKeepTogether`,
+  `drawSpacer`), que até aqui só tinha a régua comum e o render do iOS. O backend PDF do Skia não existe na JVM (nem no
+  runtime nativo do Robolectric 4.16 — conferido), então o `AndroidDocumentPdfGenerator` ganhou um destino de páginas
+  interno (`AndroidPdfPageSink`; produção = `PdfDocumentPageSink` sobre o `PdfDocument`, mesmo comportamento) e o teste
+  de JVM `DocumentPdfSignatureAndroidTest` roda o MESMO código gravando cada chamada de desenho: (a) o rótulo-âncora
+  "Assinatura do LOCATÁRIO" vai numa chamada `drawText` só, inteiro, com o "Á" pré-composto (U+00C1), sem pedaço em
+  outra chamada; (b) com a tabela empurrando o bloco ao fim da página (24 a 40 linhas), linha, rótulo, nome e os 56 pt
+  livres acima da linha ficam na MESMA página e nada é desenhado no espaço de assinatura; quando não cabe, o bloco vai
+  inteiro para o topo da página seguinte; `KeepTogether { declaração + Spacer + SignatureLine }` idem; (c) `Spacer(h)`
+  separa exatamente `h` pt e, se estoura a página, vira página nova sem carregar o resto. Provado contra mutação (tirar
+  o keep-together ou somar 1 pt ao Spacer reprova).
+  A extração do ARQUIVO real fica no teste instrumentado `DocumentPdfSignatureDeviceTest` (PDFBox-Android 2.0.27.0,
+  `./gradlew :kmplib-pdf:connectedDebugAndroidTest`, em aparelho/emulador) — compila aqui, roda no aparelho.
+- **`kmplib-docsigning` — `SignatureStatusCard`:** as linhas do cartão eram guardadas com o instante (`nowMillis`,
+  default `Clock.System.now()`) na chave do `remember` e se refaziam a cada recomposição. A chave passou a ser a
+  SITUAÇÃO EFETIVA (pendente → vencido), a única coisa que o instante muda nas linhas; teste da função pura
+  `signatureDetailLines` prova que, para a mesma situação, qualquer instante dá as mesmas linhas.
+
 ## 2.394.0 — PDF de documento: ESPAÇO, GRUPO QUE NÃO SE SEPARA ENTRE PÁGINAS e LINHA DE ASSINATURA pronta (aditivo)
 
 Lacuna achada no LocaSys (contrato com assinatura pela tela): o `DocumentPdfData` descartava linha vazia (o app reservava
