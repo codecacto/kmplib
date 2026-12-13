@@ -177,4 +177,78 @@ sealed interface DocumentSection {
         val label: String,
         val value: String,
     ) : DocumentSection
+
+    /**
+     * **Espaço vertical** de [heightPt] pontos (2.394.0). A distância entre a seção anterior e a seguinte
+     * passa a ser EXATAMENTE [heightPt] — o espaçamento padrão entre seções não se soma a ele. Espaços
+     * seguidos se somam. Na virada de página o espaço não é levado para o topo da folha seguinte.
+     *
+     * É o jeito oficial de reservar espaço em branco: o [Paragraph] descarta linha vazia, e linha com
+     * espaço inquebrável é remendo.
+     */
+    @Serializable
+    data class Spacer(
+        val heightPt: Float,
+    ) : DocumentSection {
+        override val title: String? get() = null
+
+        init {
+            require(heightPt >= 0f && heightPt.isFinite()) { "heightPt precisa ser >= 0" }
+        }
+    }
+
+    /**
+     * **Grupo que não se separa entre páginas** (2.394.0, *keep-together*). Se o grupo inteiro (título +
+     * [sections]) não cabe no que sobra da página, ele vai INTEIRO para a próxima. Grupo maior que uma
+     * página inteira não tem como ficar junto e pagina normalmente.
+     *
+     * As seções do grupo se desenham como no corpo do documento, com o espaçamento padrão ENTRE elas
+     * (a primeira encosta no título do grupo, ou no topo do grupo). Grupo dentro de grupo vale.
+     */
+    @Serializable
+    data class KeepTogether(
+        val sections: List<DocumentSection>,
+        override val title: String? = null,
+    ) : DocumentSection
+
+    /**
+     * **Linha de assinatura pronta** (2.394.0): espaço livre para assinar ([signingSpacePt]), a linha,
+     * o [label] logo abaixo dela e o [name] (opcional) — tudo junto, nunca separado entre páginas (o
+     * bloco é *keep-together*; com [title], o título vai junto).
+     *
+     * O [label] sai como TEXTO do PDF, inteiro e numa linha só (nunca cortado): é ele que serve de
+     * âncora para quem carimba a assinatura depois (`SignatureSlot(anchorText = …)` da
+     * backlib-document-signing, que desenha 180×54 pt ACIMA do texto, centralizado nele). Por isso o
+     * rótulo e o nome ficam centralizados na linha, e o espaço livre padrão (56 pt) cobre os 54 pt do
+     * carimbo.
+     *
+     * @param label texto logo abaixo da linha (ex.: "Assinatura do LOCATÁRIO").
+     * @param name nome de quem assina, sob o rótulo (ex.: "Mariana Costa — Cliente"); cortado com "…" se
+     *   passar da largura útil.
+     * @param signingSpacePt espaço em branco ACIMA da linha, em pontos (0..300).
+     * @param lineWidthPt comprimento da linha, em pontos (limitado à largura útil da página).
+     * @param align onde a linha fica na largura útil: [DocumentAlign.START] (padrão), `CENTER` ou `END`.
+     */
+    @Serializable
+    data class SignatureLine(
+        val label: String,
+        val name: String? = null,
+        val signingSpacePt: Float = DEFAULT_SIGNING_SPACE_PT,
+        val lineWidthPt: Float = DEFAULT_LINE_WIDTH_PT,
+        val align: DocumentAlign = DocumentAlign.START,
+        override val title: String? = null,
+    ) : DocumentSection {
+        init {
+            require(label.isNotBlank()) { "label não pode ser vazio" }
+            require(signingSpacePt in 0f..MAX_SIGNING_SPACE_PT) { "signingSpacePt entre 0 e $MAX_SIGNING_SPACE_PT" }
+            require(lineWidthPt > 0f && lineWidthPt.isFinite()) { "lineWidthPt precisa ser > 0" }
+        }
+
+        companion object {
+            /** Cobre o carimbo padrão da backlib-document-signing (54 pt) com folga. */
+            const val DEFAULT_SIGNING_SPACE_PT: Float = 56f
+            const val DEFAULT_LINE_WIDTH_PT: Float = 240f
+            const val MAX_SIGNING_SPACE_PT: Float = 300f
+        }
+    }
 }

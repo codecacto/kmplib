@@ -50,16 +50,7 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
 
         ctx.y = drawHeader(ctx.canvas, data, ctx.contentTop, hideCompany = data.letterhead?.replacesDefaultHeader == true && letterhead?.frame?.header != null)
 
-        data.sections.forEach { section ->
-            ctx.y += 14f
-            when (section) {
-                is DocumentSection.Info -> drawInfoSection(ctx, section)
-                is DocumentSection.Table -> drawTableSection(ctx, section)
-                is DocumentSection.Cards -> drawCardsSection(ctx, section)
-                is DocumentSection.Paragraph -> drawParagraphSection(ctx, section)
-                is DocumentSection.Total -> drawTotalSection(ctx, section)
-            }
-        }
+        drawSections(ctx, data.sections, firstGap = DocumentPdfFlow.SECTION_GAP)
 
         data.footer?.takeIf { it.isNotBlank() }?.let { footer ->
             // Com timbrado, o texto de rodapé do documento vai para dentro da margem inferior, sem a
@@ -204,6 +195,66 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
 
     // --- Sections ------------------------------------------------------------
 
+    /** Mede as seções com a MESMA fonte do desenho — é o que decide o keep-together. */
+    private val measurer = DocumentSectionMeasurer(MARGIN, PAGE_WIDTH - MARGIN) { text, size, bold ->
+        paint(COLOR_TEXT, size, bold).measureText(text)
+    }
+
+    private fun drawSections(ctx: RenderCtx, sections: List<DocumentSection>, firstGap: Float) {
+        var previous: DocumentSection? = null
+        sections.forEach { section ->
+            ctx.y += DocumentPdfFlow.gapBefore(previous, section, firstGap)
+            when (section) {
+                is DocumentSection.Info -> drawInfoSection(ctx, section)
+                is DocumentSection.Table -> drawTableSection(ctx, section)
+                is DocumentSection.Cards -> drawCardsSection(ctx, section)
+                is DocumentSection.Paragraph -> drawParagraphSection(ctx, section)
+                is DocumentSection.Total -> drawTotalSection(ctx, section)
+                is DocumentSection.Spacer -> drawSpacer(ctx, section)
+                is DocumentSection.KeepTogether -> drawKeepTogether(ctx, section)
+                is DocumentSection.SignatureLine -> drawSignatureLine(ctx, section)
+            }
+            previous = section
+        }
+    }
+
+    private fun keepTogether(ctx: RenderCtx, section: DocumentSection) {
+        val required = measurer.required(section)
+        if (DocumentPdfFlow.keepTogetherBreaksPage(ctx.y, required, ctx.contentTop, ctx.contentBottom)) ctx.newPage()
+    }
+
+    private fun drawSpacer(ctx: RenderCtx, section: DocumentSection.Spacer) {
+        if (DocumentPdfFlow.spacerOverflows(ctx.y, section.heightPt, ctx.contentBottom)) ctx.newPage()
+        else ctx.y += section.heightPt
+    }
+
+    private fun drawKeepTogether(ctx: RenderCtx, section: DocumentSection.KeepTogether) {
+        keepTogether(ctx, section)
+        drawSectionTitle(ctx, section.title)
+        drawSections(ctx, section.sections, firstGap = 0f)
+    }
+
+    private fun drawSignatureLine(ctx: RenderCtx, section: DocumentSection.SignatureLine) {
+        keepTogether(ctx, section)
+        drawSectionTitle(ctx, section.title)
+        val layout = DocumentSignatureLayout.compute(section, ctx.y, left, right)
+        ctx.canvas.drawLine(
+            layout.lineStartX, layout.lineY, layout.lineEndX, layout.lineY,
+            Paint().apply { color = COLOR_TEXT; strokeWidth = DocumentPdfFlow.SIGNATURE_LINE_WIDTH },
+        )
+        // O rótulo é a âncora de quem carimba a assinatura: TEXTO inteiro, nunca cortado.
+        val labelPaint = paint(COLOR_TEXT, DocumentPdfFlow.SIGNATURE_LABEL_SIZE)
+        val labelX = DocumentSignatureLayout.centeredStart(labelPaint.measureText(layout.label), layout.centerX, left, right)
+        ctx.canvas.drawText(layout.label, labelX, layout.labelBaseline, labelPaint)
+        if (layout.name != null && layout.nameBaseline != null) {
+            val namePaint = paint(COLOR_MUTED, DocumentPdfFlow.SIGNATURE_NAME_SIZE)
+            val name = truncate(layout.name, right - left, namePaint)
+            val nameX = DocumentSignatureLayout.centeredStart(namePaint.measureText(name), layout.centerX, left, right)
+            ctx.canvas.drawText(name, nameX, layout.nameBaseline, namePaint)
+        }
+        ctx.y = layout.bottom
+    }
+
     private fun drawSectionTitle(ctx: RenderCtx, title: String?) {
         title?.takeIf { it.isNotBlank() }?.let {
             ctx.ensureSpace(28f)
@@ -277,8 +328,11 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
 
     private fun drawParagraphSection(ctx: RenderCtx, section: DocumentSection.Paragraph) {
         drawSectionTitle(ctx, section.title)
-        ctx.ensureSpace(40f)
-        ctx.y = drawWrappedText(ctx, section.text, left, ctx.y + 12f, right, paint(COLOR_TEXT, 10.5f), 14f)
+        ctx.ensureSpace(DocumentPdfFlow.PARAGRAPH_NEEDED)
+        ctx.y = drawWrappedText(
+            ctx, section.text, left, ctx.y + DocumentPdfFlow.PARAGRAPH_FIRST_BASELINE, right,
+            paint(COLOR_TEXT, DocumentPdfFlow.PARAGRAPH_SIZE), DocumentPdfFlow.PARAGRAPH_LINE_HEIGHT,
+        )
     }
 
     private fun drawTotalSection(ctx: RenderCtx, section: DocumentSection.Total) {
@@ -416,23 +470,10 @@ class AndroidDocumentPdfGenerator : DocumentPdfGenerator {
             }
             ctx.canvas.drawText(line, x, y, paint)
         }
-        text.split("\n").forEach { para ->
-            val words = para.split(Regex("\\s+")).filter { it.isNotEmpty() }
-            var line = StringBuilder()
-            for (w in words) {
-                val candidate = if (line.isEmpty()) w else "$line $w"
-                if (paint.measureText(candidate) > maxW && line.isNotEmpty()) {
-                    drawLine(line.toString())
-                    y += lineHeight
-                    line = StringBuilder(w)
-                } else {
-                    line = StringBuilder(candidate)
-                }
-            }
-            if (line.isNotEmpty()) {
-                drawLine(line.toString())
-                y += lineHeight
-            }
+        // A quebra é a régua comum (`DocumentPdfFlow.wrapParagraph`) — a mesma que mede o keep-together.
+        DocumentPdfFlow.wrapParagraph(text, maxW) { paint.measureText(it) }.forEach { line ->
+            drawLine(line)
+            y += lineHeight
         }
         return y
     }

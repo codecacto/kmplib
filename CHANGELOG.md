@@ -5,6 +5,31 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.394.0 — PDF de documento: ESPAÇO, GRUPO QUE NÃO SE SEPARA ENTRE PÁGINAS e LINHA DE ASSINATURA pronta (aditivo)
+
+Lacuna achada no LocaSys (contrato com assinatura pela tela): o `DocumentPdfData` descartava linha vazia (o app reservava
+o espaço da assinatura com linhas de espaço inquebrável) e o parágrafo só exigia ~40 pt livres antes de começar — o bloco
+de assinatura (~84 pt) podia quebrar no meio, o espaço numa página e o texto-âncora na outra, e o servidor carimbava a
+assinatura no topo da página seguinte.
+
+- **`DocumentSection.Spacer(heightPt)`** — espaço vertical em pontos; a distância entre a seção anterior e a seguinte
+  passa a ser exatamente esse valor (substitui o espaçamento padrão de 14 pt dos dois lados; espaços seguidos somam;
+  na virada de página o espaço não vai para o topo da folha seguinte).
+- **`DocumentSection.KeepTogether(sections, title)`** — grupo que NÃO se separa entre páginas: não cabe no que sobra,
+  vai inteiro para a próxima; maior que uma página, pagina normal. Aninhável.
+- **`DocumentSection.SignatureLine(label, name, signingSpacePt = 56, lineWidthPt = 240, align = START, title)`** —
+  espaço livre para assinar + linha + rótulo (TEXTO do PDF, inteiro, nunca cortado: serve de âncora ao
+  `SignatureSlot(anchorText)` da backlib-document-signing, que carimba 180×54 pt acima dele, centralizado) + nome (cortado
+  com "…" se passar da largura); rótulo e nome centralizados na linha; o bloco é keep-together sozinho (título junto).
+- Medida comum aos dois renderizadores (`DocumentPdfFlow`/`DocumentSectionMeasurer`, internos): a altura de cada seção
+  inclui as folgas que o renderizador confere antes de começar um bloco; a quebra de parágrafo por palavra passou a ser
+  a mesma função nas duas plataformas (comportamento igual ao de antes, linha vazia continua descartada).
+- **Compatibilidade:** só acréscimo; PDFs sem as seções novas saem idênticos. `DocumentSection` é `sealed`: `when`
+  exaustivo sobre ele NO APP precisa tratar as 3 variantes novas (ou `else`).
+- Testes: `DocumentPdfFlowTest` (13, comum: o bloco nunca se separa partindo de qualquer y da página; o rótulo sai
+  inteiro como texto; medidas; JSON) + `DocumentPdfSignatureIosRenderTest` (simulador: PDFKit acha o rótulo e o nome na
+  mesma página com enchimentos diferentes).
+
 ## 2.393.0 — `kmplib-docsigning`: assinatura de documento pelo cliente por link, lado da EQUIPE (novo, opt-in)
 
 O par mobile do `backlib-document-signing` e do `/document-signing` da weblib (contrato em

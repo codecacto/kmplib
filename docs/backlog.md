@@ -8,6 +8,9 @@
 - [x] **ENTREGUE na 2.393.0:** `kmplib-docsigning` — lado da equipe da assinatura de documento pelo cliente por link
       (`SignatureSummary`, `SignatureStatusChip`, `SignatureStatusCard`, `openSignatureDocument`), par do
       `backlib-document-signing` e do `/document-signing` da weblib. Opt-in.
+- [x] **ENTREGUE na 2.394.0:** PDF de documento sem espaço reservável nem bloco que segura junto (o LocaSys reservava o
+      espaço da assinatura com linhas de NBSP e o bloco podia quebrar entre páginas) → `DocumentSection.Spacer`,
+      `DocumentSection.KeepTogether`, `DocumentSection.SignatureLine`.
 - [ ] **`docsigning`: cliente REST das rotas da equipe** — hoje cada projeto chama as próprias rotas (status, PDFs,
       reenviar, revogar). Promover a um `SignatureTeamApi(basePath)` quando o 2º produto adotar e as rotas da equipe
       tiverem forma comum no `backlib-document-signing`.

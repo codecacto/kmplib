@@ -52,16 +52,7 @@ private class IosDocumentPdfGenerator : DocumentPdfGenerator {
             val hideCompany = data.letterhead?.replacesDefaultHeader == true && letterhead?.frame?.header != null
             var y = drawHeader(canvas, data, contentTop, hideCompany)
 
-            data.sections.forEach { section ->
-                y += 14.0
-                y = when (section) {
-                    is DocumentSection.Info -> drawInfoSection(this, section, y)
-                    is DocumentSection.Table -> drawTableSection(this, section, y)
-                    is DocumentSection.Cards -> drawCardsSection(this, section, y)
-                    is DocumentSection.Paragraph -> drawParagraphSection(this, section, y)
-                    is DocumentSection.Total -> drawTotalSection(this, section, y)
-                }
-            }
+            y = drawSections(this, data.sections, y, firstGap = DocumentPdfFlow.SECTION_GAP.toDouble())
 
             data.footer?.takeIf { it.isNotBlank() }?.let { footer ->
                 // Com timbrado, o texto de rodapé do documento vai para a margem inferior, sem a linha.
@@ -74,6 +65,73 @@ private class IosDocumentPdfGenerator : DocumentPdfGenerator {
             onPageStart = null
             letterhead?.release()
         }
+    }
+
+    private fun drawSections(flow: IosPageFlow, sections: List<DocumentSection>, top: Double, firstGap: Double): Double {
+        var y = top
+        var previous: DocumentSection? = null
+        sections.forEach { section ->
+            y += DocumentPdfFlow.gapBefore(previous, section, firstGap.toFloat()).toDouble()
+            y = when (section) {
+                is DocumentSection.Info -> drawInfoSection(flow, section, y)
+                is DocumentSection.Table -> drawTableSection(flow, section, y)
+                is DocumentSection.Cards -> drawCardsSection(flow, section, y)
+                is DocumentSection.Paragraph -> drawParagraphSection(flow, section, y)
+                is DocumentSection.Total -> drawTotalSection(flow, section, y)
+                is DocumentSection.Spacer -> drawSpacer(flow, section, y)
+                is DocumentSection.KeepTogether -> drawKeepTogether(flow, section, y)
+                is DocumentSection.SignatureLine -> drawSignatureLine(flow, section, y)
+            }
+            previous = section
+        }
+        return y
+    }
+
+    /** Mede com a MESMA fonte do desenho (CoreText) — é o que decide o keep-together. */
+    private fun measurer(c: IosPdfCanvas) = DocumentSectionMeasurer(left.toFloat(), right.toFloat()) { text, size, bold ->
+        c.measure(text, size.toDouble(), bold).toFloat()
+    }
+
+    /** Leva [section] inteira para a página seguinte se ela não cabe no que sobra. Retorna o novo y. */
+    private fun keepTogether(flow: IosPageFlow, section: DocumentSection, y: Double): Double {
+        val required = measurer(flow.canvas).required(section)
+        return if (DocumentPdfFlow.keepTogetherBreaksPage(y.toFloat(), required, contentTop.toFloat(), contentBottom.toFloat())) {
+            flow.newPage(); contentTop
+        } else {
+            y
+        }
+    }
+
+    private fun drawSpacer(flow: IosPageFlow, section: DocumentSection.Spacer, y: Double): Double =
+        if (DocumentPdfFlow.spacerOverflows(y.toFloat(), section.heightPt, contentBottom.toFloat())) {
+            flow.newPage(); contentTop
+        } else {
+            y + section.heightPt
+        }
+
+    private fun drawKeepTogether(flow: IosPageFlow, section: DocumentSection.KeepTogether, top: Double): Double {
+        var y = keepTogether(flow, section, top)
+        y = drawSectionTitle(flow, section.title, y)
+        return drawSections(flow, section.sections, y, firstGap = 0.0)
+    }
+
+    private fun drawSignatureLine(flow: IosPageFlow, section: DocumentSection.SignatureLine, top: Double): Double {
+        var y = keepTogether(flow, section, top)
+        y = drawSectionTitle(flow, section.title, y)
+        val l = DocumentSignatureLayout.compute(section, y.toFloat(), left.toFloat(), right.toFloat())
+        val c = flow.canvas
+        c.line(l.lineStartX.toDouble(), l.lineY.toDouble(), l.lineEndX.toDouble(), l.lineY.toDouble(), COLOR_TEXT, DocumentPdfFlow.SIGNATURE_LINE_WIDTH.toDouble())
+        // O rótulo é a âncora de quem carimba a assinatura: TEXTO inteiro, nunca cortado.
+        val labelSize = DocumentPdfFlow.SIGNATURE_LABEL_SIZE.toDouble()
+        val labelX = DocumentSignatureLayout.centeredStart(c.measure(l.label, labelSize, false).toFloat(), l.centerX, left.toFloat(), right.toFloat())
+        c.text(l.label, labelX.toDouble(), l.labelBaseline.toDouble(), labelSize, bold = false, color = COLOR_TEXT)
+        if (l.name != null && l.nameBaseline != null) {
+            val nameSize = DocumentPdfFlow.SIGNATURE_NAME_SIZE.toDouble()
+            val name = c.truncate(l.name, right - left, nameSize, false)
+            val nameX = DocumentSignatureLayout.centeredStart(c.measure(name, nameSize, false).toFloat(), l.centerX, left.toFloat(), right.toFloat())
+            c.text(name, nameX.toDouble(), l.nameBaseline.toDouble(), nameSize, bold = false, color = COLOR_MUTED)
+        }
+        return l.bottom.toDouble()
     }
 
     /** Abre página nova se [y] + [needed] estourar a área útil. Retorna o novo y. */
@@ -209,8 +267,11 @@ private class IosDocumentPdfGenerator : DocumentPdfGenerator {
 
     private fun drawParagraphSection(flow: IosPageFlow, section: DocumentSection.Paragraph, top: Double): Double {
         var y = drawSectionTitle(flow, section.title, top)
-        y = ensureSpace(flow, y, 40.0)
-        return drawWrappedParagraph(flow, section.text, y + 12.0, 10.5, 14.0)
+        y = ensureSpace(flow, y, DocumentPdfFlow.PARAGRAPH_NEEDED.toDouble())
+        return drawWrappedParagraph(
+            flow, section.text, y + DocumentPdfFlow.PARAGRAPH_FIRST_BASELINE,
+            DocumentPdfFlow.PARAGRAPH_SIZE.toDouble(), DocumentPdfFlow.PARAGRAPH_LINE_HEIGHT.toDouble(),
+        )
     }
 
     /**
@@ -228,19 +289,9 @@ private class IosDocumentPdfGenerator : DocumentPdfGenerator {
             flow.canvas.text(line, left, y, size, bold = false, color = COLOR_TEXT)
             y += lineHeight
         }
-        text.split("\n").forEach { para ->
-            var line = ""
-            for (w in para.split(Regex("\\s+")).filter { it.isNotEmpty() }) {
-                val candidate = if (line.isEmpty()) w else "$line $w"
-                if (flow.canvas.measure(candidate, size, false) > maxW && line.isNotEmpty()) {
-                    drawLine(line)
-                    line = w
-                } else {
-                    line = candidate
-                }
-            }
-            if (line.isNotEmpty()) drawLine(line)
-        }
+        // A quebra é a régua comum (`DocumentPdfFlow.wrapParagraph`) — a mesma que mede o keep-together.
+        DocumentPdfFlow.wrapParagraph(text, maxW.toFloat()) { flow.canvas.measure(it, size, false).toFloat() }
+            .forEach { drawLine(it) }
         return y
     }
 
