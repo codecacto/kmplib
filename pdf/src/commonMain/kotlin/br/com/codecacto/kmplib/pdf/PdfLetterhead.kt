@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.pdf
 
+import br.com.codecacto.kmplib.core.text.graphemeEnd
+import br.com.codecacto.kmplib.core.text.shrinkToFit
 import kotlinx.serialization.Serializable
 
 /** Alinhamento do conteúdo de uma faixa do timbrado ([PdfLetterhead]). */
@@ -286,9 +288,11 @@ object PdfLetterheadLayout {
                 if (line.isNotEmpty()) all.add(line)
                 // Palavra sozinha maior que a linha: parte por letra.
                 var rest = word
-                while (measure(rest) > maxWidth && rest.length > 1) {
-                    var cut = rest.length - 1
-                    while (cut > 1 && measure(rest.substring(0, cut)) > maxWidth) cut--
+                while (measure(rest) > maxWidth && rest.graphemeEnd(0) < rest.length) {
+                    // Por grafema: emoji e acento combinante nunca se partem entre linhas.
+                    val cut = rest.shrinkToFit(from = rest.length - 1, floor = rest.graphemeEnd(0)) { e ->
+                        measure(rest.substring(0, e)) <= maxWidth
+                    }
                     all.add(rest.substring(0, cut))
                     rest = rest.substring(cut)
                 }
@@ -304,8 +308,7 @@ object PdfLetterheadLayout {
 
     /** [line] + "…" cortando letras do fim até caber em [maxWidth]. */
     internal fun ellipsize(line: String, maxWidth: Float, measure: (String) -> Float): String {
-        var end = line.length
-        while (end > 0 && measure(line.substring(0, end).trimEnd() + "…") > maxWidth) end--
+        val end = line.shrinkToFit { e -> measure(line.substring(0, e).trimEnd() + "…") <= maxWidth }
         return line.substring(0, end).trimEnd() + "…"
     }
 

@@ -6,6 +6,7 @@ import br.com.codecacto.kmplib.core.network.HttpClientOptions
 import br.com.codecacto.kmplib.core.network.HttpLogLevel
 import br.com.codecacto.kmplib.core.network.createHttpClient
 import br.com.codecacto.kmplib.core.network.handleApiCall
+import br.com.codecacto.kmplib.core.text.takeSafe
 import io.ktor.client.HttpClient
 import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.get
@@ -116,7 +117,7 @@ class RestHelpSource internal constructor(
                 perfil = config.perfil,
                 surface = SURFACE_APP,
                 lang = config.languageTag(),
-                pergunta = question.trim().take(HELP_QUESTION_MAX_LENGTH),
+                pergunta = question.trim().takeSafe(HELP_QUESTION_MAX_LENGTH),
                 historico = history,
             ),
         )

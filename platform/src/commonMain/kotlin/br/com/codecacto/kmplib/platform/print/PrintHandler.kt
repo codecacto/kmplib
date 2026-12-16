@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.platform.print
 
 import androidx.compose.runtime.Composable
+import br.com.codecacto.kmplib.core.text.takeSafe
 import kotlin.math.roundToInt
 
 /**
@@ -154,7 +155,7 @@ internal fun isPdf(bytes: ByteArray): Boolean {
 
 /** Nome do trabalho de impressão: sem quebra de linha, nunca vazio. */
 internal fun sanitizePrintJobName(name: String): String =
-    name.replace(Regex("[\\r\\n\\t]+"), " ").trim().take(120).ifEmpty { "Documento" }
+    name.replace(Regex("[\\r\\n\\t]+"), " ").trim().takeSafe(120).ifEmpty { "Documento" }
 
 /** Estado de um trabalho de impressão no fim do diálogo — espelha o `PrintJobInfo` do Android. */
 internal enum class PrintJobPhase { CREATED, QUEUED, STARTED, BLOCKED, COMPLETED, FAILED, CANCELED }

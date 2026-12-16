@@ -157,4 +157,11 @@ class StringExtensionsTest {
         assertEquals("Jose", "José".removeAccents())
         assertEquals("Maria", "Maria".removeAccents())
     }
+
+    @Test
+    fun truncateNaoParteEmoji() {
+        val camera = "\uD83D\uDCF8"
+        assertEquals("Oi...", "Oi$camera mundo".truncate(6))
+        assertEquals("Oi$camera...", "Oi$camera mundo".truncate(7))
+    }
 }

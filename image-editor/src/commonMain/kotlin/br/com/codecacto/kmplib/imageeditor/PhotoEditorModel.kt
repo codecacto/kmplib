@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.imageeditor
 
+import br.com.codecacto.kmplib.core.text.takeSafe
 import kotlin.math.hypot
 
 /** A ferramenta escolhida na barra do [PhotoEditor]. */
@@ -439,7 +440,7 @@ data class PhotoEditorModel(
      * espessura escolhidas durante a digitação. Tudo entra no histórico, uma entrada só.
      */
     fun confirmText(text: String): PhotoEditorModel {
-        val limpo = text.trim().take(PHOTO_EDITOR_MAX_TEXT_LENGTH)
+        val limpo = text.trim().takeSafe(PHOTO_EDITOR_MAX_TEXT_LENGTH)
         val editando = editingTextIndex
         if (editando != null) {
             val atual = marks.getOrNull(editando) as? PhotoMark.Text ?: return copy(editingTextIndex = null)

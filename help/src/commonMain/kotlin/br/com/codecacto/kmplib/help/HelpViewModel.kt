@@ -2,6 +2,7 @@ package br.com.codecacto.kmplib.help
 
 import androidx.lifecycle.viewModelScope
 import br.com.codecacto.kmplib.core.network.ApiResult
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.ui.mvi.BaseViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -39,7 +40,7 @@ class HelpViewModel internal constructor(
     override fun onAction(action: HelpAction) {
         when (action) {
             is HelpAction.QuestionChanged -> updateState {
-                it.copy(question = action.text.take(HELP_QUESTION_MAX_LENGTH), questionError = false)
+                it.copy(question = action.text.takeSafe(HELP_QUESTION_MAX_LENGTH), questionError = false)
             }
             HelpAction.Submit -> submit()
             is HelpAction.SuggestionSelected -> selectSuggestion(action.flow)

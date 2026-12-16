@@ -385,4 +385,15 @@ class PdfCanvasRecordingTest {
         near(PT, op.radius)
         assertEquals(PdfColor.White, op.fill)
     }
+
+    @Test
+    fun reticenciaEQuebraNuncaPartemEmoji() {
+        val m = FakeMeasurer()
+        val camera = "\uD83D\uDCF8"
+        val family = "\uD83D\uDC68\u200D\uD83D\uDC69\u200D\uD83D\uDC67"
+        // 5 pt por Char: "Oi📸…" = 25 pt não cabe em 20; "Oi" + metade do emoji + "…" caberia — e é o que NÃO pode sair.
+        assertEquals("Oi…", ellipsize("Oi$camera$camera", 20.0, style10, m))
+        assertEquals(listOf(camera, camera, camera), wrapText("$camera$camera$camera", 10.0, style10, m))
+        assertEquals(listOf(family, "a"), wrapText("${family}a", 10.0, style10, m))
+    }
 }

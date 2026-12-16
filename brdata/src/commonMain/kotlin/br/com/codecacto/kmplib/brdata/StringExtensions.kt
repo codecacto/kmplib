@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.brdata
 
+import br.com.codecacto.kmplib.core.text.takeSafe
+
 /**
  * Normaliza uma string para NFD (Canonical Decomposition).
  * Implementação específica por plataforma.
@@ -129,6 +131,6 @@ fun String.truncate(maxLength: Int, suffix: String = "..."): String {
     return if (this.length <= maxLength) {
         this
     } else {
-        this.take(maxLength - suffix.length) + suffix
+        this.takeSafe(maxLength - suffix.length) + suffix
     }
 }

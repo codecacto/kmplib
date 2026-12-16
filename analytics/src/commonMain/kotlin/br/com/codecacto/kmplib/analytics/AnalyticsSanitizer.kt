@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.analytics
 
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.core.util.isCanonicalUuid
 import kotlinx.serialization.json.JsonObject
@@ -134,7 +135,7 @@ internal fun toKebabCase(value: String): String {
  * é descartado).
  */
 fun sanitizeEventName(name: String): String? =
-    name.trim().replace(CSV_INJECTION_PREFIX, "").trim().take(ANALYTICS_MAX_EVENT_NAME).trim().ifEmpty { null }
+    name.trim().replace(CSV_INJECTION_PREFIX, "").trim().takeSafe(ANALYTICS_MAX_EVENT_NAME).trim().ifEmpty { null }
 
 /** `true` se a chave [key] nomeia dado pessoal (ver [PII_KEY_PARTS]). */
 fun isPersonalDataKey(key: String): Boolean {
@@ -203,7 +204,7 @@ fun sanitizeEventData(data: Map<String, Any?>): JsonObject? {
                     AppLogger.w(TAG, "Propriedade '$key' descartada: o valor parece dado pessoal.")
                     null
                 } else {
-                    JsonPrimitive(text.take(ANALYTICS_MAX_STRING_VALUE))
+                    JsonPrimitive(text.takeSafe(ANALYTICS_MAX_STRING_VALUE))
                 }
             }
             else -> {

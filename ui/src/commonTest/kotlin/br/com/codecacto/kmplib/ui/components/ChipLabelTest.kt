@@ -46,4 +46,12 @@ class ChipLabelTest {
         assertEquals("Bianca…", ChipLabel.display("Bianca Toledo", maxChars = 10))
         assertFailsWith<IllegalArgumentException> { ChipLabel.display("abc", maxChars = 1) }
     }
+
+    @Test
+    fun `palavra unica longa com emoji nao parte o emoji`() {
+        val camera = "\uD83D\uDCF8"
+        val label = "a".repeat(30) + camera + "bbbb"
+        val shown = ChipLabel.display(label)
+        assertEquals("a".repeat(30) + "…", shown)
+    }
 }

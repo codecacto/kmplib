@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.core.format
 
+import br.com.codecacto.kmplib.core.text.firstLetterOrDigit
 import br.com.codecacto.kmplib.validation.CnpjValidator
 import br.com.codecacto.kmplib.validation.CpfValidator
 import kotlin.math.abs
@@ -45,12 +46,28 @@ fun isValidCpf(value: String): Boolean = CpfValidator.isValid(value)
 
 fun isValidCnpj(value: String): Boolean = CnpjValidator.isValid(value)
 
+/**
+ * Iniciais de um nome para avatar: primeira letra do primeiro e do último nome ("Maria da Silva" →
+ * "MS"; um nome só → uma letra; sem letra nem dígito → "?").
+ *
+ * 2.397.0 (correção): a inicial é lida por GRAFEMA e só de palavra que tem letra ou dígito — emoji,
+ * símbolo e pontuação são ignorados ("Seba Junior 📸" → "SJ", "📸" → "?", "(José)" → "J"). Até a
+ * 2.396.0 o `firstOrNull()` por `Char` pegava a METADE de um emoji (surrogate solto), o que mostra "�"
+ * no app e é recusado no servidor — foi o que derrubou o FotuNex em 15/dez/2026.
+ */
 fun initialsOf(name: String): String {
-    val parts = name.trim().split(' ', '\t').filter { it.isNotBlank() }
-    if (parts.isEmpty()) return "?"
-    val first = parts.first().firstOrNull()?.uppercaseChar() ?: '?'
-    val last = if (parts.size > 1) parts.last().firstOrNull()?.uppercaseChar() else null
-    return if (last != null) "$first$last" else first.toString()
+    val initials = name.split(WHITESPACE).mapNotNull { it.firstLetterOrDigit() }
+    if (initials.isEmpty()) return "?"
+    val first = uppercaseInitial(initials.first())
+    return if (initials.size > 1) first + uppercaseInitial(initials.last()) else first
+}
+
+private val WHITESPACE = Regex("\\s+")
+
+/** Caixa alta no primeiro `Char` (base do grafema), mantendo o acento combinante que vier junto. */
+private fun uppercaseInitial(grapheme: String): String {
+    val c = grapheme[0]
+    return if (c.isSurrogate()) grapheme else c.uppercaseChar() + grapheme.substring(1)
 }
 
 fun formatMonthYear(month: Int, year: Int): String {

@@ -9,6 +9,7 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import br.com.codecacto.kmplib.core.text.shrinkToFit
 import java.io.ByteArrayOutputStream
 
 /**
@@ -258,10 +259,7 @@ class AndroidOsPdfGenerator : OsPdfGenerator {
     private fun truncate(text: String, maxWidth: Float, paint: Paint): String {
         if (paint.measureText(text) <= maxWidth) return text
         val ellipsis = "…"
-        var end = text.length
-        while (end > 0 && paint.measureText(text.substring(0, end) + ellipsis) > maxWidth) {
-            end--
-        }
+        val end = text.shrinkToFit { e -> paint.measureText(text.substring(0, e) + ellipsis) <= maxWidth }
         return text.substring(0, end).trimEnd() + ellipsis
     }
 

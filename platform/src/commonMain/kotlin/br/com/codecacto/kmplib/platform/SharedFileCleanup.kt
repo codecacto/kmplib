@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.platform
 
+import br.com.codecacto.kmplib.core.text.takeSafe
+
 /**
  * Regras (puras) da limpeza dos arquivos que o [ShareHandler] cria para compartilhar.
  *
@@ -93,8 +95,8 @@ fun sanitizeSharedFileName(fileName: String): String {
     val extensao = limpo.substringAfterLast('.', "")
     return if (extensao.isNotEmpty() && extensao.length < MAX_SHARED_FILE_NAME_LENGTH - 1) {
         val base = limpo.removeSuffix(".$extensao")
-        base.take(MAX_SHARED_FILE_NAME_LENGTH - extensao.length - 1) + "." + extensao
+        base.takeSafe(MAX_SHARED_FILE_NAME_LENGTH - extensao.length - 1) + "." + extensao
     } else {
-        limpo.take(MAX_SHARED_FILE_NAME_LENGTH)
+        limpo.takeSafe(MAX_SHARED_FILE_NAME_LENGTH)
     }
 }

@@ -1,5 +1,9 @@
 package br.com.codecacto.kmplib.pdf.canvas
 
+import br.com.codecacto.kmplib.core.text.dropLastGrapheme
+import br.com.codecacto.kmplib.core.text.graphemeBoundaries
+import br.com.codecacto.kmplib.core.text.graphemeEnd
+import br.com.codecacto.kmplib.core.text.shrinkToFit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
@@ -374,16 +378,18 @@ private fun String.singleLine(): String = replace('\n', ' ').replace('\r', ' ')
 /** Corta [text] com "…" para caber em [maxWidthPt]; devolve inteiro se já cabe. */
 internal fun ellipsize(text: String, maxWidthPt: Double, style: PdfTextStyle, measurer: PdfTextMeasurer): String {
     if (measurer.widthPt(text, style) <= maxWidthPt) return text
-    // Busca binária pelo maior prefixo que cabe com a reticência.
+    // Busca binária pelo maior prefixo que cabe com a reticência — sobre as FRONTEIRAS DE GRAFEMA
+    // (2.397.0): cortar por Char partia emoji ao meio e desenhava "�" no PDF.
+    val bounds = text.graphemeBoundaries()
     var low = 0
-    var high = text.length
+    var high = bounds.size - 1
     while (low < high) {
         val mid = (low + high + 1) / 2
-        val candidate = text.substring(0, mid).trimEnd() + ELLIPSIS
+        val candidate = text.substring(0, bounds[mid]).trimEnd() + ELLIPSIS
         if (measurer.widthPt(candidate, style) <= maxWidthPt) low = mid else high = mid - 1
     }
     if (low == 0) return if (measurer.widthPt(ELLIPSIS, style) <= maxWidthPt) ELLIPSIS else ""
-    return text.substring(0, low).trimEnd() + ELLIPSIS
+    return text.substring(0, bounds[low]).trimEnd() + ELLIPSIS
 }
 
 /**
@@ -414,9 +420,10 @@ internal fun wrapText(
             if (current.isNotEmpty()) lines += current
             // Palavra sozinha maior que a linha: parte por caractere.
             var rest = word
-            while (measurer.widthPt(rest, style) > maxWidthPt && rest.length > 1) {
-                var cut = rest.length - 1
-                while (cut > 1 && measurer.widthPt(rest.substring(0, cut), style) > maxWidthPt) cut--
+            while (measurer.widthPt(rest, style) > maxWidthPt && rest.graphemeEnd(0) < rest.length) {
+                val cut = rest.shrinkToFit(from = rest.length - 1, floor = rest.graphemeEnd(0)) { e ->
+                    measurer.widthPt(rest.substring(0, e), style) <= maxWidthPt
+                }
                 lines += rest.substring(0, cut)
                 rest = rest.substring(cut)
             }
@@ -434,7 +441,7 @@ internal fun wrapText(
 private fun ellipsizeForced(text: String, maxWidthPt: Double, style: PdfTextStyle, measurer: PdfTextMeasurer): String {
     var base = text.trimEnd()
     while (base.isNotEmpty() && measurer.widthPt(base + ELLIPSIS, style) > maxWidthPt) {
-        base = base.dropLast(1).trimEnd()
+        base = base.dropLastGrapheme().trimEnd()
     }
     return base + ELLIPSIS
 }

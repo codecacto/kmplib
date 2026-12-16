@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.docsigning
 
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.platform.FileOpenResult
 import br.com.codecacto.kmplib.platform.FileOpener
 import br.com.codecacto.kmplib.platform.ShareHandler
@@ -82,7 +83,7 @@ fun signatureDocumentFileName(
     kind: SignatureDocumentKind,
     signedSuffix: String = SignatureTexts().signedFileSuffix,
 ): String {
-    val base = limpar(documentTitle).removeSuffix(".pdf").removeSuffix(".PDF").trim().take(MAX_NAME).trim()
+    val base = limpar(documentTitle).removeSuffix(".pdf").removeSuffix(".PDF").trim().takeSafe(MAX_NAME).trim()
         .ifEmpty { "documento" }
     val sufixo = limpar(signedSuffix)
     val nome = if (kind == SignatureDocumentKind.SIGNED && sufixo.isNotEmpty()) "$base - $sufixo" else base

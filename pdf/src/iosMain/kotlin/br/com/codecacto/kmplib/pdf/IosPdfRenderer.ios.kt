@@ -2,6 +2,7 @@
 
 package br.com.codecacto.kmplib.pdf
 
+import br.com.codecacto.kmplib.core.text.shrinkToFit
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.alloc
 import kotlinx.cinterop.memScoped
@@ -166,8 +167,7 @@ internal class IosPdfCanvas(
     /** Trunca [text] com "…" para caber em [maxWidth] no tamanho/peso dados. */
     fun truncate(text: String, maxWidth: Double, size: Double, bold: Boolean): String {
         if (measure(text, size, bold) <= maxWidth) return text
-        var end = text.length
-        while (end > 0 && measure(text.substring(0, end) + "…", size, bold) > maxWidth) end--
+        val end = text.shrinkToFit { e -> measure(text.substring(0, e) + "…", size, bold) <= maxWidth }
         return text.substring(0, end).trimEnd() + "…"
     }
 

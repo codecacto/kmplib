@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.ui.screens.paywall
 
 import androidx.lifecycle.viewModelScope
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.monetization.MonetizationManager
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertKind
@@ -552,7 +553,7 @@ class PaywallViewModel(
             AppLogger.w(TAG, "oferta central indisponível (${central.message ?: "sem detalhe"}) — paywall pela loja")
             paymentAlerts.report(
                 PaymentAlertKind.OfertaCentralIndisponivel,
-                detalhe = "pacotes=${store.pacotes.size} motivo=${central.message?.take(MAX_DETAIL) ?: "sem detalhe"}",
+                detalhe = "pacotes=${store.pacotes.size} motivo=${central.message?.takeSafe(MAX_DETAIL) ?: "sem detalhe"}",
             )
         }
         val origin = when {

@@ -268,4 +268,11 @@ class PdfLetterheadLayoutTest {
         assertEquals(timbrado, com.letterhead)
         assertEquals(semTimbrado, com.copy(letterhead = null))
     }
+
+    @Test
+    fun quebraEReticenciaNuncaPartemEmoji() {
+        val camera = "\uD83D\uDCF8"
+        assertEquals(listOf(camera, camera, camera), PdfLetterheadLayout.wrapText("$camera$camera$camera", 10f, 5, measure))
+        assertEquals("Oi…", PdfLetterheadLayout.ellipsize("Oi$camera$camera", 20f, measure))
+    }
 }

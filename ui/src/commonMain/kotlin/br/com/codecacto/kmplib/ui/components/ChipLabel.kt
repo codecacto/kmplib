@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.ui.components
 
+import br.com.codecacto.kmplib.core.text.takeSafe
+
 /**
  * Régua do texto dentro de um chip de fileira rolável (≥ 2.373.0) — usada pelo [FilterChipRow] e pelos chips de
  * profissional/grupo do `AppTimeGridScheduler` no celular.
@@ -25,7 +27,7 @@ object ChipLabel {
         if (clean.length <= maxChars) return clean
         val room = maxChars - 1 // espaço da reticência
         val cut = clean.lastIndexOf(' ', startIndex = room)
-        val head = if (cut > 0) clean.substring(0, cut) else clean.substring(0, room)
+        val head = if (cut > 0) clean.substring(0, cut) else clean.takeSafe(room)
         return head.trimEnd() + "…"
     }
 }

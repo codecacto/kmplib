@@ -5,6 +5,34 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.397.0 — EMOJI NUNCA QUEBRA NADA: corte de texto por grafema (`core.text`) + `initialsOf` sem metade de emoji (correção + aditivo)
+
+Ordem do fundador (16/dez/2026): a fábrica aceita emoji em todo campo de texto, e emoji nunca pode quebrar nada. Caso:
+FotuNex, 15/dez — o nome "Seba Junior 📸" teve as iniciais cortadas por `Char` (UTF-16), o emoji partiu ao meio
+(surrogate solto) e as rotas públicas deram 500 por 8 h. Aqui é o lado do app (a backlib ganha a rede do servidor).
+
+- **`kmplib-core` — `core.text` (novo, `SafeText.kt`, commonMain sem API só-JVM):** segmentação em grafemas (UAX #29
+  enxuto: marcas combinantes, seletores de variação, ZWJ + emoji, tom de pele, pares de bandeira, tags de subdivisão,
+  keycap, jamo do hangul) e o corte seguro:
+  `takeSafe(maxChars)` (o `take(n)` para limite em `Char` — nunca parte grafema), `truncateSafe(maxChars, ellipsis)`,
+  `takeGraphemes(n)` / `graphemeCount()` / `graphemes()` (limite visual), `graphemeBoundaries()`,
+  `graphemeBoundaryAtOrBefore(i)`, `graphemeEnd(start)`, `shrinkToFit(from, floor) { end -> cabe? }` (o laço "medir e
+  encolher"), `dropLastGrapheme()`, `firstLetterOrDigit()`, `isLetterOrDigitCodePoint(cp)`, `hasLoneSurrogate()` e
+  `withoutLoneSurrogates(replacement = '\uFFFD')` (rede de segurança antes de mandar texto de fora ao servidor).
+- **Correção — `initialsOf`** (`core.format`, mesma assinatura; também o `Avatar` da `kmplib-ui`): inicial por grafema e
+  só de palavra com letra/dígito — "Seba Junior 📸" → "SJ", "📸" → "?", "(José)" → "J", acento combinante vem junto.
+  Até a 2.396.0 devolvia meio emoji ("S\uD83D…").
+- **Correção — corte de texto de usuário que partia emoji**, agora pelo `takeSafe`/`shrinkToFit`:
+  `AppTextField`/`AppTextArea` com `maxLength` (o emoji que não cabe inteiro não entra — antes ficava a metade no campo e
+  ia ao servidor) · `ChipLabel.display` (palavra única longa) · `brdata` `String.truncate` (e não lança mais com
+  `maxLength` menor que o sufixo) · `kmplib-pdf`: reticências e quebra de palavra longa no `pdf.canvas`
+  (`ellipsize`/`wrapText`), no timbrado (`PdfLetterheadLayout`) e nos 9 geradores legados (Android e iOS) — antes
+  desenhava "�" · pergunta da Ajuda (`HelpViewModel`/`HelpSource`/histórico) · texto do editor de foto · nome do
+  arquivo compartilhado (`sanitizeSharedFileName`), do PDF de assinatura (`signatureDocumentFileName`) e do trabalho de
+  impressão · título de tela e propriedades de evento do `Analytics` · detalhe do `PaymentAlert` e do alerta do paywall
+  · mensagem de log do retry HTTP.
+- Piso em `docs/pisos.yaml`: quem usa `initialsOf`/`Avatar`, ou campo com `maxLength`.
+
 ## 2.396.0 — DOIS WHATSAPPS DA CODECACTO: comercial e suporte (aditivo + troca de default)
 
 A empresa passou a ter dois WhatsApps (fundador, 13/dez/2026). Cada tela da lib agora usa o do seu papel.

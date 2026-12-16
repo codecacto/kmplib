@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import br.com.codecacto.kmplib.core.text.shrinkToFit
 import java.io.ByteArrayOutputStream
 
 /**
@@ -267,8 +268,7 @@ private class AndroidReciboPdfRenderer(
     private fun truncate(text: String, maxWidth: Float, tf: Typeface, sizePt: Float): String {
         val p = paint(ink, sizePt, tf)
         if (p.measureText(text) <= maxWidth) return text
-        var end = text.length
-        while (end > 0 && p.measureText(text.substring(0, end) + "…") > maxWidth) end--
+        val end = text.shrinkToFit { e -> p.measureText(text.substring(0, e) + "…") <= maxWidth }
         return text.substring(0, end).trimEnd() + "…"
     }
 

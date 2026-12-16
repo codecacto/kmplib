@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.ui.components
 
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.generated.resources.Res
 import br.com.codecacto.kmplib.generated.resources.kmplib_password_hide
 import br.com.codecacto.kmplib.generated.resources.kmplib_password_show
@@ -185,7 +186,7 @@ fun AppTextField(
             value = localValue,
             onValueChange = { novo ->
                 val cortado = if (maxLength != null && novo.text.length > maxLength) {
-                    TextFieldValue(novo.text.take(maxLength), TextRange(maxLength))
+                    novo.text.takeSafe(maxLength).let { TextFieldValue(it, TextRange(it.length)) }
                 } else {
                     novo
                 }
@@ -218,7 +219,7 @@ fun AppTextField(
         onValueChange = { newValue ->
             // Aplicar maxLength se definido
             if (maxLength != null && newValue.length > maxLength) {
-                onValueChange(newValue.take(maxLength))
+                onValueChange(newValue.takeSafe(maxLength))
             } else {
                 onValueChange(newValue)
             }
@@ -322,7 +323,7 @@ fun AppTextArea(
             value = localValue,
             onValueChange = { novo ->
                 val cortado = if (maxLength != null && novo.text.length > maxLength) {
-                    TextFieldValue(novo.text.take(maxLength), TextRange(maxLength))
+                    novo.text.takeSafe(maxLength).let { TextFieldValue(it, TextRange(it.length)) }
                 } else {
                     novo
                 }
@@ -358,7 +359,7 @@ fun AppTextArea(
         onValueChange = { newValue ->
             // Aplicar maxLength se definido
             if (maxLength != null && newValue.length > maxLength) {
-                onValueChange(newValue.take(maxLength))
+                onValueChange(newValue.takeSafe(maxLength))
             } else {
                 onValueChange(newValue)
             }

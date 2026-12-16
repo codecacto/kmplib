@@ -116,6 +116,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.Constraints
+import br.com.codecacto.kmplib.core.text.takeSafe
 import kotlin.math.min
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.ui.components.ConfirmationDialog
@@ -508,7 +509,7 @@ private object EtiquetaDaFoto : InputTransformation {
             revertAllChanges()
             return
         }
-        val final = semQuebra.take(PHOTO_EDITOR_MAX_TEXT_LENGTH)
+        val final = semQuebra.takeSafe(PHOTO_EDITOR_MAX_TEXT_LENGTH)
         if (final != atual) replace(0, length, final)
     }
 }

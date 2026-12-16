@@ -4,6 +4,7 @@ import br.com.codecacto.kmplib.core.locale.appLanguageTag
 import br.com.codecacto.kmplib.core.network.HttpClientOptions
 import br.com.codecacto.kmplib.core.network.createHttpClient
 import br.com.codecacto.kmplib.core.storage.createBlobStore
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.core.util.BuildInfo
 import br.com.codecacto.kmplib.core.util.currentTimeMillis
@@ -206,7 +207,7 @@ class AnalyticsClient internal constructor(
     fun trackScreen(route: String, title: String? = null) {
         if (!isEnabled) return
         val path = analyticsScreenPath(route)
-        val titulo = title?.trim()?.take(ANALYTICS_MAX_STRING_VALUE)?.ifEmpty { null }
+        val titulo = title?.trim()?.takeSafe(ANALYTICS_MAX_STRING_VALUE)?.ifEmpty { null }
             ?: path.removePrefix("$ANALYTICS_PATH_PREFIX/").ifEmpty { "app" }
         enqueue(url = path, title = titulo, name = null, data = null)
     }

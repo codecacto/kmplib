@@ -49,6 +49,15 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.397.0
+    motivo: "iniciais de nome com emoji saíam com meio emoji (surrogate solto: \"�\" no avatar e 500 no servidor)"
+    simbolos: [initialsOf, Avatar]
+
+  - versao: 2.397.0
+    motivo: "campo com maxLength cortava emoji ao meio no limite (texto inválido ia ao servidor)"
+    padrao: 'maxLength *='
+    rotulo: "campo com maxLength"
+
   - versao: 2.389.0
     motivo: "compra cobrada na loja com a resposta perdida (rede caiu) continuava mostrando a oferta e deixava comprar de novo"
     simbolos: [PaywallViewModel, PaywallHost]

@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.monetization.alert
 
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.observability.CrashLevel
 import br.com.codecacto.kmplib.observability.CrashReporter
@@ -222,7 +223,7 @@ class PaymentAlertReporter(
             .replace(PADRAO_TELEFONE, OCULTO)
             .replace(PADRAO_SEGREDO) { m -> "${m.groupValues[1]}${m.groupValues[2]}$OCULTO" }
             .replace(PADRAO_OPACO, OCULTO)
-        if (texto.length > LIMITE_DETALHE) texto = texto.take(LIMITE_DETALHE) + "…"
+        if (texto.length > LIMITE_DETALHE) texto = texto.takeSafe(LIMITE_DETALHE) + "…"
         return texto
     }
 

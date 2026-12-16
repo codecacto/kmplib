@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.core.network
 
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.core.util.AppLogger
 import io.ktor.client.HttpClientConfig
 import io.ktor.client.plugins.HttpRequestRetry
@@ -285,7 +286,7 @@ internal val ReadBodyInsideRetry = createClientPlugin("KmplibReadBodyInsideRetry
 /** Tipo + mensagem curta da falha; nada de cabeçalho nem corpo (não estão na exceção). */
 private fun Throwable.describeForLog(): String {
     val tipo = this::class.simpleName ?: "IOException"
-    val msg = message?.let(::redactHttpLogMessage)?.take(MAX_LOG_MESSAGE)?.replace('\n', ' ')
+    val msg = message?.let(::redactHttpLogMessage)?.takeSafe(MAX_LOG_MESSAGE)?.replace('\n', ' ')
     return if (msg.isNullOrBlank()) tipo else "$tipo: $msg"
 }
 

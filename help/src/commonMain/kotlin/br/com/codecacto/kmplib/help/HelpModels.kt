@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.help
 
+import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
 import br.com.codecacto.kmplib.core.util.redactMediaUrl
 import kotlinx.serialization.Serializable
@@ -253,7 +254,7 @@ internal data class HelpAskHistoryTurn(
 internal fun List<HelpHistoryTurn>.toWireHistory(): List<HelpAskHistoryTurn> =
     takeLast(HELP_HISTORY_MAX_TURNS).map { turn ->
         HelpAskHistoryTurn(
-            pergunta = turn.question.trim().take(HELP_QUESTION_MAX_LENGTH),
+            pergunta = turn.question.trim().takeSafe(HELP_QUESTION_MAX_LENGTH),
             fluxo = turn.flowSlug?.trim()?.takeIf { it.isNotEmpty() },
         )
     }
