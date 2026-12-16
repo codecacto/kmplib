@@ -5,6 +5,18 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.398.0 — sem Remote Config: o release com R8 do app deixa de quebrar em "Missing class kotlinx.datetime.Instant" (correção)
+
+O `dev.gitlive:firebase-config` 2.1.0 (e o `com.google.firebase:firebase-config` que vinha por `api`) saem da
+`kmplib-firebase` e do artefato `kmplib`. Nenhum código da lib usava o Remote Config, e o GitLive 2.1.0 foi compilado
+contra o `kotlinx.datetime.Instant` antigo, que o kotlinx-datetime 0.7 removeu: o `minifyReleaseWithR8` do app
+reprovava com `Missing class kotlinx.datetime.Instant (referenced from: dev.gitlive.firebase.remoteconfig…)` (Meu Fisio,
+release 1.1.0, 16/dez/2026). Mesmo caso do `purchases-kmp-datetime` da 2.52.0: dependência morta sai da lib, nunca
+`-dontwarn kotlinx.datetime.**` no app.
+
+**Quem é afetado:** app que usava o Remote Config **pela transitividade** da kmplib (nenhum da fábrica; o TechPromos
+declara o próprio `dev.gitlive:firebase-config`). App que quiser o Remote Config declara a dependência no próprio build.
+
 ## 2.397.0 — EMOJI NUNCA QUEBRA NADA: corte de texto por grafema (`core.text`) + `initialsOf` sem metade de emoji (correção + aditivo)
 
 Ordem do fundador (16/dez/2026): a fábrica aceita emoji em todo campo de texto, e emoji nunca pode quebrar nada. Caso:

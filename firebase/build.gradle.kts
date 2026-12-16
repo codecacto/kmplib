@@ -17,7 +17,6 @@ kotlin {
             // Firebase.
             implementation(libs.firebase.auth)
             implementation(libs.firebase.storage)
-            implementation(libs.firebase.config)
         }
 
         androidMain.dependencies {
@@ -28,9 +27,10 @@ kotlin {
             api(libs.firebase.common.android)
             // SEM firebase-analytics (2.291.0): Google Analytics for Firebase NUNCA existe em app da
             // fábrica (fundador, 11/out/2026). Ele levava `play-services-measurement` e a permissão
-            // AD_ID ao manifesto de todo app com login. Auth/Storage/Remote Config não precisam
-            // dele — o Remote Config só usa o `firebase-measurement-connector` (interface vazia).
-            api(libs.firebase.config.android)
+            // AD_ID ao manifesto de todo app com login. Auth/Storage não precisam dele.
+            // SEM Remote Config (2.398.0): nenhum código da lib o usava, e o `dev.gitlive:firebase-config`
+            // 2.1.0 referencia o `kotlinx.datetime.Instant` antigo (removido no kotlinx-datetime 0.7) —
+            // o R8 do release do app quebrava com "Missing class kotlinx.datetime.Instant" (Meu Fisio, 16/dez).
         }
     }
 }

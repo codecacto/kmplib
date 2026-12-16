@@ -158,8 +158,6 @@ firebase-storage = { module = "dev.gitlive:firebase-storage", version.ref = "fir
 firebase-auth-android = { module = "com.google.firebase:firebase-auth-ktx", version = "23.1.0" }
 firebase-storage-android = { module = "com.google.firebase:firebase-storage", version = "21.0.1" }
 firebase-common-android = { module = "com.google.firebase:firebase-common-ktx", version = "21.0.0" }
-firebase-config = { module = "dev.gitlive:firebase-config", version.ref = "firebaseGitlive" }
-firebase-config-android = { module = "com.google.firebase:firebase-config", version = "22.0.1" }
 # firebase-analytics SAIU (2.291.0) — Analytics/Crashlytics/AD_ID nunca existem em app da fábrica.
 
 # Observabilidade de crashes (Sentry KMP) — o artefato já expõe android + iosArm64/iosSimulatorArm64/iosX64

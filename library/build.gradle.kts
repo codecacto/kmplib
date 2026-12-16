@@ -247,7 +247,6 @@ kotlin {
             // own-auth consumir a lib sem falar Firebase.
             implementation(libs.firebase.auth)
             implementation(libs.firebase.storage)
-            implementation(libs.firebase.config)
 
             // RevenueCat — `implementation` CORRETO (auditado em 2.101.0):
             // RevenueCatPurchaseRepository é `internal` e o mapeamento
@@ -339,7 +338,6 @@ kotlin {
             api(libs.firebase.auth.android)
             api(libs.firebase.storage.android)
             api(libs.firebase.common.android)
-            api(libs.firebase.config.android)
 
             // AndroidX Activity Compose (for ImagePicker camera/gallery launchers)
             implementation(libs.androidx.activity.compose)
