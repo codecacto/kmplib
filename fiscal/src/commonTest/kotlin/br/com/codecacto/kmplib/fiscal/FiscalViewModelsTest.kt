@@ -26,6 +26,7 @@ private class FakeFiscalRepository : FiscalRepository {
 
     val saved = mutableListOf<FiscalEmissorInput>()
     val issuedKeys = mutableListOf<String>()
+    val issuedBodies = mutableListOf<NfsePedido>()
     val filters = mutableListOf<FiscalDocumentoFiltro>()
     val uploads = mutableListOf<Pair<String, String>>()
     var cancelled: FiscalCancelamento? = null
@@ -43,6 +44,7 @@ private class FakeFiscalRepository : FiscalRepository {
     override suspend fun preview(pedido: NfsePedido) = FiscalResult.Ok(NfsePrevia(valido = true, valores = NfseValoresCalculados(servico = pedido.valores.servico)))
     override suspend fun issue(pedido: NfsePedido, idempotencyKey: String): FiscalResult<FiscalDocumentoAceito> {
         issuedKeys += idempotencyKey
+        issuedBodies += pedido
         return issueResults.removeFirstOrNull() ?: FiscalResult.Ok(FiscalDocumentoAceito("d1"))
     }
     override suspend fun invoices(filter: FiscalDocumentoFiltro): FiscalResult<FiscalDocumentosPagina> { filters += filter; return invoicesResult(filter) }
@@ -66,9 +68,14 @@ class FiscalViewModelsTest {
 
     private val cpf = "52998224725"
 
-    private fun issueVm(repo: FakeFiscalRepository, ref: String? = null, substitute: String? = null): FiscalIssueViewModel {
+    private fun issueVm(
+        repo: FakeFiscalRepository,
+        ref: String? = null,
+        substitute: String? = null,
+        initialMovableGoods: List<NfseBemMovel>? = null,
+    ): FiscalIssueViewModel {
         var n = 0
-        return FiscalIssueViewModel(repo, ref, substitute, pollIntervalMillis = 0, newKey = { "chave-${++n}" })
+        return FiscalIssueViewModel(repo, ref, substitute, pollIntervalMillis = 0, newKey = { "chave-${++n}" }, initialMovableGoods = initialMovableGoods)
     }
 
     private fun FiscalIssueViewModel.fillValid() = onAction(
@@ -375,5 +382,123 @@ class FiscalViewModelsTest {
         assertEquals("010101", s.draft.codigoTributacaoNacional)
         assertEquals("Locação", s.draft.descricao)
         assertTrue(s.dirty)
+    }
+
+    // ---- 2.400.0: bens iniciais vindos do produto (os equipamentos da locação) ----
+
+    private val betoneira = NfseBemMovel("84743100", "Betoneira 400 L", 2)
+    private val andaime = NfseBemMovel("73084000", "Andaime tubular", 10)
+
+    private fun rentalEmitter(pronto: Boolean = true) = FiscalStatusResposta(
+        emissor = FiscalEmissor(
+            "u1",
+            pronto = pronto,
+            padroes = FiscalPadroes(codigoTributacaoNacional = "990401", nbs = "111019000", bensMoveis = listOf(NfseBemMovel("84289090", "Bem padrão", 1))),
+        ),
+        pronto = pronto,
+    )
+
+    @Test
+    fun `bens do produto vencem o padrao do emissor e vao na nota da locacao`() {
+        val repo = FakeFiscalRepository().apply { statusResult = FiscalResult.Ok(rentalEmitter()) }
+        val vm = issueVm(repo, ref = "locacao:9", initialMovableGoods = listOf(betoneira, andaime))
+        val s = vm.state.value
+        assertEquals(
+            listOf(FiscalMovableGoodDraft("84743100", "Betoneira 400 L", "2"), FiscalMovableGoodDraft("73084000", "Andaime tubular", "10")),
+            s.draft.bensMoveis,
+        )
+        assertFalse(s.dirty, "abrir com os bens do produto não é alteração da pessoa")
+        vm.onAction(FiscalIssueAction.Edit { it.copy(tomadorDocumento = cpf, tomadorNome = "Mariana", descricao = "Locação", valorServico = "100") })
+        vm.onAction(FiscalIssueAction.Submit)
+        assertEquals(listOf(betoneira, andaime), repo.issuedBodies.single().bensMoveis)
+    }
+
+    @Test
+    fun `bens do produto sao editaveis`() {
+        val repo = FakeFiscalRepository().apply { statusResult = FiscalResult.Ok(rentalEmitter()) }
+        val vm = issueVm(repo, initialMovableGoods = listOf(betoneira, andaime))
+        vm.onAction(FiscalIssueAction.UpdateMovableGood(0) { it.copy(quantidade = "3") })
+        vm.onAction(FiscalIssueAction.RemoveMovableGood(1))
+        vm.onAction(FiscalIssueAction.AddMovableGood)
+        vm.onAction(FiscalIssueAction.UpdateMovableGood(1) { it.copy(ncm = "84672999", descricao = "Furadeira") })
+        assertTrue(vm.state.value.dirty)
+        vm.onAction(FiscalIssueAction.Edit { it.copy(tomadorDocumento = cpf, tomadorNome = "Mariana", descricao = "Locação", valorServico = "100") })
+        vm.onAction(FiscalIssueAction.Submit)
+        assertEquals(
+            listOf(NfseBemMovel("84743100", "Betoneira 400 L", 3), NfseBemMovel("84672999", "Furadeira", 1)),
+            repo.issuedBodies.single().bensMoveis,
+        )
+    }
+
+    @Test
+    fun `bens do produto so vao no 990401`() {
+        val repo = FakeFiscalRepository()
+        val vm = issueVm(repo, initialMovableGoods = listOf(betoneira))
+        vm.fillValid()
+        assertEquals("010101", vm.state.value.draft.codigoTributacaoNacional)
+        vm.onAction(FiscalIssueAction.Submit)
+        assertNull(repo.issuedBodies.single().bensMoveis)
+    }
+
+    @Test
+    fun `sem bens do produto abre com o padrao do emissor`() {
+        val repo = FakeFiscalRepository().apply { statusResult = FiscalResult.Ok(rentalEmitter()) }
+        assertEquals(listOf(FiscalMovableGoodDraft("84289090", "Bem padrão", "1")), issueVm(repo).state.value.draft.bensMoveis)
+        assertEquals(
+            listOf(FiscalMovableGoodDraft("84289090", "Bem padrão", "1")),
+            issueVm(repo, initialMovableGoods = emptyList()).state.value.draft.bensMoveis,
+        )
+    }
+
+    @Test
+    fun `volta do cadastro nao apaga os bens do produto nem o que foi digitado`() {
+        val repo = FakeFiscalRepository().apply {
+            statusResult = FiscalResult.Ok(FiscalStatusResposta(emissor = FiscalEmissor("u1", pronto = false), pronto = false))
+        }
+        val vm = issueVm(repo, initialMovableGoods = listOf(betoneira))
+        assertEquals(listOf(FiscalMovableGoodDraft("84743100", "Betoneira 400 L", "2")), vm.state.value.draft.bensMoveis)
+        vm.onAction(FiscalIssueAction.AddMovableGood)
+        vm.onAction(FiscalIssueAction.UpdateMovableGood(1) { it.copy(ncm = "73084000", descricao = "Andaime") })
+        vm.onAction(FiscalIssueAction.Edit { it.copy(tomadorNome = "Mariana") })
+        repo.statusResult = FiscalResult.Ok(rentalEmitter())
+        vm.onAction(FiscalIssueAction.RefreshSetup)
+        val s = vm.state.value
+        assertTrue(s.emitterReady)
+        assertEquals("990401", s.draft.codigoTributacaoNacional)
+        assertEquals("Mariana", s.draft.tomadorNome)
+        assertEquals(
+            listOf(FiscalMovableGoodDraft("84743100", "Betoneira 400 L", "2"), FiscalMovableGoodDraft("73084000", "Andaime", "1")),
+            s.draft.bensMoveis,
+        )
+    }
+
+    @Test
+    fun `volta do cadastro sem nada digitado mantem os bens do produto e a tela limpa`() {
+        val repo = FakeFiscalRepository().apply {
+            statusResult = FiscalResult.Ok(FiscalStatusResposta(emissor = FiscalEmissor("u1", pronto = false), pronto = false))
+        }
+        val vm = issueVm(repo, initialMovableGoods = listOf(betoneira))
+        repo.statusResult = FiscalResult.Ok(rentalEmitter())
+        vm.onAction(FiscalIssueAction.RefreshSetup)
+        assertEquals(listOf(FiscalMovableGoodDraft("84743100", "Betoneira 400 L", "2")), vm.state.value.draft.bensMoveis)
+        assertFalse(vm.state.value.dirty)
+    }
+
+    @Test
+    fun `substituta tambem abre com os bens do produto`() {
+        val repo = FakeFiscalRepository().apply { statusResult = FiscalResult.Ok(rentalEmitter()) }
+        val vm = issueVm(repo, substitute = "d9", initialMovableGoods = listOf(andaime))
+        assertEquals(listOf(FiscalMovableGoodDraft("73084000", "Andaime tubular", "10")), vm.state.value.draft.bensMoveis)
+    }
+
+    @Test
+    fun `regra pura dos bens iniciais`() {
+        val base = FiscalInvoiceDraft(bensMoveis = listOf(FiscalMovableGoodDraft("1", "x", "1")))
+        assertEquals(base, base.withInitialMovableGoods(null))
+        assertEquals(base, base.withInitialMovableGoods(emptyList()))
+        val many = List(FISCAL_BENS_MOVEIS_MAX + 5) { NfseBemMovel("84743100", "Bem $it", 1) }
+        assertEquals(FISCAL_BENS_MOVEIS_MAX, base.withInitialMovableGoods(many).bensMoveis.size)
+        val d = initialInvoiceDraft(null, null, today = "2026-12-17", initialMovableGoods = listOf(betoneira))
+        assertEquals(listOf(FiscalMovableGoodDraft("84743100", "Betoneira 400 L", "2")), d.bensMoveis)
     }
 }

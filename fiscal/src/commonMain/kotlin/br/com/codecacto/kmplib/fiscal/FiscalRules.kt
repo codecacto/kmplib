@@ -759,7 +759,9 @@ fun emitterRequiresApproxTaxValues(e: FiscalEmissor?): Boolean = e?.padroes?.tot
 /**
  * Rascunho inicial da emissão: padrões do emissor → sugestão do produto (tomador, descrição, valor, competência). O
  * último vence. [refExterna] liga a nota ao registro do produto (`locacao:123`). [suggestedService] (2.399.0) entra
- * só quando o emissor ainda não tem serviço padrão.
+ * só quando o emissor ainda não tem serviço padrão. [initialMovableGoods] (2.400.0) são os bens que o produto manda
+ * (os equipamentos daquela locação): vencem o padrão do emissor, ficam editáveis e só vão ao pedido no `990401`
+ * (ver [withInitialMovableGoods]).
  */
 fun initialInvoiceDraft(
     emitter: FiscalEmissor?,
@@ -767,6 +769,7 @@ fun initialInvoiceDraft(
     refExterna: String? = null,
     today: String = todayIso(),
     suggestedService: FiscalSuggestedService? = null,
+    initialMovableGoods: List<NfseBemMovel>? = null,
 ): FiscalInvoiceDraft {
     var d = FiscalInvoiceDraft(refExterna = refExterna, competencia = today).withEmitterDefaults(emitter, suggestedService)
     if (suggestion != null) d = d.withTaker(suggestion.tomador).let { s ->
@@ -776,8 +779,19 @@ fun initialInvoiceDraft(
             valorServico = suggestion.valorServico?.let { decimalToInput(it) }?.takeIf { it.isNotEmpty() } ?: s.valorServico,
         )
     }
-    return d
+    return d.withInitialMovableGoods(initialMovableGoods)
 }
+
+/**
+ * Põe no rascunho os bens que o PRODUTO manda (2.400.0) — os equipamentos da locação, par do `initial.bensMoveis` do
+ * `IssueInvoiceDialog` da weblib: substituem os do padrão do emissor, viram linhas editáveis como as digitadas e só vão
+ * ao pedido na locação de bens móveis (`toInvoiceBody` descarta nos outros códigos). `null` ou lista vazia = o produto
+ * não mandou nada, fica o que já estava (padrão do emissor). Como a lista do rascunho deixa de estar vazia, a volta do
+ * "Completar cadastro" ([withEmitterDefaults]) não a troca pelo padrão.
+ */
+fun FiscalInvoiceDraft.withInitialMovableGoods(goods: List<NfseBemMovel>?): FiscalInvoiceDraft =
+    if (goods.isNullOrEmpty()) this
+    else copy(bensMoveis = movableGoodsToDraft(goods.take(FISCAL_BENS_MOVEIS_MAX)))
 
 /**
  * Preenche o que está EM BRANCO no rascunho com os padrões do emissor (e, sem serviço padrão, com o
@@ -824,8 +838,14 @@ fun FiscalInvoiceDraft.withTaker(t: NfseTomador): FiscalInvoiceDraft {
 }
 
 /** O que dá para tirar de uma nota emitida para abrir a substituta (o documento não traz o pedido inteiro). */
-fun substituteDraft(inv: FiscalDocumento, emitter: FiscalEmissor?, today: String = todayIso()): FiscalInvoiceDraft {
-    val base = initialInvoiceDraft(emitter, null, inv.refExterna, today)
+fun substituteDraft(
+    inv: FiscalDocumento,
+    emitter: FiscalEmissor?,
+    today: String = todayIso(),
+    /** Bens que o produto manda para a substituta (2.400.0); vencem o padrão do emissor, como na nota nova. */
+    initialMovableGoods: List<NfseBemMovel>? = null,
+): FiscalInvoiceDraft {
+    val base = initialInvoiceDraft(emitter, null, inv.refExterna, today, initialMovableGoods = initialMovableGoods)
     val doc = documentDigits(inv.valores?.tomadorDocumento)
     val tipo = takerTypeOfDocument(doc)
     val withTaker = when {

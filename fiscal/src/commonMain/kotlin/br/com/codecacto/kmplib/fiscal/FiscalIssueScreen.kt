@@ -63,6 +63,9 @@ import kotlinx.datetime.LocalDate
  *   (`ON_RESUME`) a tela relê o cadastro e preenche só o que está em branco — o que foi digitado fica.
  * @param suggestedService serviço que o produto sugere (2.399.0) — entra quando o emissor ainda não tem serviço padrão
  *   (ex. `FiscalSuggestedService.rentalOfMovableGoods()` na locadora).
+ * @param initialMovableGoods bens que o produto manda (2.400.0) — ex. os equipamentos daquela locação na nota `990401`.
+ *   Vencem o padrão do emissor, ficam editáveis e só vão ao pedido na locação de bens móveis; a volta do "Completar
+ *   cadastro" não os apaga. `null`/vazia = abre com os bens do padrão do emissor. Lido só na criação da tela.
  */
 @Composable
 fun FiscalIssueScreen(
@@ -75,9 +78,16 @@ fun FiscalIssueScreen(
     onCompleteSetup: (() -> Unit)? = null,
     onAccepted: ((String) -> Unit)? = null,
     suggestedService: FiscalSuggestedService? = null,
+    initialMovableGoods: List<NfseBemMovel>? = null,
 ) {
     val vm = viewModel(key = "kmplib-fiscal-emitir-${refExterna.orEmpty()}-${substituteId.orEmpty()}") {
-        FiscalIssueViewModel(repository, refExterna = refExterna, substituteId = substituteId, suggestedService = suggestedService)
+        FiscalIssueViewModel(
+            repository,
+            refExterna = refExterna,
+            substituteId = substituteId,
+            suggestedService = suggestedService,
+            initialMovableGoods = initialMovableGoods,
+        )
     }
     // Volta do "Completar cadastro": o VM só relê se o cadastro ainda estava incompleto.
     androidx.lifecycle.compose.LifecycleResumeEffect(vm) {

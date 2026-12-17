@@ -88,6 +88,11 @@ class FiscalIssueViewModel(
     private val newKey: () -> String = { newUuidV7() },
     /** Serviço que o produto sugere (2.399.0), usado quando o emissor ainda não tem serviço padrão. */
     private val suggestedService: FiscalSuggestedService? = null,
+    /**
+     * Bens que o produto manda (2.400.0) — os equipamentos da locação: vencem o padrão do emissor, ficam editáveis e só
+     * vão ao pedido no `990401`. A volta do "Completar cadastro" não os apaga.
+     */
+    private val initialMovableGoods: List<NfseBemMovel>? = null,
 ) : BaseViewModel<FiscalIssueState, FiscalIssueAction, FiscalIssueEffect>(FiscalIssueState()) {
 
     private var pollJob: Job? = null
@@ -165,11 +170,11 @@ class FiscalIssueViewModel(
                 }
             }
             val draft = if (substitute != null) {
-                substituteDraft(substitute, emitter)
+                substituteDraft(substitute, emitter, initialMovableGoods = initialMovableGoods)
             } else {
                 // Sem sugestão (registro sem cliente, 404) abre com os padrões: a sugestão é ajuda, não requisito.
                 val suggestion = refExterna?.let { repository.suggestion(it).getOrNull() }
-                initialInvoiceDraft(emitter, suggestion, refExterna, suggestedService = suggestedService)
+                initialInvoiceDraft(emitter, suggestion, refExterna, suggestedService = suggestedService, initialMovableGoods = initialMovableGoods)
             }
             setState {
                 copy(

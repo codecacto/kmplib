@@ -5,6 +5,18 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.400.0 — `kmplib-fiscal`: emissão abre com os bens que o produto manda (aditivo)
+
+Par do `IssueInvoiceDialog initial.bensMoveis` da weblib 0.372.0: o produto (LocaSys, LocAki) abre a nota `990401`
+(locação de bens móveis) já com os equipamentos daquela locação.
+
+- **`FiscalIssueScreen(…, initialMovableGoods: List<NfseBemMovel>? = null)`**, idem `FiscalIssueViewModel`,
+  `initialInvoiceDraft` e `substituteDraft` (parâmetro novo no fim, default `null` — nenhuma chamada muda).
+- Regra (`FiscalInvoiceDraft.withInitialMovableGoods`): os bens do produto **vencem** o padrão do emissor, viram linhas
+  **editáveis**, só vão ao pedido no `990401` (`toInvoiceBody` descarta nos outros códigos) e a volta do "Completar
+  cadastro" (`RefreshSetup`) **não os apaga** nem o que foi digitado. `null`/vazia = abre com o padrão do emissor, como
+  antes. Teto `FISCAL_BENS_MOVEIS_MAX`. Abrir com eles não marca a tela como alterada.
+
 ## 2.399.0 — `kmplib-fiscal`: locação de bens móveis (`990401`), serviços `99.xx` sem ISS e os erros novos do motor (aditivo)
 
 Par do app da backlib-fiscal 0.321.0 (motor fiscal, tarefa L2 de `docs/tarefas/2026-12-17-motor-fiscal-finalizacao.md`).
