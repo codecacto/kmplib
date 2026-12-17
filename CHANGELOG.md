@@ -5,6 +5,31 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.399.0 — `kmplib-fiscal`: locação de bens móveis (`990401`), serviços `99.xx` sem ISS e os erros novos do motor (aditivo)
+
+Par do app da backlib-fiscal 0.321.0 (motor fiscal, tarefa L2 de `docs/tarefas/2026-12-17-motor-fiscal-finalizacao.md`).
+Só o módulo opt-in `kmplib-fiscal` muda; nenhuma assinatura existente quebra (parâmetros novos com default).
+
+- **Modelos:** `NfseBemMovel(ncm, descricao, quantidade = 1)`; `FiscalPadroes.bensMoveis` (bens padrão do emissor) e
+  `NfsePedido.bensMoveis` (os da nota; nulo = os do padrão). `regimeApuracao`, `cstPisCofins` e `totaisAproximados` já
+  existiam.
+- **Regras:** `isOutsideIssService(code)` (`99.xx`: o pedido sai com `iss = null` e o cadastro sem alíquota, retenção e
+  tributação do ISS — o serviço põe "não incidência" e recusa "tributável"/retido), `isMovableGoodsRental(code)`,
+  `validateMovableGoods` (chaves do servidor `bensMoveis[i].ncm|descricao|quantidade`; na nota do `990401` bens e NBS são
+  obrigatórios), `movableGoodsToDraft`/`toWire`, `FiscalInvoiceDraft.withEmitterDefaults`. Bens só vão no `990401`.
+- **Serviço sugerido pelo produto:** `FiscalSuggestedService` (+ `rentalOfMovableGoods(nbs = "111019000")`), parâmetro
+  `suggestedService` em `FiscalSettingsScreen`/`FiscalSettingsViewModel` (cartão "Usar este serviço", não aplica sozinho)
+  e em `FiscalIssueScreen`/`FiscalIssueViewModel`/`initialInvoiceDraft` (entra quando o emissor não tem serviço padrão).
+- **Telas:** cadastro com busca de NBS (`FiscalRepository.searchNbs`, default vazio) e editor de bens padrão; emissão com
+  NBS e bens no `990401`, e ISS/alíquota/retenção escondidos nos `99.xx`. NCM e quantidade só com dígitos.
+- **"Completar cadastro":** `FiscalIssueAction.RefreshSetup` no `ON_RESUME` relê o emissor e preenche só o que está em
+  branco — o que foi digitado fica.
+- **Erros:** `FiscalErrorCodes.EMISSOR_SUSPENSO`/`AMBIENTE_NAO_LIBERADO` (→ `FORBIDDEN`, sem campo),
+  `LIMITE_DO_INTEGRADOR` (→ `RATE_LIMIT`), pendências `BENS_MOVEIS_PADRAO_AUSENTES`/`NBS_PADRAO_AUSENTE` (etapa Serviço);
+  frases próprias em `fiscalErrorMessage`. `FiscalErrorKind` não mudou.
+
+**Quem é afetado:** só quem usa `kmplib-fiscal` (LocAki); dublê próprio de `FiscalRepository` segue compilando.
+
 ## 2.398.0 — sem Remote Config: o release com R8 do app deixa de quebrar em "Missing class kotlinx.datetime.Instant" (correção)
 
 O `dev.gitlive:firebase-config` 2.1.0 (e o `com.google.firebase:firebase-config` que vinha por `api`) saem da

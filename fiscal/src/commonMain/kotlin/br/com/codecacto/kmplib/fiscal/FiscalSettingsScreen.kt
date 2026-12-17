@@ -73,14 +73,17 @@ import br.com.codecacto.kmplib.ui.components.rememberUnsavedChangesGuard
  * confirmação. Sair com algo não salvo pergunta antes ("Descartar o que foi preenchido?").
  *
  * @param repository o [FiscalRepository] do produto (ex. `RestFiscalRepository(FiscalApi(client, "/locaki/v2/fiscal"))`).
+ * @param suggestedService serviço que o produto sugere (2.399.0) — ex. `FiscalSuggestedService.rentalOfMovableGoods()`
+ *   na locadora; aparece como cartão "Usar este serviço" na etapa Serviço padrão (não é aplicado sozinho).
  */
 @Composable
 fun FiscalSettingsScreen(
     repository: FiscalRepository,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    suggestedService: FiscalSuggestedService? = null,
 ) {
-    val vm = viewModel(key = "kmplib-fiscal-config") { FiscalSettingsViewModel(repository) }
+    val vm = viewModel(key = "kmplib-fiscal-config") { FiscalSettingsViewModel(repository, suggestedService = suggestedService) }
     val state by vm.state.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
     val savedText = fiscalString(Res.string.fiscal_salvo)
@@ -370,7 +373,23 @@ private fun ServiceStep(state: FiscalSettingsState, on: (FiscalSettingsAction) -
     val e = state.errors
     fun editP(f: (FiscalDefaultsDraft) -> FiscalDefaultsDraft) = on(FiscalSettingsAction.Edit { it.copy(padroes = f(it.padroes)) })
 
+    val outsideIss = isOutsideIssService(p.codigoTributacaoNacional)
+    val rental = isMovableGoodsRental(p.codigoTributacaoNacional)
+
     FiscalSectionTitle(fiscalString(Res.string.fiscal_servico_padrao))
+    val sug = state.suggestedService
+    if (sug != null && state.offerSuggestedService) {
+        AppBanner(
+            message = fiscalString(Res.string.fiscal_sugestao_servico_titulo) + "\n" +
+                "${sug.codigoTributacaoNacional} · ${sug.descricao}" + (sug.nbs?.let { "\nNBS $it" + (sug.nbsDescricao?.let { d -> " · $d" } ?: "") } ?: ""),
+            tone = StatusTone.INFO,
+            action = {
+                TextButton(onClick = { on(FiscalSettingsAction.UseSuggestedService) }, modifier = Modifier.testTag(FiscalTestTags.CONFIG_USAR_SUGERIDO)) {
+                    Text(fiscalString(Res.string.fiscal_usar_servico))
+                }
+            },
+        )
+    }
     if (p.codigoTributacaoNacional.isNotBlank()) {
         OutlinedCard(Modifier.fillMaxWidth()) {
             Column(Modifier.padding(12.dp)) {
@@ -403,7 +422,43 @@ private fun ServiceStep(state: FiscalSettingsState, on: (FiscalSettingsAction) -
         HorizontalDivider()
     }
     FiscalTextField(value = p.codigoTributacaoMunicipal, onValueChange = { v -> editP { it.copy(codigoTributacaoMunicipal = v) } }, label = fiscalString(Res.string.fiscal_codigo_municipal), error = e.textOf("padroes.codigoTributacaoMunicipal"))
-    FiscalTextField(value = p.nbs, onValueChange = { v -> editP { it.copy(nbs = v) } }, label = fiscalString(Res.string.fiscal_nbs), mask = FiscalMask.DIGITS, error = e.textOf("padroes.nbs"))
+    if (rental) {
+        // Na locação o NBS é obrigatório e sai do catálogo (o do tipo de bem alugado).
+        if (p.nbs.isNotBlank()) {
+            OutlinedCard(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(12.dp)) {
+                    Text(fiscalString(Res.string.fiscal_nbs_escolhido), style = MaterialTheme.typography.labelMedium)
+                    Text(p.nbs, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    if (p.descricaoNbs.isNotBlank()) Text(p.descricaoNbs, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        }
+        FiscalTextField(
+            value = state.nbsQuery,
+            onValueChange = { on(FiscalSettingsAction.SearchNbs(it)) },
+            label = fiscalString(Res.string.fiscal_buscar_nbs),
+            helper = fiscalString(Res.string.fiscal_buscar_nbs_dica),
+            error = e.textOf("padroes.nbs"),
+            testTag = FiscalTestTags.NBS_BUSCA,
+        )
+        if (state.searchingNbs) {
+            Text(fiscalString(Res.string.fiscal_buscando), style = MaterialTheme.typography.bodySmall)
+        } else if (state.nbsQuery.trim().length >= 2 && state.nbsResults.isEmpty()) {
+            Text(fiscalString(Res.string.fiscal_nbs_nao_encontrado), style = MaterialTheme.typography.bodySmall)
+        }
+        state.nbsResults.forEach { item ->
+            Column(
+                Modifier.fillMaxWidth().clickable { on(FiscalSettingsAction.PickNbs(item)) }.padding(vertical = 8.dp)
+                    .testTag("fiscal-config-nbs-${item.codigo}"),
+            ) {
+                Text(item.codigo, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                Text(item.descricao, style = MaterialTheme.typography.bodySmall)
+            }
+            HorizontalDivider()
+        }
+    } else {
+        FiscalTextField(value = p.nbs, onValueChange = { v -> editP { it.copy(nbs = v) } }, label = fiscalString(Res.string.fiscal_nbs), mask = FiscalMask.DIGITS, error = e.textOf("padroes.nbs"))
+    }
     AppTextArea(
         value = p.descricaoServico,
         onValueChange = { v -> editP { it.copy(descricaoServico = v) } },
@@ -411,12 +466,28 @@ private fun ServiceStep(state: FiscalSettingsState, on: (FiscalSettingsAction) -
         showCharCounter = false,
         modifier = Modifier.fillMaxWidth(),
     )
+    if (rental) {
+        FiscalMovableGoodsEditor(
+            goods = p.bensMoveis,
+            prefix = "padroes.bensMoveis",
+            errors = e,
+            hint = fiscalString(Res.string.fiscal_bens_padrao_dica),
+            onAdd = { on(FiscalSettingsAction.AddMovableGood) },
+            onUpdate = { i, f -> on(FiscalSettingsAction.UpdateMovableGood(i, f)) },
+            onRemove = { i -> on(FiscalSettingsAction.RemoveMovableGood(i)) },
+        )
+    }
     state.municipal?.let { m -> if (!m.conveniado) AppBanner(message = fiscalString(Res.string.fiscal_municipio_nao_conveniado), tone = StatusTone.WARNING) }
-    FiscalTextField(
-        value = p.aliquotaIss, onValueChange = { v -> editP { it.copy(aliquotaIss = v) } },
-        label = fiscalString(Res.string.fiscal_aliquota_iss), keyboardType = KeyboardType.Decimal, error = e.textOf("padroes.aliquotaIss"),
-    )
-    suggestedRate(state.municipal, p.codigoTributacaoNacional)?.let { r ->
+    if (outsideIss) {
+        // 99.xx: ISS não incide — sem alíquota e sem retenção de ISS (o serviço resolve).
+        Text(fiscalString(Res.string.fiscal_fora_do_iss), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    } else {
+        FiscalTextField(
+            value = p.aliquotaIss, onValueChange = { v -> editP { it.copy(aliquotaIss = v) } },
+            label = fiscalString(Res.string.fiscal_aliquota_iss), keyboardType = KeyboardType.Decimal, error = e.textOf("padroes.aliquotaIss"),
+        )
+    }
+    if (!outsideIss) suggestedRate(state.municipal, p.codigoTributacaoNacional)?.let { r ->
         if (toDecimalString(p.aliquotaIss) != r) {
             AppBanner(
                 message = fiscalString(Res.string.fiscal_aliquota_sugerida, formatRate(r)),
@@ -425,7 +496,7 @@ private fun ServiceStep(state: FiscalSettingsState, on: (FiscalSettingsAction) -
             )
         }
     }
-    SwitchRow(fiscalString(Res.string.fiscal_iss_retido_padrao), p.issRetido) { v -> editP { it.copy(issRetido = v) } }
+    if (!outsideIss) SwitchRow(fiscalString(Res.string.fiscal_iss_retido_padrao), p.issRetido) { v -> editP { it.copy(issRetido = v) } }
     SwitchRow(fiscalString(Res.string.fiscal_pis_cofins_retidos), p.pisCofinsRetidos) { v -> editP { it.copy(pisCofinsRetidos = v) } }
 
     val regime = d.regime

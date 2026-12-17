@@ -63,7 +63,7 @@ fun setupStepOf(code: String, field: String? = null): FiscalSetupStep {
     return when {
         "CERTIFICADO" in c -> FiscalSetupStep.CERTIFICADO
         "REGIME" in c -> FiscalSetupStep.REGIME
-        "SERVICO" in c || "ALIQUOTA" in c || "TRIBUTACAO" in c -> FiscalSetupStep.SERVICO
+        "SERVICO" in c || "ALIQUOTA" in c || "TRIBUTACAO" in c || "BENS" in c || "NBS" in c -> FiscalSetupStep.SERVICO
         "AMBIENTE" in c -> FiscalSetupStep.AMBIENTE
         else -> FiscalSetupStep.EMPRESA
     }
@@ -287,6 +287,99 @@ fun regimeFromWire(regime: FiscalRegime?, tipoPessoa: FiscalTipoPessoa? = null, 
     return FiscalRegimeEmPalavras(r, special, hybrid)
 }
 
+// ───────────────────────────── Serviço: fora do ISS e locação de bens móveis ─────────────────────────────
+
+/** Locação de bens móveis (NT 009): ISS não incide; exige NBS e os bens locados ([NfseBemMovel]). */
+const val FISCAL_CODIGO_LOCACAO_BENS_MOVEIS: String = "990401"
+
+/** Teto de bens numa nota (e no padrão). */
+const val FISCAL_BENS_MOVEIS_MAX: Int = 1000
+
+/** Descrição do bem: até 150 caracteres. */
+const val FISCAL_BEM_DESCRICAO_MAX: Int = 150
+
+/** Quantidade de cada bem: 1 a 999. */
+val FISCAL_BEM_QUANTIDADE: IntRange = 1..999
+
+private fun serviceDigits(code: String?): String = code.orEmpty().filter { it.isDigit() }
+
+/** O código é a locação de bens móveis (`990401`, aceita `99.04.01`)? */
+fun isMovableGoodsRental(code: String?): Boolean = serviceDigits(code) == FISCAL_CODIGO_LOCACAO_BENS_MOVEIS
+
+/**
+ * Código `99.xx` — fato gerador só de IBS/CBS, fora da LC 116: o ISS é sempre "não incidência" e o serviço resolve
+ * sozinho. A nota NÃO manda alíquota de ISS, retenção nem tributação do ISS (mandar "tributável" é recusado), e a
+ * tela esconde esses campos.
+ */
+fun isOutsideIssService(code: String?): Boolean = serviceDigits(code).let { it.length == 6 && it.startsWith("99") }
+
+/**
+ * Serviço padrão que o PRODUTO sugere (ex.: o LocAki sugere a locação de bens móveis + o NBS de máquinas e
+ * equipamentos). A tela do cadastro oferece "Usar este serviço"; a emissão o usa quando o emissor ainda não tem serviço
+ * padrão. Mesmo papel do `defaultService` do `FiscalSettingsPanel` da weblib (0.372.0).
+ */
+data class FiscalSuggestedService(
+    /** Código da lista nacional (6 dígitos), ex. `990401`. */
+    val codigoTributacaoNacional: String,
+    /** Descrição do código, como o catálogo mostra. */
+    val descricao: String,
+    /** NBS (9 dígitos) — obrigatório na locação de bens móveis. */
+    val nbs: String? = null,
+    val nbsDescricao: String? = null,
+    /** Texto padrão da nota ("Locação de equipamentos"), usado só se o emissor não tiver um. */
+    val descricaoServico: String? = null,
+) {
+    companion object {
+        /**
+         * Locação de bens móveis (`990401`) com o NBS de [nbs] — o default é "locação de máquinas e equipamentos, sem
+         * operador, não classificado em subposições anteriores" (`111019000`); a construção é `111013000`.
+         */
+        fun rentalOfMovableGoods(
+            nbs: String = "111019000",
+            nbsDescricao: String = "Locação de máquinas e equipamentos, sem operador",
+            descricaoServico: String? = "Locação de equipamentos",
+        ): FiscalSuggestedService = FiscalSuggestedService(
+            codigoTributacaoNacional = FISCAL_CODIGO_LOCACAO_BENS_MOVEIS,
+            descricao = "Locação de bens móveis",
+            nbs = nbs,
+            nbsDescricao = nbsDescricao,
+            descricaoServico = descricaoServico,
+        )
+    }
+}
+
+/** Bem locado como a tela o edita (quantidade como digitada). */
+data class FiscalMovableGoodDraft(
+    val ncm: String = "",
+    val descricao: String = "",
+    val quantidade: String = "1",
+)
+
+/** Do fio para a tela. */
+fun movableGoodsToDraft(list: List<NfseBemMovel>?): List<FiscalMovableGoodDraft> =
+    list.orEmpty().map { FiscalMovableGoodDraft(it.ncm.filter(Char::isDigit), it.descricao, it.quantidade.toString()) }
+
+/** Da tela para o fio: linha toda em branco sai; quantidade vazia = 1; lista vazia = `null` (herda o padrão). */
+fun List<FiscalMovableGoodDraft>.toWire(): List<NfseBemMovel>? =
+    filterNot { it.ncm.isBlank() && it.descricao.isBlank() }
+        .map { NfseBemMovel(it.ncm.filter(Char::isDigit), it.descricao.trim(), it.quantidade.trim().toIntOrNull() ?: 1) }
+        .takeIf { it.isNotEmpty() }
+
+/** O [suggested] no rascunho do cadastro (serviço, NBS e, se vazia, a descrição padrão). */
+fun FiscalEmitterDraft.withSuggestedService(suggested: FiscalSuggestedService): FiscalEmitterDraft = copy(
+    padroes = padroes.copy(
+        codigoTributacaoNacional = suggested.codigoTributacaoNacional,
+        descricaoTributacaoNacional = suggested.descricao,
+        nbs = suggested.nbs ?: padroes.nbs,
+        descricaoNbs = suggested.nbsDescricao ?: if (suggested.nbs != null) "" else padroes.descricaoNbs,
+        descricaoServico = padroes.descricaoServico.ifBlank { suggested.descricaoServico.orEmpty() },
+    ),
+)
+
+/** Mostrar o cartão "Usar este serviço"? Só quando o rascunho ainda não está nele. */
+fun shouldOfferSuggestedService(draft: FiscalEmitterDraft, suggested: FiscalSuggestedService?): Boolean =
+    suggested != null && serviceDigits(draft.padroes.codigoTributacaoNacional) != serviceDigits(suggested.codigoTributacaoNacional)
+
 // ───────────────────────────── Rascunhos (o que a tela edita) ─────────────────────────────
 
 /** Endereço editável: UF + cidade em seletores; o IBGE sai da cidade. */
@@ -309,10 +402,14 @@ data class FiscalDefaultsDraft(
     val descricaoTributacaoNacional: String = "",
     val codigoTributacaoMunicipal: String = "",
     val nbs: String = "",
+    /** Só da tela: a descrição do NBS escolhido no catálogo. */
+    val descricaoNbs: String = "",
     val aliquotaIss: String = "",
     val issRetido: Boolean = false,
     val pisCofinsRetidos: Boolean = false,
     val descricaoServico: String = "",
+    /** Bens locados padrão (só na locação de bens móveis). */
+    val bensMoveis: List<FiscalMovableGoodDraft> = emptyList(),
     val cstPisCofins: String = "",
     /** `VALOR_INFORMADO` = o valor vai em cada nota; senão, percentual padrão. */
     val totaisValorPorNota: Boolean = false,
@@ -389,6 +486,7 @@ fun emitterToDraft(e: FiscalEmissor?): FiscalEmitterDraft {
                 issRetido = p?.issRetido == true,
                 pisCofinsRetidos = p?.pisCofinsRetidos == true,
                 descricaoServico = p?.descricaoServico.orEmpty(),
+                bensMoveis = movableGoodsToDraft(p?.bensMoveis),
                 cstPisCofins = p?.cstPisCofins.orEmpty(),
                 totaisValorPorNota = tot?.tipo == TipoTotaisAproximados.VALOR_INFORMADO,
                 totaisFederal = decimalToInput(tot?.federal),
@@ -442,7 +540,10 @@ private fun String.orNullIfBlank(): String? = trim().takeIf { it.isNotEmpty() }
 /** Rascunho → corpo do `PUT /emissor`: dígitos, decimal com ponto, vazio vira `null`, regime em códigos. */
 fun toEmitterBody(d: FiscalEmitterDraft): FiscalEmissorInput {
     val p = d.padroes
+    // 99.xx: o serviço resolve o ISS (não incidência); alíquota, retenção e tributação do ISS não vão.
+    val outsideIss = isOutsideIssService(p.codigoTributacaoNacional)
     val tributacaoIss = when {
+        outsideIss -> null
         d.regime == RegimeApuracao.IMUNE_ISENTO -> TributacaoIss.IMUNE
         p.tributacaoIss == TributacaoIss.IMUNE -> null
         else -> p.tributacaoIss
@@ -464,8 +565,8 @@ fun toEmitterBody(d: FiscalEmitterDraft): FiscalEmissorInput {
             codigoTributacaoNacional = p.codigoTributacaoNacional.orNullIfBlank(),
             codigoTributacaoMunicipal = p.codigoTributacaoMunicipal.orNullIfBlank(),
             nbs = p.nbs.orNullIfBlank(),
-            aliquotaIss = toDecimalString(p.aliquotaIss),
-            issRetido = p.issRetido,
+            aliquotaIss = if (outsideIss) null else toDecimalString(p.aliquotaIss),
+            issRetido = if (outsideIss) null else p.issRetido,
             tributacaoIss = tributacaoIss,
             pisCofinsRetidos = p.pisCofinsRetidos,
             ibsCbsCst = p.ibsCbsCst,
@@ -474,6 +575,8 @@ fun toEmitterBody(d: FiscalEmitterDraft): FiscalEmissorInput {
             // MEI recusa CST; fora de Presumido/Real o grupo PIS/COFINS não vai por padrão.
             cstPisCofins = if (usesPisCofinsDefaults(d.regime)) p.cstPisCofins.orNullIfBlank() ?: DEFAULT_CST_PIS_COFINS else null,
             totaisAproximados = approxTaxesForRegime(d.regime, p),
+            // Bens só na locação de bens móveis: em outro código o serviço recusa.
+            bensMoveis = if (isMovableGoodsRental(p.codigoTributacaoNacional)) p.bensMoveis.toWire() else null,
         ),
     )
 }
@@ -510,6 +613,8 @@ enum class FiscalIssue {
     OBRIGATORIO, CPF_INVALIDO, CNPJ_INVALIDO, EMAIL_INVALIDO, CEP_INVALIDO, TELEFONE_INVALIDO, VALOR_INVALIDO,
     ALIQUOTA_INVALIDA, MUNICIPIO_OBRIGATORIO, DPS_INVALIDO, CST_INVALIDO, TOTAIS_OBRIGATORIO, TOTAIS_VALOR_OBRIGATORIO,
     DESCRICAO_CURTA, CERTIFICADO_FORMATO, CERTIFICADO_GRANDE, CERTIFICADO_OBRIGATORIO,
+    /** 2.399.0 — bens móveis da locação. */
+    NCM_INVALIDO, QUANTIDADE_INVALIDA, DESCRICAO_LONGA, BENS_OBRIGATORIOS, BENS_DEMAIS,
 }
 
 /** Erro de um campo: o da validação local ([Issue]) ou a frase do servidor ([Text]). */
@@ -533,6 +638,29 @@ private fun validateAddress(prefix: String, a: FiscalAddressDraft, required: Boo
     if (a.municipioIbge == null) out.issue("$prefix.municipioIbge", FiscalIssue.MUNICIPIO_OBRIGATORIO)
 }
 
+/**
+ * Valida a lista de bens em [prefix] (`bensMoveis` no pedido, `padroes.bensMoveis` no cadastro) com as chaves do
+ * servidor: `<prefix>[i].ncm|descricao|quantidade`. [required] = a lista não pode ficar vazia (erro em `<prefix>`).
+ */
+fun validateMovableGoods(prefix: String, goods: List<FiscalMovableGoodDraft>, required: Boolean, out: MutableMap<String, FiscalFieldError>) {
+    val filled = goods.withIndex().filterNot { (_, g) -> g.ncm.isBlank() && g.descricao.isBlank() }
+    if (filled.isEmpty()) {
+        if (required) out.issue(prefix, FiscalIssue.BENS_OBRIGATORIOS)
+        return
+    }
+    if (filled.size > FISCAL_BENS_MOVEIS_MAX) out.issue(prefix, FiscalIssue.BENS_DEMAIS)
+    for ((i, g) in filled) {
+        if (g.ncm.filter(Char::isDigit).length != 8 || g.ncm.any { !it.isDigit() && it != '.' }) out.issue("$prefix[$i].ncm", FiscalIssue.NCM_INVALIDO)
+        val desc = g.descricao.trim()
+        when {
+            desc.isEmpty() -> out.issue("$prefix[$i].descricao", FiscalIssue.OBRIGATORIO)
+            desc.length > FISCAL_BEM_DESCRICAO_MAX -> out.issue("$prefix[$i].descricao", FiscalIssue.DESCRICAO_LONGA)
+        }
+        val q = g.quantidade.trim()
+        if (q.isNotEmpty() && (q.toIntOrNull() ?: 0) !in FISCAL_BEM_QUANTIDADE) out.issue("$prefix[$i].quantidade", FiscalIssue.QUANTIDADE_INVALIDA)
+    }
+}
+
 /** Valida uma etapa do cadastro fiscal. */
 fun validateEmitterStep(step: FiscalSetupStep, d: FiscalEmitterDraft): FiscalFieldErrors {
     val out = linkedMapOf<String, FiscalFieldError>()
@@ -554,7 +682,12 @@ fun validateEmitterStep(step: FiscalSetupStep, d: FiscalEmitterDraft): FiscalFie
         FiscalSetupStep.SERVICO -> {
             val p = d.padroes
             if (p.codigoTributacaoNacional.isBlank()) out.issue("padroes.codigoTributacaoNacional", FiscalIssue.OBRIGATORIO)
-            if (p.aliquotaIss.isNotBlank() && !isValidRate(p.aliquotaIss)) out.issue("padroes.aliquotaIss", FiscalIssue.ALIQUOTA_INVALIDA)
+            if (!isOutsideIssService(p.codigoTributacaoNacional) && p.aliquotaIss.isNotBlank() && !isValidRate(p.aliquotaIss)) {
+                out.issue("padroes.aliquotaIss", FiscalIssue.ALIQUOTA_INVALIDA)
+            }
+            // Na locação os bens podem vir em cada nota: no padrão são opcionais (o servidor só lista a pendência),
+            // mas o que foi digitado tem de estar certo.
+            if (isMovableGoodsRental(p.codigoTributacaoNacional)) validateMovableGoods("padroes.bensMoveis", p.bensMoveis, required = false, out = out)
             if (usesPisCofinsDefaults(d.regime) && p.cstPisCofins.isNotBlank() && p.cstPisCofins.trim() !in FISCAL_CST_PIS_COFINS) {
                 out.issue("padroes.cstPisCofins", FiscalIssue.CST_INVALIDO)
             }
@@ -612,6 +745,8 @@ data class FiscalInvoiceDraft(
     val totaisEstadual: String = "",
     val totaisMunicipal: String = "",
     val enviarParaTomador: Boolean = true,
+    /** Bens locados desta nota (só na locação de bens móveis); abre com os do padrão do emissor. */
+    val bensMoveis: List<FiscalMovableGoodDraft> = emptyList(),
 )
 
 /** Data de hoje (`yyyy-MM-dd`) no relógio de quem emite. */
@@ -623,28 +758,17 @@ fun emitterRequiresApproxTaxValues(e: FiscalEmissor?): Boolean = e?.padroes?.tot
 
 /**
  * Rascunho inicial da emissão: padrões do emissor → sugestão do produto (tomador, descrição, valor, competência). O
- * último vence. [refExterna] liga a nota ao registro do produto (`locacao:123`).
+ * último vence. [refExterna] liga a nota ao registro do produto (`locacao:123`). [suggestedService] (2.399.0) entra
+ * só quando o emissor ainda não tem serviço padrão.
  */
 fun initialInvoiceDraft(
     emitter: FiscalEmissor?,
     suggestion: TomadorSugerido?,
     refExterna: String? = null,
     today: String = todayIso(),
+    suggestedService: FiscalSuggestedService? = null,
 ): FiscalInvoiceDraft {
-    val p = emitter?.padroes
-    var d = FiscalInvoiceDraft(
-        refExterna = refExterna,
-        competencia = today,
-        codigoTributacaoNacional = p?.codigoTributacaoNacional.orEmpty(),
-        codigoTributacaoMunicipal = p?.codigoTributacaoMunicipal.orEmpty(),
-        nbs = p?.nbs.orEmpty(),
-        descricao = p?.descricaoServico.orEmpty(),
-        tributacaoIss = p?.tributacaoIss ?: TributacaoIss.TRIBUTAVEL,
-        aliquotaIss = decimalToInput(p?.aliquotaIss),
-        issRetido = p?.issRetido == true,
-        pisCofinsRetidos = p?.pisCofinsRetidos == true,
-        pedeTotaisEmValor = emitterRequiresApproxTaxValues(emitter),
-    )
+    var d = FiscalInvoiceDraft(refExterna = refExterna, competencia = today).withEmitterDefaults(emitter, suggestedService)
     if (suggestion != null) d = d.withTaker(suggestion.tomador).let { s ->
         s.copy(
             competencia = suggestion.competencia?.takeIf { it.isNotBlank() } ?: s.competencia,
@@ -653,6 +777,35 @@ fun initialInvoiceDraft(
         )
     }
     return d
+}
+
+/**
+ * Preenche o que está EM BRANCO no rascunho com os padrões do emissor (e, sem serviço padrão, com o
+ * [suggestedService]) — abertura da emissão e volta do "Completar cadastro": o que a pessoa já digitou fica.
+ */
+fun FiscalInvoiceDraft.withEmitterDefaults(
+    emitter: FiscalEmissor?,
+    suggestedService: FiscalSuggestedService? = null,
+    /** `false` na volta do cadastro: chave que a pessoa já mexeu (ISS retido…) não é religada. */
+    includeFlags: Boolean = true,
+): FiscalInvoiceDraft {
+    val p = emitter?.padroes
+    val fromEmitter = !p?.codigoTributacaoNacional.isNullOrBlank()
+    val s = suggestedService.takeIf { !fromEmitter }
+    val codigo = codigoTributacaoNacional.ifBlank { p?.codigoTributacaoNacional ?: s?.codigoTributacaoNacional.orEmpty() }
+    val sameService = serviceDigits(codigo) == serviceDigits(p?.codigoTributacaoNacional)
+    return copy(
+        codigoTributacaoNacional = codigo,
+        codigoTributacaoMunicipal = codigoTributacaoMunicipal.ifBlank { if (sameService) p?.codigoTributacaoMunicipal.orEmpty() else "" },
+        nbs = nbs.ifBlank { (if (sameService) p?.nbs?.takeIf { it.isNotBlank() } else null) ?: s?.nbs.orEmpty() },
+        descricao = descricao.ifBlank { p?.descricaoServico?.takeIf { it.isNotBlank() } ?: s?.descricaoServico.orEmpty() },
+        tributacaoIss = if (includeFlags && tributacaoIss == TributacaoIss.TRIBUTAVEL) p?.tributacaoIss ?: TributacaoIss.TRIBUTAVEL else tributacaoIss,
+        aliquotaIss = aliquotaIss.ifBlank { decimalToInput(p?.aliquotaIss) },
+        issRetido = if (includeFlags) issRetido || p?.issRetido == true else issRetido,
+        pisCofinsRetidos = if (includeFlags) pisCofinsRetidos || p?.pisCofinsRetidos == true else pisCofinsRetidos,
+        pedeTotaisEmValor = emitterRequiresApproxTaxValues(emitter),
+        bensMoveis = bensMoveis.ifEmpty { if (sameService) movableGoodsToDraft(p?.bensMoveis) else emptyList() },
+    )
 }
 
 /** Põe o tomador no rascunho (sugestão ou nota substituída). */
@@ -707,7 +860,13 @@ fun validateInvoiceDraft(d: FiscalInvoiceDraft): FiscalFieldErrors {
     if (d.codigoTributacaoNacional.isBlank()) out.issue("servico.codigoTributacaoNacional", FiscalIssue.OBRIGATORIO)
     if (d.descricao.isBlank()) out.issue("servico.descricao", FiscalIssue.OBRIGATORIO)
     if (!isPositiveMoney(d.valorServico)) out.issue("valores.servico", FiscalIssue.VALOR_INVALIDO)
-    if (d.aliquotaIss.isNotBlank() && !isValidRate(d.aliquotaIss)) out.issue("valores.iss.aliquota", FiscalIssue.ALIQUOTA_INVALIDA)
+    if (!isOutsideIssService(d.codigoTributacaoNacional) && d.aliquotaIss.isNotBlank() && !isValidRate(d.aliquotaIss)) {
+        out.issue("valores.iss.aliquota", FiscalIssue.ALIQUOTA_INVALIDA)
+    }
+    if (isMovableGoodsRental(d.codigoTributacaoNacional)) {
+        if (d.nbs.isBlank()) out.issue("servico.nbs", FiscalIssue.OBRIGATORIO)
+        validateMovableGoods("bensMoveis", d.bensMoveis, required = true, out = out)
+    }
     if (d.pedeTotaisEmValor && listOf(d.totaisFederal, d.totaisEstadual, d.totaisMunicipal).all { it.isBlank() }) {
         out.issue("valores.totaisAproximados.federal", FiscalIssue.TOTAIS_VALOR_OBRIGATORIO)
     }
@@ -757,7 +916,9 @@ fun toInvoiceBody(d: FiscalInvoiceDraft): NfsePedido {
             descontoIncondicionado = toDecimalString(d.descontoIncondicionado),
             descontoCondicionado = toDecimalString(d.descontoCondicionado),
             deducoes = toDecimalString(d.deducoes),
-            iss = NfseIss(tributacao = d.tributacaoIss, aliquota = toDecimalString(d.aliquotaIss), retido = d.issRetido),
+            // 99.xx: o serviço põe "não incidência"; mandar tributação, alíquota ou retenção é recusado.
+            iss = if (isOutsideIssService(d.codigoTributacaoNacional)) null
+            else NfseIss(tributacao = d.tributacaoIss, aliquota = toDecimalString(d.aliquotaIss), retido = d.issRetido),
             federais = NfseFederais(
                 pis = toDecimalString(d.pis),
                 cofins = toDecimalString(d.cofins),
@@ -769,6 +930,7 @@ fun toInvoiceBody(d: FiscalInvoiceDraft): NfsePedido {
             totaisAproximados = totais,
         ),
         enviarParaTomador = d.enviarParaTomador,
+        bensMoveis = if (isMovableGoodsRental(d.codigoTributacaoNacional)) d.bensMoveis.toWire() else null,
     )
 }
 

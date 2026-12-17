@@ -40,6 +40,10 @@ data class FiscalIssueState(
 ) {
     val dirty: Boolean get() = phase == FiscalIssuePhase.Form && (draft != initialDraft || reasonText.isNotBlank())
     val isSubstitution: Boolean get() = substitute != null
+    /** Serviço `99.xx`: ISS, alíquota e retenção somem da tela (o serviço resolve). */
+    val outsideIss: Boolean get() = isOutsideIssService(draft.codigoTributacaoNacional)
+    /** Locação de bens móveis: a tela pede NBS e os bens locados. */
+    val movableGoodsRental: Boolean get() = isMovableGoodsRental(draft.codigoTributacaoNacional)
 }
 
 sealed interface FiscalIssueAction {
@@ -52,6 +56,15 @@ sealed interface FiscalIssueAction {
     data object Submit : FiscalIssueAction
     /** A nota foi recusada: volta ao formulário com o que estava, e uma chave NOVA (o pedido corrigido é outro). */
     data object FixAfterRejection : FiscalIssueAction
+    /** Bens locados desta nota (locação de bens móveis). */
+    data object AddMovableGood : FiscalIssueAction
+    data class UpdateMovableGood(val index: Int, val change: (FiscalMovableGoodDraft) -> FiscalMovableGoodDraft) : FiscalIssueAction
+    data class RemoveMovableGood(val index: Int) : FiscalIssueAction
+    /**
+     * A pessoa voltou do "Completar cadastro" (a tela manda no `ON_RESUME`): relê o emissor, atualiza o aviso de
+     * cadastro incompleto e preenche o que está EM BRANCO com os padrões novos — o que já foi digitado fica.
+     */
+    data object RefreshSetup : FiscalIssueAction
 }
 
 sealed interface FiscalIssueEffect {
@@ -73,6 +86,8 @@ class FiscalIssueViewModel(
     private val pollIntervalMillis: Long = 2_000L,
     private val slowAfterMillis: Long = 60_000L,
     private val newKey: () -> String = { newUuidV7() },
+    /** Serviço que o produto sugere (2.399.0), usado quando o emissor ainda não tem serviço padrão. */
+    private val suggestedService: FiscalSuggestedService? = null,
 ) : BaseViewModel<FiscalIssueState, FiscalIssueAction, FiscalIssueEffect>(FiscalIssueState()) {
 
     private var pollJob: Job? = null
@@ -94,6 +109,29 @@ class FiscalIssueViewModel(
             is FiscalIssueAction.SetReasonText -> setState { copy(reasonText = action.text, errors = errors - REASON_FIELD) }
             FiscalIssueAction.Preview -> preview()
             FiscalIssueAction.Submit -> submit()
+            FiscalIssueAction.AddMovableGood -> setState {
+                if (draft.bensMoveis.size >= FISCAL_BENS_MOVEIS_MAX) this
+                else copy(draft = draft.copy(bensMoveis = draft.bensMoveis + FiscalMovableGoodDraft()), errors = errors - "bensMoveis", preview = null)
+            }
+            is FiscalIssueAction.UpdateMovableGood -> setState {
+                val list = draft.bensMoveis
+                if (action.index !in list.indices) this
+                else copy(
+                    draft = draft.copy(bensMoveis = list.toMutableList().also { it[action.index] = action.change(it[action.index]) }),
+                    errors = errors.filterKeys { !it.startsWith("bensMoveis[${action.index}]") && it != "bensMoveis" },
+                    preview = null,
+                )
+            }
+            is FiscalIssueAction.RemoveMovableGood -> setState {
+                val list = draft.bensMoveis
+                if (action.index !in list.indices) this
+                else copy(
+                    draft = draft.copy(bensMoveis = list.filterIndexed { i, _ -> i != action.index }),
+                    errors = errors.filterKeys { !it.startsWith("bensMoveis") },
+                    preview = null,
+                )
+            }
+            FiscalIssueAction.RefreshSetup -> refreshSetup()
             FiscalIssueAction.FixAfterRejection -> {
                 pollJob?.cancel()
                 setState { copy(phase = FiscalIssuePhase.Form, idempotencyKey = newKey(), preview = null, initialDraft = draft) }
@@ -131,7 +169,7 @@ class FiscalIssueViewModel(
             } else {
                 // Sem sugestão (registro sem cliente, 404) abre com os padrões: a sugestão é ajuda, não requisito.
                 val suggestion = refExterna?.let { repository.suggestion(it).getOrNull() }
-                initialInvoiceDraft(emitter, suggestion, refExterna)
+                initialInvoiceDraft(emitter, suggestion, refExterna, suggestedService = suggestedService)
             }
             setState {
                 copy(
@@ -141,6 +179,28 @@ class FiscalIssueViewModel(
                     substitute = substitute,
                     draft = draft,
                     initialDraft = draft,
+                )
+            }
+        }
+    }
+
+    private fun refreshSetup() {
+        val s = currentState
+        // Só no formulário, já carregado e com o cadastro ainda incompleto: fora disso não há o que atualizar.
+        if (s.loading || s.loadError != null || s.phase != FiscalIssuePhase.Form || s.emitterReady) return
+        viewModelScope.launch {
+            val st = repository.status().getOrNull() ?: return@launch
+            if (!st.habilitado) return@launch
+            setState {
+                val wasClean = draft == initialDraft
+                val next = draft.withEmitterDefaults(st.emissor, suggestedService, includeFlags = false)
+                copy(
+                    emitter = st.emissor,
+                    emitterReady = st.pronto,
+                    draft = next,
+                    // Não sujar a tela à toa: se nada tinha sido digitado, o novo ponto de partida é o preenchido.
+                    initialDraft = if (wasClean) next else initialDraft,
+                    banner = if (st.pronto) null else banner,
                 )
             }
         }
@@ -257,6 +317,8 @@ private fun fieldChanged(key: String, a: FiscalInvoiceDraft, b: FiscalInvoiceDra
     "servico.descricao" -> a.descricao != b.descricao
     "valores.servico" -> a.valorServico != b.valorServico
     "valores.iss.aliquota" -> a.aliquotaIss != b.aliquotaIss
+    "servico.nbs" -> a.nbs != b.nbs
+    "bensMoveis" -> a.bensMoveis != b.bensMoveis
     else -> if (key.startsWith("tomador.endereco")) a.tomadorEndereco != b.tomadorEndereco
     else if (key.startsWith("valores.totaisAproximados")) a.totaisFederal != b.totaisFederal || a.totaisEstadual != b.totaisEstadual || a.totaisMunicipal != b.totaisMunicipal
     else false

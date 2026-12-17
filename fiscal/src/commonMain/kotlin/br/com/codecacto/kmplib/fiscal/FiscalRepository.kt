@@ -17,6 +17,9 @@ interface FiscalRepository {
     suspend fun removeCertificate(): FiscalResult<Unit>
     suspend fun municipalParameters(ibge: String): FiscalResult<FiscalParametrosMunicipais>
     suspend fun searchServices(q: String): FiscalResult<List<FiscalCatalogoItem>>
+
+    /** Catálogo NBS (2.399.0). Default: nada (dublês antigos seguem compilando). */
+    suspend fun searchNbs(q: String): FiscalResult<List<FiscalCatalogoItem>> = FiscalResult.Ok(emptyList())
     suspend fun preview(pedido: NfsePedido): FiscalResult<NfsePrevia>
     suspend fun issue(pedido: NfsePedido, idempotencyKey: String): FiscalResult<FiscalDocumentoAceito>
     suspend fun invoices(filter: FiscalDocumentoFiltro): FiscalResult<FiscalDocumentosPagina>
@@ -38,6 +41,7 @@ class RestFiscalRepository(private val api: FiscalApi) : FiscalRepository {
     override suspend fun removeCertificate() = api.removeCertificate()
     override suspend fun municipalParameters(ibge: String) = api.municipalParameters(ibge)
     override suspend fun searchServices(q: String) = api.searchServices(q)
+    override suspend fun searchNbs(q: String) = api.searchNbs(q)
     override suspend fun preview(pedido: NfsePedido) = api.preview(pedido)
     override suspend fun issue(pedido: NfsePedido, idempotencyKey: String) = api.issue(pedido, idempotencyKey)
     override suspend fun invoices(filter: FiscalDocumentoFiltro) = api.invoices(filter)

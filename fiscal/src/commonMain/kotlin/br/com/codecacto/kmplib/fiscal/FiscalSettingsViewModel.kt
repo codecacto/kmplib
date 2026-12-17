@@ -25,6 +25,12 @@ data class FiscalSettingsState(
     val serviceQuery: String = "",
     val serviceResults: List<FiscalCatalogoItem> = emptyList(),
     val searchingServices: Boolean = false,
+    // NBS (2.399.0)
+    val nbsQuery: String = "",
+    val nbsResults: List<FiscalCatalogoItem> = emptyList(),
+    val searchingNbs: Boolean = false,
+    /** Serviço que o produto sugere (ex.: locação de bens móveis + NBS); `null` = nenhum. */
+    val suggestedService: FiscalSuggestedService? = null,
     val municipal: FiscalParametrosMunicipais? = null,
     // Certificado
     val certificateFileName: String? = null,
@@ -39,6 +45,8 @@ data class FiscalSettingsState(
     val dirty: Boolean get() = draft != savedDraft || certificateBytes != null || certificatePassword.isNotEmpty()
     val pendencias: List<FiscalPendencia> get() = emitter?.pendencias.orEmpty()
     val ready: Boolean get() = emitter?.pronto == true
+    /** Mostrar o cartão "Usar este serviço" (o rascunho ainda não está no sugerido). */
+    val offerSuggestedService: Boolean get() = shouldOfferSuggestedService(draft, suggestedService)
 
     override fun toString(): String = "FiscalSettingsState(step=$step, loading=$loading, saving=$saving, dirty=$dirty)"
 }
@@ -51,6 +59,14 @@ sealed interface FiscalSettingsAction {
     data class SetRegime(val regime: RegimeApuracao) : FiscalSettingsAction
     data class SearchServices(val query: String) : FiscalSettingsAction
     data class PickService(val item: FiscalCatalogoItem) : FiscalSettingsAction
+    /** Aplica o serviço sugerido pelo produto (código, NBS, descrição). */
+    data object UseSuggestedService : FiscalSettingsAction
+    data class SearchNbs(val query: String) : FiscalSettingsAction
+    data class PickNbs(val item: FiscalCatalogoItem) : FiscalSettingsAction
+    /** Bens locados padrão: acrescenta uma linha em branco. */
+    data object AddMovableGood : FiscalSettingsAction
+    data class UpdateMovableGood(val index: Int, val change: (FiscalMovableGoodDraft) -> FiscalMovableGoodDraft) : FiscalSettingsAction
+    data class RemoveMovableGood(val index: Int) : FiscalSettingsAction
     data object UseSuggestedRate : FiscalSettingsAction
     /** Salva a etapa atual (e as anteriores) e avança. */
     data object SaveStep : FiscalSettingsAction
@@ -84,9 +100,12 @@ sealed interface FiscalSettingsEffect {
 class FiscalSettingsViewModel(
     private val repository: FiscalRepository,
     private val searchDebounceMillis: Long = 350L,
-) : BaseViewModel<FiscalSettingsState, FiscalSettingsAction, FiscalSettingsEffect>(FiscalSettingsState()) {
+    /** Serviço que o produto sugere (2.399.0): cartão "Usar este serviço" na etapa Serviço padrão. */
+    suggestedService: FiscalSuggestedService? = null,
+) : BaseViewModel<FiscalSettingsState, FiscalSettingsAction, FiscalSettingsEffect>(FiscalSettingsState(suggestedService = suggestedService)) {
 
     private var searchJob: Job? = null
+    private var nbsJob: Job? = null
     private var municipalIbge: String? = null
 
     init {
@@ -119,6 +138,46 @@ class FiscalSettingsViewModel(
                         errors = errors - "padroes.codigoTributacaoNacional",
                     )
                 }
+            }
+            FiscalSettingsAction.UseSuggestedService -> currentState.suggestedService?.let { sug ->
+                setState {
+                    copy(
+                        draft = draft.withSuggestedService(sug),
+                        serviceQuery = "", serviceResults = emptyList(), nbsQuery = "", nbsResults = emptyList(),
+                        errors = errors - "padroes.codigoTributacaoNacional" - "padroes.nbs",
+                    )
+                }
+            }
+            is FiscalSettingsAction.SearchNbs -> searchNbs(action.query)
+            is FiscalSettingsAction.PickNbs -> setState {
+                copy(
+                    draft = draft.copy(padroes = draft.padroes.copy(nbs = action.item.codigo, descricaoNbs = action.item.descricao)),
+                    nbsQuery = "", nbsResults = emptyList(), errors = errors - "padroes.nbs",
+                )
+            }
+            FiscalSettingsAction.AddMovableGood -> setState {
+                if (draft.padroes.bensMoveis.size >= FISCAL_BENS_MOVEIS_MAX) this
+                else copy(draft = draft.copy(padroes = draft.padroes.copy(bensMoveis = draft.padroes.bensMoveis + FiscalMovableGoodDraft())))
+            }
+            is FiscalSettingsAction.UpdateMovableGood -> setState {
+                val list = draft.padroes.bensMoveis
+                if (action.index !in list.indices) this
+                else {
+                    val next = list.toMutableList().also { it[action.index] = action.change(it[action.index]) }
+                    copy(
+                        draft = draft.copy(padroes = draft.padroes.copy(bensMoveis = next)),
+                        errors = errors.filterKeys { !it.startsWith("padroes.bensMoveis[${action.index}]") && it != "padroes.bensMoveis" },
+                    )
+                }
+            }
+            is FiscalSettingsAction.RemoveMovableGood -> setState {
+                val list = draft.padroes.bensMoveis
+                if (action.index !in list.indices) this
+                // Os índices andam: os erros dos bens saem todos (voltam no próximo salvar, se ainda valerem).
+                else copy(
+                    draft = draft.copy(padroes = draft.padroes.copy(bensMoveis = list.filterIndexed { i, _ -> i != action.index })),
+                    errors = errors.filterKeys { !it.startsWith("padroes.bensMoveis") },
+                )
             }
             FiscalSettingsAction.UseSuggestedRate -> suggestedRate(currentState.municipal, currentState.draft.padroes.codigoTributacaoNacional)?.let { r ->
                 setState { copy(draft = draft.copy(padroes = draft.padroes.copy(aliquotaIss = decimalToInput(r))), errors = errors - "padroes.aliquotaIss") }
@@ -196,6 +255,23 @@ class FiscalSettingsViewModel(
         }
     }
 
+    private fun searchNbs(query: String) {
+        setState { copy(nbsQuery = query) }
+        nbsJob?.cancel()
+        val q = query.trim()
+        if (q.length < 2) {
+            setState { copy(nbsResults = emptyList(), searchingNbs = false) }
+            return
+        }
+        nbsJob = viewModelScope.launch {
+            setState { copy(searchingNbs = true) }
+            delay(searchDebounceMillis)
+            val r = repository.searchNbs(q)
+            if (currentState.nbsQuery.trim() != q) return@launch
+            setState { copy(nbsResults = r.getOrNull().orEmpty(), searchingNbs = false) }
+        }
+    }
+
     private fun stepsUpTo(step: FiscalSetupStep): List<FiscalSetupStep> =
         FiscalSetupStep.entries.filter { it.ordinal <= step.ordinal && it != FiscalSetupStep.CERTIFICADO && it != FiscalSetupStep.AMBIENTE }
 
@@ -229,7 +305,10 @@ class FiscalSettingsViewModel(
                     val saved = emitterToDraft(r.value).let { fromServer ->
                         // O servidor não devolve o número inicial nem a descrição do catálogo: a tela mantém.
                         fromServer.copy(
-                            padroes = fromServer.padroes.copy(descricaoTributacaoNacional = draft.padroes.descricaoTributacaoNacional),
+                            padroes = fromServer.padroes.copy(
+                                descricaoTributacaoNacional = draft.padroes.descricaoTributacaoNacional,
+                                descricaoNbs = draft.padroes.descricaoNbs,
+                            ),
                         )
                     }
                     setState { copy(saving = false, emitter = r.value, draft = saved, savedDraft = saved, errors = emptyMap(), confirmProduction = false) }
@@ -336,6 +415,7 @@ private fun FiscalFieldErrors.withoutChanged(before: FiscalEmitterDraft, after: 
         if (p.aliquotaIss != q.aliquotaIss) add("padroes.aliquotaIss")
         if (p.cstPisCofins != q.cstPisCofins) add("padroes.cstPisCofins")
         if (p.codigoTributacaoNacional != q.codigoTributacaoNacional) add("padroes.codigoTributacaoNacional")
+        if (p.nbs != q.nbs) add("padroes.nbs")
         if (p.totaisFederal != q.totaisFederal || p.totaisEstadual != q.totaisEstadual || p.totaisMunicipal != q.totaisMunicipal || p.totaisValorPorNota != q.totaisValorPorNota) {
             add("padroes.totaisAproximados.federal"); add("padroes.totaisAproximados.estadual"); add("padroes.totaisAproximados.municipal")
         }

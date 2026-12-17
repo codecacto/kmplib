@@ -60,6 +60,15 @@ object FiscalTestTags {
     const val EMITIR_PREVIA = "fiscal-emitir-btn-previa"
     const val EMITIR_ENVIAR = "fiscal-emitir-btn-enviar"
     const val EMITIR_ANDAMENTO = "fiscal-emitir-andamento"
+    /** 2.399.0 — serviço sugerido, NBS e bens locados. */
+    const val CONFIG_USAR_SUGERIDO = "fiscal-config-btn-usar-servico"
+    const val NBS_BUSCA = "fiscal-input-busca-nbs"
+    const val BENS = "fiscal-bens"
+    const val BEM_ADICIONAR = "fiscal-bens-btn-adicionar"
+    const val BEM_REMOVER = "fiscal-bens-btn-remover"
+    const val BEM_NCM = "fiscal-bem-input-ncm"
+    const val BEM_DESCRICAO = "fiscal-bem-input-descricao"
+    const val BEM_QUANTIDADE = "fiscal-bem-input-quantidade"
 }
 
 @Composable
@@ -195,6 +204,11 @@ internal fun issueText(i: FiscalIssue): String = fiscalString(
         FiscalIssue.CERTIFICADO_FORMATO -> Res.string.fiscal_erro_certificado_formato
         FiscalIssue.CERTIFICADO_GRANDE -> Res.string.fiscal_erro_certificado_grande
         FiscalIssue.CERTIFICADO_OBRIGATORIO -> Res.string.fiscal_erro_certificado_obrigatorio
+        FiscalIssue.NCM_INVALIDO -> Res.string.fiscal_erro_ncm
+        FiscalIssue.QUANTIDADE_INVALIDA -> Res.string.fiscal_erro_quantidade
+        FiscalIssue.DESCRICAO_LONGA -> Res.string.fiscal_erro_descricao_longa
+        FiscalIssue.BENS_OBRIGATORIOS -> Res.string.fiscal_erro_bens_obrigatorios
+        FiscalIssue.BENS_DEMAIS -> Res.string.fiscal_erro_bens_demais
     },
 )
 
@@ -214,6 +228,9 @@ fun fiscalErrorMessage(e: FiscalError): String {
         FiscalErrorCodes.matches(e.code, FiscalErrorCodes.CERTIFICADO_FORA_DA_ICP_BRASIL) -> fiscalString(Res.string.fiscal_erro_icp_brasil)
         FiscalErrorCodes.matches(e.code, FiscalErrorCodes.TOKEN_TENTATIVAS_EXCEDIDAS) -> fiscalString(Res.string.fiscal_erro_token_tentativas)
         FiscalErrorCodes.matches(e.code, FiscalErrorCodes.DOCUMENTO_JA_EM_SUBSTITUICAO) -> fiscalString(Res.string.fiscal_erro_em_substituicao)
+        FiscalErrorCodes.matches(e.code, FiscalErrorCodes.EMISSOR_SUSPENSO) -> fiscalString(Res.string.fiscal_erro_emissor_suspenso)
+        FiscalErrorCodes.matches(e.code, FiscalErrorCodes.AMBIENTE_NAO_LIBERADO) -> fiscalString(Res.string.fiscal_erro_ambiente_nao_liberado)
+        FiscalErrorCodes.matches(e.code, FiscalErrorCodes.LIMITE_DO_INTEGRADOR) -> fiscalString(Res.string.fiscal_erro_limite_integrador)
         e.code == FiscalErrorCodes.CREDENCIAL_RECUSADA -> fiscalString(Res.string.fiscal_erro_credencial)
         e.code == FiscalErrorCodes.CERTIFICADO_GRANDE -> fiscalString(Res.string.fiscal_erro_certificado_grande)
         else -> when (e.kind) {

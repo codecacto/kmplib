@@ -59,7 +59,10 @@ import kotlinx.datetime.LocalDate
  *
  * @param substituteId id da nota a substituir (modo substituir; pede o motivo).
  * @param onOpenInvoice "Ver a nota" depois de aceita.
- * @param onCompleteSetup leva ao cadastro fiscal quando ele ainda não está completo; `null` esconde o botão.
+ * @param onCompleteSetup leva ao cadastro fiscal quando ele ainda não está completo; `null` esconde o botão. Na volta
+ *   (`ON_RESUME`) a tela relê o cadastro e preenche só o que está em branco — o que foi digitado fica.
+ * @param suggestedService serviço que o produto sugere (2.399.0) — entra quando o emissor ainda não tem serviço padrão
+ *   (ex. `FiscalSuggestedService.rentalOfMovableGoods()` na locadora).
  */
 @Composable
 fun FiscalIssueScreen(
@@ -71,9 +74,15 @@ fun FiscalIssueScreen(
     substituteId: String? = null,
     onCompleteSetup: (() -> Unit)? = null,
     onAccepted: ((String) -> Unit)? = null,
+    suggestedService: FiscalSuggestedService? = null,
 ) {
     val vm = viewModel(key = "kmplib-fiscal-emitir-${refExterna.orEmpty()}-${substituteId.orEmpty()}") {
-        FiscalIssueViewModel(repository, refExterna = refExterna, substituteId = substituteId)
+        FiscalIssueViewModel(repository, refExterna = refExterna, substituteId = substituteId, suggestedService = suggestedService)
+    }
+    // Volta do "Completar cadastro": o VM só relê se o cadastro ainda estava incompleto.
+    androidx.lifecycle.compose.LifecycleResumeEffect(vm) {
+        vm.onAction(FiscalIssueAction.RefreshSetup)
+        onPauseOrDispose { }
     }
     val state by vm.state.collectAsStateWithLifecycle()
     val currentOnAccepted = onAccepted
@@ -206,11 +215,26 @@ private fun IssueForm(state: FiscalIssueState, on: (FiscalIssueAction) -> Unit) 
         value = d.codigoTributacaoNacional, onValueChange = { v -> edit { it.copy(codigoTributacaoNacional = v.take(6)) } },
         label = fiscalString(Res.string.fiscal_codigo_servico), mask = FiscalMask.DIGITS, error = e.textOf("servico.codigoTributacaoNacional"),
     )
+    if (state.movableGoodsRental) {
+        // Locação de bens móveis: NBS obrigatório e os bens desta nota (abrem com os do padrão).
+        FiscalTextField(d.nbs, { v -> edit { it.copy(nbs = v.take(9)) } }, fiscalString(Res.string.fiscal_nbs), mask = FiscalMask.DIGITS, error = e.textOf("servico.nbs"))
+    }
     AppTextArea(
         value = d.descricao, onValueChange = { v -> edit { it.copy(descricao = v) } },
         label = fiscalString(Res.string.fiscal_descricao_servico), errorMessage = e.textOf("servico.descricao"),
         showCharCounter = false, modifier = Modifier.fillMaxWidth().testTag("fiscal-emitir-input-descricao"),
     )
+    if (state.movableGoodsRental) {
+        FiscalMovableGoodsEditor(
+            goods = d.bensMoveis,
+            prefix = "bensMoveis",
+            errors = e,
+            hint = fiscalString(Res.string.fiscal_bens_nota_dica),
+            onAdd = { on(FiscalIssueAction.AddMovableGood) },
+            onUpdate = { i, f -> on(FiscalIssueAction.UpdateMovableGood(i, f)) },
+            onRemove = { i -> on(FiscalIssueAction.RemoveMovableGood(i)) },
+        )
+    }
     AppDatePicker(
         selectedDate = runCatching { LocalDate.parse(d.competencia) }.getOrNull(),
         onDateSelected = { date -> edit { it.copy(competencia = date.toString()) } },
@@ -245,17 +269,22 @@ private fun IssueForm(state: FiscalIssueState, on: (FiscalIssueAction) -> Unit) 
         Icon(if (state.advancedOpen) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null)
     }
     if (state.advancedOpen) {
-        AppPickerField(
-            value = d.tributacaoIss.name,
-            onValueChange = { v -> edit { it.copy(tributacaoIss = TributacaoIss.valueOf(v)) } },
-            options = TributacaoIss.entries.map { PickerOption(it.name, issTaxationLabel(it)) },
-            label = fiscalString(Res.string.fiscal_tributacao_iss),
-        )
-        FiscalTextField(
-            d.aliquotaIss, { v -> edit { it.copy(aliquotaIss = v) } }, fiscalString(Res.string.fiscal_aliquota_iss),
-            keyboardType = KeyboardType.Decimal, helper = fiscalString(Res.string.fiscal_aliquota_do_municipio), error = e.textOf("valores.iss.aliquota"),
-        )
-        SwitchRow(fiscalString(Res.string.fiscal_iss_retido), d.issRetido) { v -> edit { it.copy(issRetido = v) } }
+        if (state.outsideIss) {
+            // 99.xx: o ISS não incide — tributação, alíquota e retenção de ISS não existem nesta nota.
+            Text(fiscalString(Res.string.fiscal_fora_do_iss), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else {
+            AppPickerField(
+                value = d.tributacaoIss.name,
+                onValueChange = { v -> edit { it.copy(tributacaoIss = TributacaoIss.valueOf(v)) } },
+                options = TributacaoIss.entries.map { PickerOption(it.name, issTaxationLabel(it)) },
+                label = fiscalString(Res.string.fiscal_tributacao_iss),
+            )
+            FiscalTextField(
+                d.aliquotaIss, { v -> edit { it.copy(aliquotaIss = v) } }, fiscalString(Res.string.fiscal_aliquota_iss),
+                keyboardType = KeyboardType.Decimal, helper = fiscalString(Res.string.fiscal_aliquota_do_municipio), error = e.textOf("valores.iss.aliquota"),
+            )
+            SwitchRow(fiscalString(Res.string.fiscal_iss_retido), d.issRetido) { v -> edit { it.copy(issRetido = v) } }
+        }
         FiscalTextField(d.descontoIncondicionado, { v -> edit { it.copy(descontoIncondicionado = v) } }, fiscalString(Res.string.fiscal_desconto_incondicionado), keyboardType = KeyboardType.Decimal, error = e.textOf("valores.descontoIncondicionado"))
         FiscalTextField(d.descontoCondicionado, { v -> edit { it.copy(descontoCondicionado = v) } }, fiscalString(Res.string.fiscal_desconto_condicionado), keyboardType = KeyboardType.Decimal, error = e.textOf("valores.descontoCondicionado"))
         FiscalTextField(d.deducoes, { v -> edit { it.copy(deducoes = v) } }, fiscalString(Res.string.fiscal_deducoes), keyboardType = KeyboardType.Decimal, error = e.textOf("valores.deducoes"))
@@ -266,7 +295,9 @@ private fun IssueForm(state: FiscalIssueState, on: (FiscalIssueAction) -> Unit) 
         FiscalTextField(d.cp, { v -> edit { it.copy(cp = v) } }, fiscalString(Res.string.fiscal_cp), keyboardType = KeyboardType.Decimal, error = e.textOf("valores.federais.cp"))
         SwitchRow(fiscalString(Res.string.fiscal_pis_cofins_retidos), d.pisCofinsRetidos) { v -> edit { it.copy(pisCofinsRetidos = v) } }
         FiscalTextField(d.codigoTributacaoMunicipal, { v -> edit { it.copy(codigoTributacaoMunicipal = v) } }, fiscalString(Res.string.fiscal_codigo_municipal), error = e.textOf("servico.codigoTributacaoMunicipal"))
-        FiscalTextField(d.nbs, { v -> edit { it.copy(nbs = v) } }, fiscalString(Res.string.fiscal_nbs), mask = FiscalMask.DIGITS, error = e.textOf("servico.nbs"))
+        if (!state.movableGoodsRental) {
+            FiscalTextField(d.nbs, { v -> edit { it.copy(nbs = v) } }, fiscalString(Res.string.fiscal_nbs), mask = FiscalMask.DIGITS, error = e.textOf("servico.nbs"))
+        }
         AppTextArea(
             value = d.informacoesComplementares, onValueChange = { v -> edit { it.copy(informacoesComplementares = v) } },
             label = fiscalString(Res.string.fiscal_info_complementares), errorMessage = e.textOf("servico.informacoesComplementares"),

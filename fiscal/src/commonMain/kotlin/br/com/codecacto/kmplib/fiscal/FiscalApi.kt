@@ -67,6 +67,21 @@ object FiscalErrorCodes {
     const val TOKEN_TENTATIVAS_EXCEDIDAS = "TOKEN_TENTATIVAS_EXCEDIDAS"
     const val DOCUMENTO_JA_EM_SUBSTITUICAO = "DOCUMENTO_JA_EM_SUBSTITUICAO"
 
+    /** Emissor suspenso pela CodeCacto: consulta sim, emissão não (422 nas rotas do produto; 2.399.0). */
+    const val EMISSOR_SUSPENSO = "EMISSOR_SUSPENSO"
+
+    /** O produto ainda emite só em produção restrita: nota com valor fiscal não foi liberada (422; 2.399.0). */
+    const val AMBIENTE_NAO_LIBERADO = "AMBIENTE_NAO_LIBERADO"
+
+    /** Teto por minuto do integrador (429; 2.399.0). */
+    const val LIMITE_DO_INTEGRADOR = "LIMITE_DO_INTEGRADOR"
+
+    /** Pendência do cadastro: locação de bens móveis sem os bens padrão (não impede: podem vir em cada nota). */
+    const val BENS_MOVEIS_PADRAO_AUSENTES = "BENS_MOVEIS_PADRAO_AUSENTES"
+
+    /** Pendência do cadastro: locação de bens móveis sem o NBS padrão. */
+    const val NBS_PADRAO_AUSENTE = "NBS_PADRAO_AUSENTE"
+
     /** O `code` do serviço chega como veio ou com prefixo do produto (`FISCAL_…`). */
     fun matches(code: String?, expected: String): Boolean = code == expected || (code?.endsWith("_$expected") == true)
 }
@@ -83,6 +98,10 @@ fun fiscalErrorOf(e: DomainResult.Error): FiscalError {
         FiscalErrorCodes.matches(code, FiscalErrorCodes.CERTIFICADO_FORA_DA_ICP_BRASIL) -> err(FiscalErrorKind.FIELDS, fields + ("arquivo" to (msg ?: "")))
         FiscalErrorCodes.matches(code, FiscalErrorCodes.TOKEN_TENTATIVAS_EXCEDIDAS) -> err(FiscalErrorKind.RATE_LIMIT)
         FiscalErrorCodes.matches(code, FiscalErrorCodes.DOCUMENTO_JA_EM_SUBSTITUICAO) -> err(FiscalErrorKind.CONFLICT)
+        // Recusa de acesso, não de campo: a frase vai junto do botão (nunca num campo).
+        FiscalErrorCodes.matches(code, FiscalErrorCodes.EMISSOR_SUSPENSO) ||
+            FiscalErrorCodes.matches(code, FiscalErrorCodes.AMBIENTE_NAO_LIBERADO) -> err(FiscalErrorKind.FORBIDDEN, fieldsOut = emptyMap())
+        FiscalErrorCodes.matches(code, FiscalErrorCodes.LIMITE_DO_INTEGRADOR) -> err(FiscalErrorKind.RATE_LIMIT)
         code == FiscalErrorCodes.RESULTADO_INCERTO -> err(FiscalErrorKind.UNCERTAIN)
         code == FiscalErrorCodes.CREDENCIAL_RECUSADA -> err(FiscalErrorKind.UNAVAILABLE)
         code == FiscalErrorCodes.INDISPONIVEL || s == 502 || s == 503 || s == 504 -> err(FiscalErrorKind.UNAVAILABLE)

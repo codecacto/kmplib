@@ -53,6 +53,7 @@ private class FakeFiscalRepository : FiscalRepository {
     override suspend fun pdf(id: String, numeroNfse: String?) = FiscalResult.Ok(FiscalArquivo(byteArrayOf(1), "nfse.pdf", "application/pdf"))
     override suspend fun xml(id: String, numeroNfse: String?) = FiscalResult.Ok(FiscalArquivo(byteArrayOf(1), "nfse.xml", "application/xml"))
     override suspend fun suggestion(ref: String) = suggestionResult
+    override suspend fun searchNbs(q: String) = FiscalResult.Ok(listOf(FiscalCatalogoItem("111019000", "Locação de máquinas e equipamentos")))
 }
 
 class FiscalViewModelsTest {
@@ -301,5 +302,78 @@ class FiscalViewModelsTest {
         val repo = FakeFiscalRepository().apply { invoiceResult = { FiscalResult.Failure(FiscalError(FiscalErrorKind.NOT_FOUND)) } }
         val vm = FiscalInvoiceDetailViewModel(repo, "x", pollIntervalMillis = 0)
         assertEquals(FiscalErrorKind.NOT_FOUND, vm.state.value.error?.kind)
+    }
+
+    // ── 2.399.0: locação de bens móveis, serviço sugerido, volta do "Completar cadastro" ──
+
+    @Test
+    fun `cadastro oferece o servico sugerido e edita os bens padrao`() {
+        val repo = FakeFiscalRepository()
+        val vm = FiscalSettingsViewModel(repo, searchDebounceMillis = 0, suggestedService = FiscalSuggestedService.rentalOfMovableGoods())
+        assertTrue(vm.state.value.offerSuggestedService)
+        vm.onAction(FiscalSettingsAction.UseSuggestedService)
+        val p = vm.state.value.draft.padroes
+        assertEquals("990401", p.codigoTributacaoNacional)
+        assertEquals("111019000", p.nbs)
+        assertFalse(vm.state.value.offerSuggestedService)
+
+        vm.onAction(FiscalSettingsAction.SearchNbs("maquinas"))
+        assertEquals("111019000", vm.state.value.nbsResults.single().codigo)
+        vm.onAction(FiscalSettingsAction.PickNbs(vm.state.value.nbsResults.single()))
+        assertEquals("Locação de máquinas e equipamentos", vm.state.value.draft.padroes.descricaoNbs)
+        assertTrue(vm.state.value.nbsResults.isEmpty())
+
+        vm.onAction(FiscalSettingsAction.AddMovableGood)
+        vm.onAction(FiscalSettingsAction.AddMovableGood)
+        vm.onAction(FiscalSettingsAction.UpdateMovableGood(0) { it.copy(ncm = "84743100", descricao = "Betoneira") })
+        vm.onAction(FiscalSettingsAction.RemoveMovableGood(1))
+        assertEquals(listOf(FiscalMovableGoodDraft("84743100", "Betoneira", "1")), vm.state.value.draft.padroes.bensMoveis)
+    }
+
+    @Test
+    fun `emissao da locacao com bens e sem ISS`() {
+        val repo = FakeFiscalRepository().apply {
+            statusResult = FiscalResult.Ok(
+                FiscalStatusResposta(
+                    emissor = FiscalEmissor("u1", pronto = true, padroes = FiscalPadroes(codigoTributacaoNacional = "990401", nbs = "111019000")),
+                    pronto = true,
+                ),
+            )
+        }
+        val vm = issueVm(repo)
+        assertTrue(vm.state.value.outsideIss)
+        assertTrue(vm.state.value.movableGoodsRental)
+        vm.onAction(FiscalIssueAction.Edit { it.copy(tomadorDocumento = cpf, tomadorNome = "Mariana", descricao = "Locação", valorServico = "100") })
+        vm.onAction(FiscalIssueAction.Submit)
+        assertTrue(repo.issuedKeys.isEmpty(), "sem bens não envia")
+        assertEquals(FiscalFieldError.Issue(FiscalIssue.BENS_OBRIGATORIOS), vm.state.value.errors["bensMoveis"])
+        vm.onAction(FiscalIssueAction.AddMovableGood)
+        assertNull(vm.state.value.errors["bensMoveis"])
+        vm.onAction(FiscalIssueAction.UpdateMovableGood(0) { it.copy(ncm = "84743100", descricao = "Betoneira") })
+        vm.onAction(FiscalIssueAction.Submit)
+        assertEquals(listOf("chave-1"), repo.issuedKeys)
+    }
+
+    @Test
+    fun `volta do cadastro relê o emissor e preserva o que foi digitado`() {
+        val repo = FakeFiscalRepository().apply {
+            statusResult = FiscalResult.Ok(FiscalStatusResposta(emissor = FiscalEmissor("u1", pronto = false), pronto = false))
+        }
+        val vm = issueVm(repo)
+        assertFalse(vm.state.value.emitterReady)
+        vm.onAction(FiscalIssueAction.Edit { it.copy(tomadorNome = "Mariana") })
+        repo.statusResult = FiscalResult.Ok(
+            FiscalStatusResposta(
+                emissor = FiscalEmissor("u1", pronto = true, padroes = FiscalPadroes(codigoTributacaoNacional = "010101", descricaoServico = "Locação")),
+                pronto = true,
+            ),
+        )
+        vm.onAction(FiscalIssueAction.RefreshSetup)
+        val s = vm.state.value
+        assertTrue(s.emitterReady)
+        assertEquals("Mariana", s.draft.tomadorNome)
+        assertEquals("010101", s.draft.codigoTributacaoNacional)
+        assertEquals("Locação", s.draft.descricao)
+        assertTrue(s.dirty)
     }
 }

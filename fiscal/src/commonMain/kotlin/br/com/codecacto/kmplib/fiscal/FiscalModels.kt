@@ -3,6 +3,7 @@ package br.com.codecacto.kmplib.fiscal
 import kotlinx.serialization.Serializable
 
 // Contrato de fio das rotas do PRODUTO da `backlib-fiscal` (≥ 0.278.0, `FiscalModels.kt`) — os MESMOS nomes JSON.
+// 2.399.0: bens móveis da locação (`990401`), par da backlib-fiscal 0.321.0.
 // Diferenças de representação, de propósito:
 // - dinheiro, alíquota e percentual são STRING decimal com ponto ("1250.00", "2.00") — o servidor nunca recebe número
 //   de ponto flutuante (o `BigDecimalSerializer` da backlib lê e escreve string);
@@ -65,6 +66,20 @@ data class FiscalPadroes(
     val descricaoServico: String? = null,
     val cstPisCofins: String? = null,
     val totaisAproximados: FiscalTotaisAproximados? = null,
+    /** Bens locados padrão da locação de bens móveis (`990401`); a nota que traz a própria lista vence. (2.399.0) */
+    val bensMoveis: List<NfseBemMovel>? = null,
+)
+
+/**
+ * Bem locado na locação de bens móveis (`990401`, NT 009 `IBSCBS/bensMoveis`): [ncm] com 8 dígitos, [descricao] de 1 a
+ * 150 caracteres e [quantidade] de 1 a 999. Obrigatório nesse código (no pedido ou no padrão do emissor) e recusado nos
+ * outros. (2.399.0, backlib-fiscal 0.321.0)
+ */
+@Serializable
+data class NfseBemMovel(
+    val ncm: String,
+    val descricao: String,
+    val quantidade: Int = 1,
 )
 
 /** Ambiente da SEFIN: [PRODUCAO_RESTRITA] = nota de teste, sem valor fiscal; [PRODUCAO] = valendo. */
@@ -229,6 +244,8 @@ data class NfsePedido(
     val servico: NfseServico = NfseServico(),
     val valores: NfseValores,
     val enviarParaTomador: Boolean? = null,
+    /** Bens locados desta nota (só no `990401`); nulo = os do padrão do emissor. (2.399.0) */
+    val bensMoveis: List<NfseBemMovel>? = null,
 )
 
 /** Mensagem de erro/aviso traduzida (rejeição, schema, validação). [field] = caminho no pedido. */

@@ -277,4 +277,29 @@
     <string name="fiscal_nota_de_teste">Teste</string>
     <string name="fiscal_substitui_nota">Substitui outra nota</string>
     <string name="fiscal_substituida_por">Substituída por outra nota</string>
+    <!-- 2.399.0: locação de bens móveis, serviço fora do ISS, erros do contrato novo -->
+    <string name="fiscal_erro_emissor_suspenso">A emissão de nota fiscal está suspensa para esta empresa. Fale com o suporte.</string>
+    <string name="fiscal_erro_ambiente_nao_liberado">A emissão de nota fiscal com valor ainda não foi liberada. Use o ambiente de teste ou fale com o suporte.</string>
+    <string name="fiscal_erro_limite_integrador">Muitas notas pedidas ao mesmo tempo. Aguarde um minuto e tente de novo.</string>
+    <string name="fiscal_erro_ncm">O NCM tem 8 dígitos.</string>
+    <string name="fiscal_erro_quantidade">Quantidade de 1 a 999.</string>
+    <string name="fiscal_erro_descricao_longa">No máximo 150 caracteres.</string>
+    <string name="fiscal_erro_bens_obrigatorios">Na locação de bens móveis, informe ao menos um bem locado.</string>
+    <string name="fiscal_erro_bens_demais">No máximo 1.000 bens por nota.</string>
+    <string name="fiscal_sugestao_servico_titulo">Serviço indicado para o seu negócio</string>
+    <string name="fiscal_usar_servico">Usar este serviço</string>
+    <string name="fiscal_buscar_nbs">Buscar NBS</string>
+    <string name="fiscal_buscar_nbs_dica">Código ou parte do nome. Na locação, escolha o do tipo de bem alugado.</string>
+    <string name="fiscal_nbs_nao_encontrado">Nenhum NBS encontrado.</string>
+    <string name="fiscal_nbs_escolhido">NBS escolhido</string>
+    <string name="fiscal_bens_titulo">Bens locados</string>
+    <string name="fiscal_bens_padrao_dica">Os bens que você costuma alugar. Cada nota abre com eles, e dá para trocar na hora de emitir.</string>
+    <string name="fiscal_bens_nota_dica">A locação de bens móveis exige os bens desta nota.</string>
+    <string name="fiscal_bem_n">Bem %1$d</string>
+    <string name="fiscal_bem_ncm">NCM (8 dígitos)</string>
+    <string name="fiscal_bem_descricao">Descrição do bem</string>
+    <string name="fiscal_bem_quantidade">Quantidade</string>
+    <string name="fiscal_bem_adicionar">Adicionar bem</string>
+    <string name="fiscal_bem_remover">Remover o bem %1$d</string>
+    <string name="fiscal_fora_do_iss">Neste serviço o ISS não incide: a nota sai sem alíquota e sem retenção de ISS.</string>
 </resources>
