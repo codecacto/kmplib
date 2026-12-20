@@ -42,6 +42,11 @@ internal class GuidedCaptureHandle {
  *
  * A foto sai pelo mesmo codificador do seletor de imagem: JPEG em pé, sem EXIF, maior lado ≤
  * [maxDimension].
+ *
+ * Com [analysis] (2.402.0), a sessão liga também a análise por quadro — Android: `ImageAnalysis`
+ * com `STRATEGY_KEEP_ONLY_LATEST`; iOS: `AVCaptureVideoDataOutput` com
+ * `alwaysDiscardsLateVideoFrames` — e entrega a luma em pé a [GuidedFrameAnalysis.submit], numa
+ * fila própria, sem tocar na prévia. Sem ela, a sessão é a de antes (nenhum quadro lido).
  */
 @Composable
 internal expect fun GuidedCameraPreview(
@@ -51,5 +56,6 @@ internal expect fun GuidedCameraPreview(
     maxDimension: Int,
     jpegQuality: Int,
     handle: GuidedCaptureHandle,
+    analysis: GuidedFrameAnalysis?,
     onStatus: (GuidedCameraStatus) -> Unit,
 )

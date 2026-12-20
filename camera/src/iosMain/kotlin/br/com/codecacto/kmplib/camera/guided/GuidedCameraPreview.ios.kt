@@ -36,13 +36,37 @@ import platform.AVFoundation.AVCapturePhotoSettings
 import platform.AVFoundation.AVCaptureSession
 import platform.AVFoundation.AVCaptureSessionPresetPhoto
 import platform.AVFoundation.AVCaptureSessionRuntimeErrorNotification
+import platform.AVFoundation.AVCaptureVideoDataOutput
+import platform.AVFoundation.AVCaptureVideoDataOutputSampleBufferDelegateProtocol
 import platform.AVFoundation.AVCaptureVideoOrientation
 import platform.AVFoundation.AVCaptureVideoOrientationPortrait
 import platform.AVFoundation.AVCaptureVideoPreviewLayer
 import platform.AVFoundation.AVLayerVideoGravityResizeAspect
 import platform.AVFoundation.AVMediaTypeVideo
 import platform.AVFoundation.fileDataRepresentation
+import br.com.codecacto.kmplib.camera.analysis.RotatedLumaSource
+import br.com.codecacto.kmplib.camera.analysis.rotationForOrientations
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.UByteVar
+import kotlinx.cinterop.get
+import kotlinx.cinterop.reinterpret
+import platform.CoreFoundation.CFRetain
 import platform.CoreGraphics.CGRectMake
+import platform.CoreMedia.CMSampleBufferGetImageBuffer
+import platform.CoreMedia.CMSampleBufferRef
+import platform.CoreVideo.CVPixelBufferGetBaseAddressOfPlane
+import platform.CoreVideo.CVPixelBufferGetBytesPerRowOfPlane
+import platform.CoreVideo.CVPixelBufferGetHeightOfPlane
+import platform.CoreVideo.CVPixelBufferGetPixelFormatType
+import platform.CoreVideo.CVPixelBufferGetWidthOfPlane
+import platform.CoreVideo.CVPixelBufferIsPlanar
+import platform.CoreVideo.CVPixelBufferLockBaseAddress
+import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
+import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
+import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
+import platform.CoreVideo.kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+import platform.CoreVideo.kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+import platform.Foundation.CFBridgingRelease
 import platform.Foundation.NSError
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSNumber
@@ -83,12 +107,13 @@ internal actual fun GuidedCameraPreview(
     maxDimension: Int,
     jpegQuality: Int,
     handle: GuidedCaptureHandle,
+    analysis: GuidedFrameAnalysis?,
     onStatus: (GuidedCameraStatus) -> Unit,
 ) {
     val currentOnStatus by rememberUpdatedState(onStatus)
     val currentMaxDimension by rememberUpdatedState(maxDimension)
     val currentJpegQuality by rememberUpdatedState(jpegQuality)
-    val controller = remember { GuidedCameraSessionIos(lens) { status -> currentOnStatus(status) } }
+    val controller = remember { GuidedCameraSessionIos(lens, analysis) { status -> currentOnStatus(status) } }
 
     LaunchedEffect(controller, flashMode) { controller.setFlashMode(flashMode) }
 
@@ -123,11 +148,20 @@ internal class GuidedPreviewUIView(session: AVCaptureSession) :
         layer.addSublayer(previewLayer)
     }
 
+    /**
+     * A orientação da interface lida na main thread, para a fila de análise girar o quadro sem
+     * tocar no UIKit (2.402.0).
+     */
+    @kotlin.concurrent.Volatile
+    var lastInterfaceOrientation: Long = AVCaptureVideoOrientationPortrait
+
     override fun layoutSubviews() {
         super.layoutSubviews()
         previewLayer.setFrame(bounds)
+        val orientacao = currentVideoOrientation()
+        lastInterfaceOrientation = orientacao
         previewLayer.connection?.let { conexao ->
-            if (conexao.isVideoOrientationSupported()) conexao.videoOrientation = currentVideoOrientation()
+            if (conexao.isVideoOrientationSupported()) conexao.videoOrientation = orientacao
         }
     }
 
@@ -144,11 +178,20 @@ internal class GuidedPreviewUIView(session: AVCaptureSession) :
 
 private class GuidedCameraSessionIos(
     private val requestedLens: CameraLens,
+    private val analysis: GuidedFrameAnalysis?,
     private val onStatus: (GuidedCameraStatus) -> Unit,
 ) {
     private val session = AVCaptureSession()
     private val photoOutput = AVCapturePhotoOutput()
     private val sessionQueue = dispatch_queue_create("br.com.codecacto.kmplib.camera.guided.session", null)
+
+    /** Fila serial da análise por quadro (2.402.0) — fora da fila da sessão e da main. */
+    private val analysisQueue = dispatch_queue_create("br.com.codecacto.kmplib.camera.guided.analysis", null)
+
+    /** Retido aqui: o `setSampleBufferDelegate` não garante referência forte. */
+    private val analysisDelegate: FrameAnalysisDelegate? = analysis?.let { analise ->
+        FrameAnalysisDelegate(analise) { previewView.lastInterfaceOrientation }
+    }
 
     /** Lido e escrito só na [sessionQueue]. */
     private var flashMode: CameraFlashMode = CameraFlashMode.OFF
@@ -165,6 +208,8 @@ private class GuidedCameraSessionIos(
     val previewView: GuidedPreviewUIView by lazy { GuidedPreviewUIView(session) }
 
     fun start() {
+        // Cria a vista AQUI, na main thread: a fila de análise só lê a orientação guardada nela.
+        previewView
         runtimeErrorObserver = NSNotificationCenter.defaultCenter.addObserverForName(
             name = AVCaptureSessionRuntimeErrorNotification,
             `object` = session,
@@ -219,6 +264,7 @@ private class GuidedCameraSessionIos(
             }
             session.addOutput(photoOutput)
             photoOutput.connectionWithMediaType(AVMediaTypeVideo)?.let(::semEspelhar)
+            analysisDelegate?.let(::adicionarAnalise)
             session.commitConfiguration()
             if (released) return@dispatch_async
             session.startRunning()
@@ -289,6 +335,32 @@ private class GuidedCameraSessionIos(
         }
     }
 
+    /**
+     * `AVCaptureVideoDataOutput` com `alwaysDiscardsLateVideoFrames` (o quadro que chega com a fila
+     * ocupada é descartado pelo sistema, a prévia nunca espera) em YUV biplanar — o plano 0 é a
+     * luma. Sem aceitar a saída, a câmera segue sem análise (o app fica sem sinais, nunca sem câmera).
+     */
+    private fun adicionarAnalise(delegate: FrameAnalysisDelegate) {
+        val saida = AVCaptureVideoDataOutput()
+        saida.alwaysDiscardsLateVideoFrames = true
+        val formatos = saida.availableVideoCVPixelFormatTypes.mapNotNull { (it as? NSNumber)?.unsignedIntValue }
+        val formato = when {
+            kCVPixelFormatType_420YpCbCr8BiPlanarFullRange in formatos -> kCVPixelFormatType_420YpCbCr8BiPlanarFullRange
+            kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange in formatos -> kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+            else -> null
+        }
+        if (formato != null) {
+            val chave = CFBridgingRelease(CFRetain(kCVPixelBufferPixelFormatTypeKey))
+            saida.videoSettings = mapOf<Any?, Any?>(chave to NSNumber.numberWithUnsignedInt(formato))
+        }
+        if (!session.canAddOutput(saida)) {
+            AppLogger.w(TAG, "Sessão não aceitou a saída de análise por quadro; seguindo sem ela.")
+            return
+        }
+        saida.setSampleBufferDelegate(delegate, queue = analysisQueue)
+        session.addOutput(saida)
+    }
+
     private fun supportsFlash(mode: AVCaptureFlashMode): Boolean =
         photoOutput.supportedFlashModes.any { (it as? NSNumber)?.longValue == mode }
 
@@ -333,6 +405,65 @@ private class PhotoCaptureDelegate(
                 },
             )
         }
+    }
+}
+
+/**
+ * Recebe os quadros do `AVCaptureVideoDataOutput`, na fila de análise, e entrega a luma em pé a
+ * [GuidedFrameAnalysis]. O intervalo mínimo é conferido ANTES de travar o buffer.
+ */
+private class FrameAnalysisDelegate(
+    private val analysis: GuidedFrameAnalysis,
+    private val interfaceOrientation: () -> Long,
+) : NSObject(), AVCaptureVideoDataOutputSampleBufferDelegateProtocol {
+
+    override fun captureOutput(
+        output: AVCaptureOutput,
+        didOutputSampleBuffer: CMSampleBufferRef?,
+        fromConnection: AVCaptureConnection,
+    ) {
+        if (!analysis.wantsFrame()) return
+        val amostra = didOutputSampleBuffer ?: return
+        val pixels = CMSampleBufferGetImageBuffer(amostra) ?: return
+        if (!CVPixelBufferIsPlanar(pixels)) return
+        val formato = CVPixelBufferGetPixelFormatType(pixels)
+        val faixaDeVideo = formato == kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        if (!faixaDeVideo && formato != kCVPixelFormatType_420YpCbCr8BiPlanarFullRange) return
+        if (CVPixelBufferLockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly) != 0) return
+        try {
+            val base = CVPixelBufferGetBaseAddressOfPlane(pixels, 0u) ?: return
+            val rotacao = rotationForOrientations(fromConnection.videoOrientation, interfaceOrientation())
+            analysis.submit(
+                PlaneLumaSource(
+                    plane = base.reinterpret(),
+                    bufferWidth = CVPixelBufferGetWidthOfPlane(pixels, 0u).toInt(),
+                    bufferHeight = CVPixelBufferGetHeightOfPlane(pixels, 0u).toInt(),
+                    rowStride = CVPixelBufferGetBytesPerRowOfPlane(pixels, 0u).toInt(),
+                    videoRange = faixaDeVideo,
+                    rotationDegrees = rotacao,
+                ),
+            )
+        } finally {
+            CVPixelBufferUnlockBaseAddress(pixels, kCVPixelBufferLock_ReadOnly)
+        }
+    }
+}
+
+/**
+ * O plano Y travado do `CVPixelBuffer`, lido por índice (sem copiar). Na faixa de vídeo (16..235),
+ * a luma é esticada para 0..255, igual à faixa cheia e ao Android.
+ */
+private class PlaneLumaSource(
+    private val plane: CPointer<UByteVar>,
+    bufferWidth: Int,
+    bufferHeight: Int,
+    private val rowStride: Int,
+    private val videoRange: Boolean,
+    rotationDegrees: Int,
+) : RotatedLumaSource(bufferWidth, bufferHeight, rotationDegrees) {
+    override fun bufferLuma(bx: Int, by: Int): Int {
+        val y = plane[by * rowStride + bx].toInt()
+        return if (videoRange) ((y - 16) * 255 / 219).coerceIn(0, 255) else y
     }
 }
 

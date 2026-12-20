@@ -4,11 +4,17 @@ import android.view.Surface
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.UseCase
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.core.resolutionselector.AspectRatioStrategy
 import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
+import android.util.Size
+import br.com.codecacto.kmplib.camera.analysis.RotatedLumaSource
+import java.nio.ByteBuffer
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.runtime.Composable
@@ -53,6 +59,7 @@ internal actual fun GuidedCameraPreview(
     maxDimension: Int,
     jpegQuality: Int,
     handle: GuidedCaptureHandle,
+    analysis: GuidedFrameAnalysis?,
     onStatus: (GuidedCameraStatus) -> Unit,
 ) {
     val context = LocalContext.current
@@ -76,6 +83,29 @@ internal actual fun GuidedCameraPreview(
             .build()
     }
     val captureExecutor = remember { Executors.newSingleThreadExecutor() }
+    // Análise por quadro (2.402.0): só existe se o app pediu. Resolução pequena (≈640×480, 4:3) —
+    // é luma amostrada, não foto —, só o quadro mais recente (os atrasados são descartados pelo
+    // CameraX sem chegar aqui) e executor próprio: a prévia nunca espera a conta.
+    val imageAnalysis = remember(analysis) {
+        analysis?.let {
+            ImageAnalysis.Builder()
+                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888)
+                .setResolutionSelector(
+                    ResolutionSelector.Builder()
+                        .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                        .setResolutionStrategy(
+                            ResolutionStrategy(
+                                Size(ANALYSIS_WIDTH, ANALYSIS_HEIGHT),
+                                ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER,
+                            ),
+                        )
+                        .build(),
+                )
+                .build()
+        }
+    }
+    val analysisExecutor = remember(analysis) { analysis?.let { Executors.newSingleThreadExecutor() } }
     var camera by remember { mutableStateOf<Camera?>(null) }
     var boundProvider by remember { mutableStateOf<ProcessCameraProvider?>(null) }
     var boundPreview by remember { mutableStateOf<Preview?>(null) }
@@ -114,9 +144,27 @@ internal actual fun GuidedCameraPreview(
             .build()
             .also { it.surfaceProvider = previewView.surfaceProvider }
 
+        val analise = imageAnalysis
+        if (analise != null && analysis != null && analysisExecutor != null) {
+            analise.targetRotation = previewView.display?.rotation ?: Surface.ROTATION_0
+            analise.setAnalyzer(analysisExecutor) { quadro -> analisarQuadro(quadro, analysis) }
+        }
         runCatching {
             provider.unbindAll()
-            provider.bindToLifecycle(lifecycleOwner, seletor, preview, imageCapture)
+            if (analise == null) {
+                provider.bindToLifecycle(lifecycleOwner, seletor, preview, imageCapture)
+            } else {
+                // Aparelho LEGACY pode não aceitar os três juntos: a câmera sobe sem a análise
+                // (o app fica sem sinais, nunca sem câmera).
+                runCatching {
+                    provider.bindToLifecycle(lifecycleOwner, seletor, preview, imageCapture, analise)
+                }.getOrElse { erro ->
+                    AppLogger.w(TAG, "Câmera não aceitou a análise por quadro junto da foto (${erro::class.simpleName}); seguindo sem ela.")
+                    analise.clearAnalyzer()
+                    provider.unbindAll()
+                    provider.bindToLifecycle(lifecycleOwner, seletor, preview, imageCapture)
+                }
+            }
         }.onSuccess { vinculada ->
             camera = vinculada
             boundProvider = provider
@@ -177,8 +225,10 @@ internal actual fun GuidedCameraPreview(
         onDispose {
             handle.capture = null
             // Solta só o que esta tela ligou, e desliga a câmera ao sair.
-            val usos = listOfNotNull(boundPreview, imageCapture)
+            val usos = listOfNotNull<UseCase>(boundPreview, imageCapture, imageAnalysis)
+            imageAnalysis?.clearAnalyzer()
             runCatching { boundProvider?.unbind(*usos.toTypedArray()) }
+            analysisExecutor?.shutdown()
             camera = null
             boundProvider = null
             boundPreview = null
@@ -209,4 +259,44 @@ private fun codificar(image: ImageProxy, maxDimension: Int, jpegQuality: Int): G
 } catch (e: OutOfMemoryError) {
     AppLogger.w(TAG, "Foto capturada grande demais para a memória disponível.")
     GuidedCaptureResult.Failure("sem memória")
+}
+
+private const val ANALYSIS_WIDTH = 640
+private const val ANALYSIS_HEIGHT = 480
+
+/**
+ * Um quadro do `ImageAnalysis` → [GuidedFrameAnalysis]. O plano 0 do YUV_420_888 é a luma; a
+ * rotação vem do CameraX. O `ImageProxy` é SEMPRE fechado (sem isso o CameraX para de entregar).
+ */
+private fun analisarQuadro(quadro: ImageProxy, analysis: GuidedFrameAnalysis) {
+    try {
+        if (!analysis.wantsFrame()) return
+        val plano = quadro.planes.firstOrNull() ?: return
+        analysis.submit(
+            ByteBufferLumaSource(
+                buffer = plano.buffer,
+                bufferWidth = quadro.width,
+                bufferHeight = quadro.height,
+                rowStride = plano.rowStride,
+                pixelStride = plano.pixelStride,
+                rotationDegrees = quadro.imageInfo.rotationDegrees,
+            ),
+        )
+    } catch (e: Exception) {
+        AppLogger.w(TAG, "Quadro de análise ignorado: ${e::class.simpleName}")
+    } finally {
+        quadro.close()
+    }
+}
+
+/** O plano Y direto do `ByteBuffer` do CameraX, lido por índice absoluto (sem copiar o quadro). */
+private class ByteBufferLumaSource(
+    private val buffer: ByteBuffer,
+    bufferWidth: Int,
+    bufferHeight: Int,
+    private val rowStride: Int,
+    private val pixelStride: Int,
+    rotationDegrees: Int,
+) : RotatedLumaSource(bufferWidth, bufferHeight, rotationDegrees) {
+    override fun bufferLuma(bx: Int, by: Int): Int = buffer.get(by * rowStride + bx * pixelStride).toInt() and 0xFF
 }

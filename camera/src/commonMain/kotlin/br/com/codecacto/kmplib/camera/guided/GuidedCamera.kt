@@ -40,6 +40,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.platform.LocalLayoutDirection
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -70,6 +73,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import br.com.codecacto.kmplib.camera.analysis.CameraFrameAnalysisConfig
+import br.com.codecacto.kmplib.camera.analysis.CameraFrameSignals
+import br.com.codecacto.kmplib.platform.ShakeSensitivity
+import br.com.codecacto.kmplib.platform.rememberShakeDetector
 import br.com.codecacto.kmplib.platform.permission.AppPermission
 import br.com.codecacto.kmplib.platform.permission.PermissionState
 import br.com.codecacto.kmplib.platform.permission.PermissionStatus
@@ -318,7 +325,22 @@ class GuidedCameraController internal constructor(
     initialTimerSeconds: Int,
     private val allowLensSwitch: Boolean,
     initialFlash: CameraFlashMode = CameraFlashMode.OFF,
+    frameAnalysisConfig: CameraFrameAnalysisConfig? = null,
 ) {
+    /** A análise por quadro (2.402.0); `null` = desligada (o padrão — nada é lido da câmera). */
+    internal val analysis: GuidedFrameAnalysis? = frameAnalysisConfig?.let { GuidedFrameAnalysis(it) }
+
+    /**
+     * **Os sinais do último quadro analisado** (2.402.0) — brilho, sombra, nitidez, movimento,
+     * estabilidade e o papel na moldura ([CameraFrameSignals]). `null` enquanto a câmera não está
+     * ao vivo, antes do primeiro quadro, e SEMPRE quando a análise não foi ligada em
+     * [rememberGuidedCameraController] (`frameAnalysis = CameraFrameAnalysisConfig()`).
+     */
+    val frameSignals: StateFlow<CameraFrameSignals?> = analysis?.signals ?: MutableStateFlow(null)
+
+    /** `true` se a análise por quadro foi ligada. */
+    val isFrameAnalysisEnabled: Boolean get() = analysis != null
+
     internal var lensState by mutableStateOf(initialLens)
     internal var cameraStatus by mutableStateOf<GuidedCameraStatus?>(null)
     internal var retryToken by mutableIntStateOf(0)
@@ -425,6 +447,18 @@ class GuidedCameraController internal constructor(
 /**
  * Cria o [GuidedCameraController] e liga a permissão de câmera, a contagem regressiva e o relato de
  * erros. Ver [GuidedCamera] para o significado de cada parâmetro. Desde 2.318.0.
+ *
+ * @param frameAnalysis liga a **análise por quadro** (2.402.0): com um [CameraFrameAnalysisConfig],
+ *   a sessão lê a luma de até 10 quadros por segundo (Android `ImageAnalysis`
+ *   `STRATEGY_KEEP_ONLY_LATEST`; iOS `AVCaptureVideoDataOutput` descartando o atrasado) e publica em
+ *   [GuidedCameraController.frameSignals] brilho, sombra, nitidez, movimento, estabilidade e o papel
+ *   na moldura do guia (passado ao [GuidedCameraViewport]). `null` (padrão) = desligada: nenhum
+ *   quadro é lido, a sessão é a de antes.
+ *
+ * ```kotlin
+ * val camera = rememberGuidedCameraController(onCaptured = { … }, frameAnalysis = CameraFrameAnalysisConfig())
+ * val sinais by camera.frameSignals.collectAsStateWithLifecycle()
+ * ```
  */
 @Composable
 fun rememberGuidedCameraController(
@@ -433,6 +467,7 @@ fun rememberGuidedCameraController(
     allowLensSwitch: Boolean = true,
     captureTimerSeconds: Int = 0,
     onError: (GuidedCameraError) -> Unit = {},
+    frameAnalysis: CameraFrameAnalysisConfig? = null,
 ): GuidedCameraController {
     val permission = rememberPermissionState(AppPermission.CAMERA)
     // Voltando das Configurações com a câmera liberada, a tela sai da mensagem sozinha.
@@ -447,12 +482,13 @@ fun rememberGuidedCameraController(
     var timerSaved by rememberSaveable { mutableIntStateOf(coerceCaptureTimerSeconds(captureTimerSeconds)) }
     // O temporizador do APP vale até alguém mexer no botão; se o app trocar o valor, ele volta a valer.
     var timerDoApp by rememberSaveable { mutableIntStateOf(captureTimerSeconds) }
-    val controller = remember(allowLensSwitch, permission) {
+    val controller = remember(allowLensSwitch, permission, frameAnalysis) {
         GuidedCameraController(
             initialLens = CameraLens.entries[lensOrdinal],
             initialTimerSeconds = timerSaved,
             allowLensSwitch = allowLensSwitch,
             initialFlash = CameraFlashMode.entries[flashOrdinal],
+            frameAnalysisConfig = frameAnalysis,
         ).also { it.permission = permission }
     }
     LaunchedEffect(controller.lensState) { lensOrdinal = controller.lensState.ordinal }
@@ -483,6 +519,14 @@ fun rememberGuidedCameraController(
     // A câmera saiu do ar no meio da contagem: nada de foto atrasada quando ela voltar.
     val aoVivo = controller.state is GuidedCameraState.Live
     LaunchedEffect(aoVivo) { if (!aoVivo) controller.countdown = null }
+    // Análise por quadro: sinais somem fora do ar; o acelerômetro (ShakeDetector da lib) só liga
+    // com a câmera ao vivo e a análise pedida.
+    val analise = controller.analysis
+    LaunchedEffect(analise, aoVivo) { if (!aoVivo) analise?.clear() }
+    rememberShakeDetector(
+        enabled = aoVivo && analise != null && analise.config.useAccelerometer,
+        sensitivity = ShakeSensitivity.HIGH,
+    ) { analise?.markShake() }
     // Contagem: um passo por segundo; depois do 1, a foto.
     LaunchedEffect(controller.countdown) {
         val atual = controller.countdown ?: return@LaunchedEffect
@@ -515,6 +559,15 @@ fun GuidedCameraViewport(
     previewOverlay: @Composable BoxScope.() -> Unit = {},
 ) {
     val state = controller.state
+    // A moldura do guia vira a região da análise por quadro (brilho, sombra e "quanto o papel
+    // enche a moldura" são medidos contra ela).
+    val layoutDirection = LocalLayoutDirection.current
+    val analise = controller.analysis
+    SideEffect {
+        analise?.guide = guide?.let {
+            guideNormalizedRect(it.alignment, it.widthFraction, it.heightFraction, layoutDirection)
+        }
+    }
     Box(modifier.background(CameraChrome.background)) {
         if (controller.permissionStatus == PermissionStatus.GRANTED) {
             BoxWithConstraints(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -528,6 +581,7 @@ fun GuidedCameraViewport(
                             maxDimension = maxDimension,
                             jpegQuality = jpegQuality,
                             handle = controller.handle,
+                            analysis = controller.analysis,
                             onStatus = { controller.cameraStatus = it },
                         )
                     }

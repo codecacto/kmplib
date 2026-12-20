@@ -5,6 +5,31 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.402.0 — `kmplib-camera`: análise por quadro na câmera guiada (aditivo, desligado por padrão)
+
+Pedido do GotaScan (plano B da captura do papel hidrossensível): dicas ao vivo e disparo automático precisavam de
+sinais medidos em cada quadro, e o `GuidedCameraController` não expunha nada.
+
+- **`rememberGuidedCameraController(…, frameAnalysis: CameraFrameAnalysisConfig? = null)`** e
+  **`GuidedCameraController.frameSignals: StateFlow<CameraFrameSignals?>`** (+ `isFrameAnalysisEnabled`). `null`
+  (padrão) = a sessão de antes, nenhum quadro lido. A moldura do `CameraGuide` passado ao `GuidedCameraViewport` é a
+  região medida.
+  - **Android:** CameraX `ImageAnalysis` com `STRATEGY_KEEP_ONLY_LATEST`, YUV_420_888 ~640×480 4:3, executor próprio,
+    `ImageProxy` sempre fechado. Aparelho que recusa preview + foto + análise juntos sobe sem a análise (log).
+  - **iOS:** `AVCaptureVideoDataOutput` com `alwaysDiscardsLateVideoFrames`, YUV biplanar (faixa cheia; a de vídeo é
+    esticada para 0..255), fila serial própria; rotação pela orientação da conexão × interface.
+  - Só a luma é lida, girada em pé sem copiar o quadro, no máximo 1 a cada `minIntervalMillis` (100 ms).
+- **Sinais** (`camera.analysis.CameraFrameSignals`): `brightness`, `uniformity`/`shadow` (percentil 80 por célula
+  3×3), `sharpness` (variância do Laplaciano normalizada, escala fixa de 640 px) + `laplacianVariance`, `motion`,
+  `deviceShaking` (acelerômetro pelo `ShakeDetector`), `stableFrames`/`isStable`, `rectangle: FrameRectangle?`
+  (papel claro SEM ML: Otsu + fechamento + furos preenchidos + caixa orientada por momentos; `fill` contra a moldura,
+  `corners`, `angleDegrees`, `confidence`…), `region`, `frameWidth`/`frameHeight`, `timestampMillis`.
+- **Limiares configuráveis** em `CameraFrameAnalysisConfig` (intervalo, grade, nitidez, estabilidade, acelerômetro,
+  retângulo), com padrões. Os limiares de DECISÃO (o que é "pouca luz") ficam no app.
+- Puros e testados (`CameraFrameAnalyzerTest`, `GuidedFrameAnalysisTest`, buffers sintéticos): `CameraFrameAnalyzer`,
+  `LumaSource`/`RotatedLumaSource`/`LumaFrame`, `NormalizedRect`/`NormalizedPoint`.
+- Limite declarado: papel claro sobre fundo claro não separa (`rectangle = null`); sem giroscópio.
+
 ## 2.401.0 — `kmplib-platform`: arquivo (PDF) direto ao WhatsApp (aditivo)
 
 Pedido dos apps GotaScan e VazãoCerta: o botão "Enviar pelo WhatsApp" do laudo PDF abria a escolha de app do celular,

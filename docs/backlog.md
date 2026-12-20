@@ -3,6 +3,32 @@
 > Dono: lib-mobile. Itens para fazer a kmplib crescer. Priorizar o que serve a ≥2 apps.
 > Processo: skill `lib-evolution`. Detecção em massa: comando `/lib-audit`.
 
+### Registrado em 14/dez/2026 — origem: **VazãoCerta + GotaScan** (design de campo: sol, luva, uma mão; `VazaoCerta/docs/design/05-especificacao-e-integracao.md` §3 e `GotaScan/docs/design/05-especificacao-e-integracao.md` §3). 3 consumidores: os dois apps + módulos no CampoRaiz → proposta de módulo **`kmplib-campo`**
+
+- [ ] **`NumericKeypad`** — teclado numérico NA TELA (teclas 64–72 dp, vírgula/ponto pela região, apagar, toque longo apaga
+      tudo, `maxInteiros`/`casas`, `keepTextLocally`): o do sistema é pequeno e some atrás da luva. Prioridade alta.
+- [ ] **`AppButton` tamanho de campo** (`size = Field` 72 dp / `Primary` 88 dp, ícone 40 dp). Prioridade alta.
+- [ ] **`CountdownDial`** — contagem regressiva grande (número + anel, relógio monotônico, região viva a cada 5 s e nos 3
+      últimos, estados pronto/medindo/estourado, `rememberReduceMotion`). Prioridade média.
+- [ ] **`parseSpokenNumber(text, locale): Double?`** — "cento e setenta e cinco vírgula cinco" → 175,5 (pt-BR/en/es/pt-PT),
+      para a entrada por voz do `createSpeechRecognizer`. Prioridade média.
+- [ ] **`BarChart` com `referenceLine` e `bands`** + `BarChartEntry(color, icon, contentDescription)` (vazão por bico com a
+      vazão ideal e banda ±5/±10%). Hoje só o `LineChart(referenceBand)`. Prioridade média.
+- [ ] **`GroupedBarChart`/comparação em pares** (série A × B por categoria, com padrão listrado além da cor, rótulo de
+      diferença %). Prioridade média.
+- [ ] **`LineChart` com intervalo sombreado no eixo X** (`highlightRangeX`) — "faixa efetiva" do perfil de deposição.
+- [ ] **`DocumentDetectorCamera`** (camera) — detector de documento oficial (ML Kit Document Scanner no Android,
+      VisionKit no iOS) com correção de perspectiva, e **`QuadCropEditor`** (4 alças de 56 dp + lupa 2×) como plano B.
+      Prioridade alta (GotaScan).
+- [x] **`GuidedCamera`: análise por quadro** — FEITO na 2.402.0: `rememberGuidedCameraController(frameAnalysis =
+      CameraFrameAnalysisConfig())` + `controller.frameSignals: StateFlow<CameraFrameSignals?>` (brilho, sombra, nitidez,
+      movimento, estabilidade, acelerômetro pelo `ShakeDetector`, retângulo claro sem ML). O disparo automático e os
+      limiares de dica ficam no app (`DisparoAutomatico` do GotaScan). Fica aberto: inclinação por giroscópio (a lib não
+      tem sensor de orientação fina) e um `autoCaptureWhenStableMillis` na própria lib, se um 2º app pedir.
+- [ ] **`StatusBanner(level, title, detail)`** — veredito de cor cheia com contraste garantido. Prioridade baixa.
+- [ ] **`SoundEffectPlayer.tone(freqHz, ms)`** — tom gerado, sem WAV por plataforma. Prioridade baixa.
+- [ ] **Paleta de "Contraste reforçado"** no `AppTheme` (bordas 3 dp, tons médios removidos) para uso ao sol.
+
 ### Registrado em 12/dez/2026 — origem: **LocaSys** (assinatura do contrato por link; `LocaSys/docs/tarefas/2026-12-12-assinatura-do-contrato.md` T4)
 
 - [x] **ENTREGUE na 2.393.0:** `kmplib-docsigning` — lado da equipe da assinatura de documento pelo cliente por link
