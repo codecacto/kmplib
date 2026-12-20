@@ -208,6 +208,57 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
         }
     }
 
+    /**
+     * Arquivo direto ao WhatsApp (2.401.0) — documentação do WhatsApp, "Android: share to WhatsApp":
+     * `ACTION_SEND` + `EXTRA_STREAM` (FileProvider da lib) + `setPackage`. Sem WhatsApp, ou se abrir
+     * direto falhar, a folha de compartilhar comum com o mesmo arquivo e texto. Ver
+     * [ShareHandler.shareFileToWhatsApp].
+     */
+    override fun shareFileToWhatsApp(
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        text: String,
+        title: String,
+    ): WhatsAppFileShareResult {
+        val uri = try {
+            clearSharedFiles()
+            writeSharedFile(fileBytes, fileName)
+        } catch (e: Exception) {
+            AppLogger.e(TAG, "Erro ao preparar arquivo para o WhatsApp: ${e::class.simpleName}")
+            throw e
+        }
+        val extraText = whatsAppFileShareText(text)
+        fun baseIntent() = Intent(Intent.ACTION_SEND).apply {
+            type = mimeType.ifBlank { getMimeType(fileName) }
+            putExtra(Intent.EXTRA_STREAM, uri)
+            if (extraText != null) putExtra(Intent.EXTRA_TEXT, extraText)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val reason = when (val plan = planWhatsAppFileShare(platformAllowsDirect = true, ::isPackageInstalled)) {
+            is WhatsAppFileSharePlan.Direct -> try {
+                val host: Context = ShareHandlerHolder.currentActivity() ?: context
+                val intent = baseIntent().apply { setPackage(plan.packageName) }
+                if (host !is Activity) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                host.startActivity(intent)
+                return WhatsAppFileShareResult.OpenedWhatsApp(plan.packageName)
+            } catch (e: Exception) {
+                // ActivityNotFoundException (WhatsApp desatualizado sem o filtro do MIME) e afins:
+                // não falha calado — cai na folha comum.
+                AppLogger.w(TAG, "WhatsApp não abriu direto (${e::class.simpleName}); abrindo a folha")
+                WhatsAppShareSheetReason.DIRECT_OPEN_FAILED
+            }
+            is WhatsAppFileSharePlan.ShareSheet -> plan.reason
+        }
+        try {
+            launchChooser(baseIntent(), title)
+        } catch (e: Exception) {
+            AppLogger.e(TAG, "Erro ao compartilhar arquivo: ${e::class.simpleName}")
+            throw e
+        }
+        return WhatsAppFileShareResult.OpenedShareSheet(reason)
+    }
+
     private fun writeSharedFile(bytes: ByteArray, fileName: String): android.net.Uri {
         val dir = sharedFilesDir()
         if (!dir.exists()) dir.mkdirs()

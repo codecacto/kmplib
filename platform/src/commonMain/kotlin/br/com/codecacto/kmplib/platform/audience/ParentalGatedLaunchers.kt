@@ -3,6 +3,7 @@ package br.com.codecacto.kmplib.platform.audience
 import br.com.codecacto.kmplib.platform.ShareImageOptions
 import br.com.codecacto.kmplib.platform.ShareTarget
 import br.com.codecacto.kmplib.platform.ShareTargetResult
+import br.com.codecacto.kmplib.platform.WhatsAppFileShareResult
 
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.platform.FileOpenResult
@@ -63,6 +64,18 @@ internal class ParentalGatedShareHandler(private val delegate: ShareHandler) : S
             if (r != ShareTargetResult.Opened) AppLogger.w("ShareHandler", "Envio direto depois do portão de pais: $r")
         }
         return ShareTargetResult.Opened
+    }
+
+    override fun shareFileToWhatsApp(
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        text: String,
+        title: String,
+    ): WhatsAppFileShareResult {
+        if (!ParentalGate.isRequired) return delegate.shareFileToWhatsApp(fileBytes, fileName, mimeType, text, title)
+        gated { delegate.shareFileToWhatsApp(fileBytes, fileName, mimeType, text, title) }
+        return WhatsAppFileShareResult.DeferredByParentalGate
     }
 
     private fun gated(action: () -> Unit) {

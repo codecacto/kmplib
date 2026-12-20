@@ -109,6 +109,45 @@ class IosShareHandler : ShareHandler {
         }
     }
 
+    /**
+     * Arquivo "ao WhatsApp" no iOS (2.401.0) = a folha do sistema (`UIActivityViewController`) com o
+     * arquivo e o texto. **A Apple não permite mirar um app de terceiros com arquivo:** não há API
+     * pública para isso; o `whatsapp://send` leva só texto, e a UTI exclusiva do WhatsApp
+     * (`net.whatsapp.image`, usada em [ShareTarget.WHATSAPP]) existe só para imagem/vídeo — não para
+     * PDF. A folha É o caminho oficial; o WhatsApp aparece nela entre os destinos.
+     */
+    @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+    override fun shareFileToWhatsApp(
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        text: String,
+        title: String,
+    ): WhatsAppFileShareResult {
+        val plan = planWhatsAppFileShare(platformAllowsDirect = false) { false }
+        val reason = (plan as WhatsAppFileSharePlan.ShareSheet).reason
+        try {
+            clearSharedFiles()
+            val nsData = fileBytes.usePinned { pinned ->
+                NSData.create(bytes = pinned.addressOf(0), length = fileBytes.size.toULong())
+            }
+            val dir = sharedFilesDirectory()
+            ensureDirectory(dir)
+            val tempPath = "$dir/${sanitizeSharedFileName(fileName)}"
+            if (!nsData.writeToFile(tempPath, atomically = true)) {
+                throw IllegalStateException("não foi possível gravar o arquivo para compartilhar")
+            }
+            val items: List<Any> = listOfNotNull(whatsAppFileShareText(text), NSURL.fileURLWithPath(tempPath))
+            val activityController = UIActivityViewController(activityItems = items, applicationActivities = null)
+            activityController.completionWithItemsHandler = { _, _, _, _ -> deleteFile(tempPath) }
+            presentActivityController(activityController)
+        } catch (e: Exception) {
+            AppLogger.e(TAG, "Erro ao compartilhar arquivo: ${e::class.simpleName}")
+            throw e
+        }
+        return WhatsAppFileShareResult.OpenedShareSheet(reason)
+    }
+
     @OptIn(ExperimentalForeignApi::class)
     override fun clearSharedFiles(olderThanMillis: Long): Int {
         val dir = sharedFilesDirectory()

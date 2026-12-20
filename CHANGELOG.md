@@ -5,6 +5,26 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.401.0 — `kmplib-platform`: arquivo (PDF) direto ao WhatsApp (aditivo)
+
+Pedido dos apps GotaScan e VazãoCerta: o botão "Enviar pelo WhatsApp" do laudo PDF abria a escolha de app do celular,
+porque a lib só tinha `shareFile` (folha do sistema) e o envio direto (`shareImageTo`) era só de imagem.
+
+- **`ShareHandler.shareFileToWhatsApp(fileBytes, fileName, mimeType = "application/pdf", text = "", title = ""):
+  WhatsAppFileShareResult`** (corpo default na interface: dublê escrito à mão continua compilando).
+  - **Android:** `ACTION_SEND` + `EXTRA_STREAM` pelo FileProvider da lib (`cache/shared_files`), o MIME do arquivo,
+    `EXTRA_TEXT` opcional e `setPackage("com.whatsapp")` — ou `com.whatsapp.w4b` se só o Business estiver instalado
+    (o `<queries>` dos dois já vinha da 2.354.0). Sem WhatsApp, ou se abrir direto falhar, a **folha de compartilhar
+    comum** com o mesmo arquivo e texto — nunca falha calado.
+  - **iOS:** `UIActivityViewController` com o arquivo e o texto. A Apple não oferece API pública para entregar um
+    arquivo a um app de terceiros escolhido; `whatsapp://send` só leva texto e a UTI exclusiva do WhatsApp
+    (`net.whatsapp.image`/`.wai`) é documentada só para imagem/vídeo. A folha é o caminho oficial.
+  - Resultado: `OpenedWhatsApp(packageName)` · `OpenedShareSheet(reason: WhatsAppShareSheetReason)`
+    (`WHATSAPP_NOT_INSTALLED`, `PLATFORM_REQUIRES_SHARE_SHEET`, `DIRECT_OPEN_FAILED`, `HANDLER_WITHOUT_DIRECT_SHARE`) ·
+    `DeferredByParentalGate` (app infantil). Lança só se nem a folha abrir (contrato do `shareFile`).
+- Puras e testadas: `planWhatsAppFileShare(platformAllowsDirect, isInstalled)` → `WhatsAppFileSharePlan`,
+  `whatsAppFileShareText(text)`. O portão de pais repassa o método.
+
 ## 2.400.0 — `kmplib-fiscal`: emissão abre com os bens que o produto manda (aditivo)
 
 Par do `IssueInvoiceDialog initial.bensMoveis` da weblib 0.372.0: o produto (LocaSys, LocAki) abre a nota `990401`

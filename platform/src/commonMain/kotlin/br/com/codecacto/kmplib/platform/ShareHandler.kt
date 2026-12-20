@@ -122,6 +122,53 @@ interface ShareHandler {
         fileName: String,
         options: ShareImageOptions = ShareImageOptions(),
     ): ShareTargetResult = ShareTargetResult.NotAvailable
+
+    /**
+     * Envia um **arquivo** (o PDF do laudo, do recibo) **direto ao WhatsApp** — 2.401.0. O botão
+     * "Enviar pelo WhatsApp" chama isto, não o [shareFile] (que abre a escolha de app).
+     *
+     * - **Android:** `ACTION_SEND` com o arquivo (FileProvider da lib), [mimeType], [text] no
+     *   `EXTRA_TEXT` e `setPackage("com.whatsapp")` — ou `com.whatsapp.w4b` se só o Business estiver
+     *   instalado. O WhatsApp abre na escolha da conversa. Sem WhatsApp (ou se abrir direto falhar),
+     *   cai na **folha de compartilhar** comum com o mesmo arquivo e texto: nunca falha calado.
+     * - **iOS:** `UIActivityViewController` (folha do sistema) com o arquivo e o texto. A Apple não
+     *   permite entregar um arquivo a um app de terceiros escolhido; o `whatsapp://send` só leva texto
+     *   e a UTI exclusiva do WhatsApp existe só para imagem/vídeo. Detalhe em [WhatsAppFileShareResult].
+     *
+     * ```kotlin
+     * // num Composable
+     * val share = remember { getShareHandler() }
+     * AppButton(text = "Enviar pelo WhatsApp", onClick = {
+     *     scope.launch {
+     *         val pdf = gerarLaudoPdf()
+     *         try {
+     *             share.shareFileToWhatsApp(pdf, "laudo-vazao.pdf", text = "Segue o laudo.")
+     *         } catch (e: Exception) { mostrarErro() } // nem a folha do sistema abriu
+     *     }
+     * })
+     * ```
+     *
+     * O corpo default (`ShareHandler` escrito à mão, dublê) chama [shareFile] — sem o texto — e
+     * responde [WhatsAppShareSheetReason.HANDLER_WITHOUT_DIRECT_SHARE].
+     *
+     * @param fileBytes bytes do arquivo.
+     * @param fileName nome do arquivo (sanitizado; é o nome que o destinatário vê).
+     * @param mimeType tipo MIME; default `application/pdf`.
+     * @param text mensagem opcional que vai junto (em branco = nenhuma).
+     * @param title título da folha do sistema, quando ela abrir (Android).
+     * @return como o arquivo saiu ([WhatsAppFileShareResult]).
+     * @throws Exception só quando **nem** a folha do sistema pôde ser aberta (o mesmo contrato do [shareFile]).
+     */
+    fun shareFileToWhatsApp(
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String = "application/pdf",
+        text: String = "",
+        title: String = "",
+    ): WhatsAppFileShareResult {
+        shareFile(fileBytes, fileName, mimeType, title)
+        return WhatsAppFileShareResult.OpenedShareSheet(WhatsAppShareSheetReason.HANDLER_WITHOUT_DIRECT_SHARE)
+    }
 }
 
 /**
