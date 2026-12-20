@@ -351,7 +351,7 @@ private class GuidedCameraSessionIos(
         }
         if (formato != null) {
             val chave = CFBridgingRelease(CFRetain(kCVPixelBufferPixelFormatTypeKey))
-            saida.videoSettings = mapOf<Any?, Any?>(chave to NSNumber.numberWithUnsignedInt(formato))
+            saida.videoSettings = mapOf<Any?, Any?>(chave to NSNumber(unsignedInt = formato))
         }
         if (!session.canAddOutput(saida)) {
             AppLogger.w(TAG, "Sessão não aceitou a saída de análise por quadro; seguindo sem ela.")
