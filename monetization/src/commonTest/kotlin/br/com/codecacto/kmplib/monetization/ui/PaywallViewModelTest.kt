@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.ui.screens.paywall
 
+import br.com.codecacto.kmplib.core.time.MonotonicTimeSource
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertKind
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertReporter
 import br.com.codecacto.kmplib.monetization.entitlement.EntitlementProvider
@@ -208,6 +209,8 @@ class PaywallViewModelTest {
         trialPolicy: PaywallTrialPolicy = PaywallTrialPolicy(),
         identityGate: suspend () -> StoreIdentityStatus = { StoreIdentityStatus.UNMANAGED },
         guard: PurchaseGuard? = null,
+        /** `false` = tela própria que não desenha a pergunta. */
+        showsQuestion: Boolean = true,
     ) = PaywallViewModel(
         entitlementProvider = store,
         config = PaywallConfig(
@@ -224,7 +227,11 @@ class PaywallViewModelTest {
         loadMessages = { PaywallMessages() },
         identityGate = identityGate,
         purchaseGuard = guard,
-    )
+        clock = MonotonicTimeSource { tapMillis * 1_000_000L },
+    ).also { if (showsQuestion) it.questionHostEntered() }
+
+    /** O relógio entre um toque e outro. */
+    private var tapMillis = 1_000_000L
 
     private val PaywallViewModel.paywall get() = state.value.paywall
 
@@ -954,6 +961,188 @@ class PaywallViewModelTest {
         vm.buy()
         assertTrue(vm.paywall.asksPreviousPurchase)
         vm.answer(completed = false)
+        assertEquals(1, store.purchaseCount)
+    }
+
+    // ------------------------------------------------------------ tela que não desenha a pergunta
+
+    private val asked = PaywallMessages().previousPurchaseUnconfirmed
+
+    /** Tela própria, com a pergunta já em mensagem e a loja pronta para vender. */
+    private fun askedInMessage(store: FakeStore, guard: PurchaseGuard? = null): PaywallViewModel {
+        val vm = viewModel(store, guard = guard, showsQuestion = false)
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        if (guard == null) vm.buy()
+        assertEquals(asked, vm.paywall.error)
+        assertFalse(vm.paywall.asksPreviousPurchase, "ninguém desenharia")
+        assertFalse(vm.paywall.isPurchasing, "o botão fica solto")
+        store.purchaseResult = PurchaseOutcome.Ativado
+        return vm
+    }
+
+    private fun PaywallViewModel.buyAfter(millis: Long, plan: PurchasePackage = MENSAL) {
+        tapMillis += millis
+        onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(plan.packageId)))
+    }
+
+    @Test
+    fun `sem quem mostre a pergunta ela sai no erro, e o toque depois de 2 s vende uma vez`() {
+        for (wait in listOf(2_000L, 300_000L)) {
+            val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+            val vm = askedInMessage(store)
+            assertEquals(1, store.purchaseCount)
+            vm.buyAfter(wait)
+            assertEquals(2, store.purchaseCount, "espera=$wait")
+            assertTrue(vm.paywall.isPremium)
+            assertNull(vm.paywall.error)
+        }
+    }
+
+    @Test
+    fun `toques rapidos nunca confirmam, e esperar sempre resolve`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = askedInMessage(store)
+        // Cada toque cedo demais recomeça a contagem: 5 x 1,999 s não viram uma confirmação.
+        repeat(5) {
+            vm.buyAfter(1_999)
+            assertEquals(1, store.purchaseCount)
+            assertEquals(asked, vm.paywall.error)
+        }
+        vm.buyAfter(2_000)
+        assertEquals(2, store.purchaseCount)
+    }
+
+    @Test
+    fun `mais de 5 minutos depois pergunta de novo`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = askedInMessage(store)
+        vm.buyAfter(300_001)
+        assertEquals(1, store.purchaseCount)
+        assertEquals(asked, vm.paywall.error)
+        vm.buyAfter(2_000)
+        assertEquals(2, store.purchaseCount)
+    }
+
+    @Test
+    fun `outro plano, restaurar e voltar descartam a confirmacao`() {
+        val discards = listOf<Pair<String, (PaywallViewModel) -> Unit>>(
+            "outro plano" to { it.buyAfter(3_000, ANUAL) },
+            "restaurar" to { it.onAction(PaywallHostAction.Paywall(PaywallAction.Restore)) },
+            "voltar" to { it.onAction(PaywallHostAction.Paywall(PaywallAction.Back)) },
+        )
+        for ((name, discard) in discards) {
+            val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+            store.offerings = OfferingsOutcome.Disponivel(listOf(MENSAL, ANUAL))
+            val vm = askedInMessage(store)
+            discard(vm)
+            vm.buyAfter(3_000)
+            assertEquals(1, store.purchaseCount, name)
+            assertEquals(asked, vm.paywall.error, name)
+            vm.buyAfter(3_000)
+            assertEquals(2, store.purchaseCount, name)
+        }
+    }
+
+    @Test
+    fun `tela nova pergunta de novo`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        askedInMessage(store)
+        val reopened = viewModel(store, showsQuestion = false)
+        reopened.onAction(PaywallHostAction.Load)
+        reopened.buyAfter(3_000)
+        assertEquals(1, store.purchaseCount)
+        assertEquals(asked, reopened.paywall.error)
+    }
+
+    @Test
+    fun `dispensar a mensagem ou reler a oferta nao tira a saida da pessoa`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = askedInMessage(store)
+        vm.onAction(PaywallHostAction.Load) // ON_RESUME
+        assertEquals(asked, vm.paywall.error, "a releitura não apaga a pergunta")
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.DismissError))
+        assertNull(vm.paywall.error)
+        vm.onAction(PaywallHostAction.Load)
+        assertNull(vm.paywall.error, "dispensada, não volta sozinha")
+        vm.buyAfter(2_000)
+        assertEquals(2, store.purchaseCount)
+    }
+
+    @Test
+    fun `assinatura que aparece antes do segundo toque libera sem vender`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = askedInMessage(store)
+        store.chargeAtStore(viaFlow = false)
+        vm.buyAfter(3_000)
+        assertEquals(1, store.purchaseCount)
+        assertTrue(vm.paywall.isPremium)
+        assertNull(vm.paywall.error)
+    }
+
+    @Test
+    fun `registro que mudou pergunta de novo`() {
+        val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL, ANUAL)))
+        val bought = 1_800_000_000_000L
+        val now = bought + 10_000L
+        val old = PurchaseDoubt(MENSAL.packageId, PurchaseErrorCode.UNKNOWN, bought)
+        val guard = guardWithDoubt(store, { now }, old)
+        val vm = askedInMessage(store, guard)
+        runTest(dispatcher) {
+            assertTrue(guard.confirmUnpaid(old))
+            guard.purchase(ANUAL.packageId) { PurchaseOutcome.Falha("sdk", PurchaseErrorCode.NETWORK_ERROR) }
+        }
+        vm.buyAfter(3_000)
+        assertEquals(0, store.purchaseCount)
+        assertEquals(asked, vm.paywall.error)
+        vm.buyAfter(3_000)
+        assertEquals(1, store.purchaseCount)
+    }
+
+    @Test
+    fun `pendente ha menos de 72 h e recusado tambem sem quem mostre a pergunta`() {
+        for (code in listOf(PurchaseErrorCode.PAYMENT_PENDING, PurchaseErrorCode.PAID_WITHOUT_ACCESS)) {
+            val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)))
+            val bought = 1_800_000_000_000L
+            var now = bought + PurchaseGuard.WAIT_LIMIT_MS - 1
+            val guard = guardWithDoubt(store, { now }, PurchaseDoubt(MENSAL.packageId, code, bought))
+            val vm = viewModel(store, guard = guard, showsQuestion = false)
+            vm.onAction(PaywallHostAction.Load)
+            repeat(3) {
+                vm.buyAfter(3_000)
+                assertEquals(0, store.purchaseCount, "code=$code")
+                assertEquals(code.userMessage(PaywallMessages().purchaseErrors), vm.paywall.error)
+            }
+            now = bought + PurchaseGuard.WAIT_LIMIT_MS
+            vm.buyAfter(3_000)
+            assertEquals(asked, vm.paywall.error, "vencida a espera, pergunta")
+            assertEquals(0, store.purchaseCount)
+            vm.buyAfter(3_000)
+            assertEquals(1, store.purchaseCount)
+        }
+    }
+
+    @Test
+    fun `com quem mostre a pergunta, tocar de novo nao vale como resposta`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = viewModel(store)
+        vm.buy()
+        repeat(3) {
+            vm.buyAfter(3_000)
+            assertTrue(vm.paywall.asksPreviousPurchase)
+            assertNull(vm.paywall.error)
+        }
+        assertEquals(1, store.purchaseCount)
+
+        // Um dos dois saiu (troca de tela): ainda há quem mostre. Saiu o último: vira mensagem.
+        vm.questionHostEntered()
+        vm.questionHostLeft()
+        vm.buyAfter(3_000)
+        assertTrue(vm.paywall.asksPreviousPurchase)
+        vm.questionHostLeft()
+        vm.buyAfter(3_000)
+        assertFalse(vm.paywall.asksPreviousPurchase)
+        assertEquals(asked, vm.paywall.error)
         assertEquals(1, store.purchaseCount)
     }
 

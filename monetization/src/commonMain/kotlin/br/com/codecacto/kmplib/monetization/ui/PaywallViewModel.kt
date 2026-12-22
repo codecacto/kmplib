@@ -1,6 +1,9 @@
 package br.com.codecacto.kmplib.ui.screens.paywall
 
 import androidx.lifecycle.viewModelScope
+import br.com.codecacto.kmplib.core.time.MonotonicClock
+import br.com.codecacto.kmplib.core.time.MonotonicTimeSource
+import br.com.codecacto.kmplib.core.time.millisSince
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.monetization.MonetizationManager
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertKind
@@ -79,7 +82,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - **Compra em dúvida não vira segunda cobrança** (2.403.0): a regra inteira é a do [PurchaseGuard], a mesma
  *   peça que o paywall próprio usa. A orientação deriva da dúvida gravada: volta ao reabrir a tela e não some
  *   ao dispensar o cartão, comprar ou restaurar. Sem espera a cumprir, o toque em comprar pergunta "Você
- *   concluiu o pagamento anterior?" ([PaywallState.asksPreviousPurchase]); só o "não" vende.
+ *   concluiu o pagamento anterior?" ([PaywallState.asksPreviousPurchase]); só o "não" vende. Tela sem
+ *   [PreviousPurchaseQuestionHost] recebe a pergunta em [PaywallState.error]
+ *   ([PaywallMessages.previousPurchaseUnconfirmed]), e o "não" é tocar de novo no mesmo plano, de 2 s a 5 min
+ *   depois.
  * - **Nada fica travado**: toda leitura que segura os botões tem prazo, e qualquer saída (exceção
  *   inclusive) destrava. Só a folha de compra não tem prazo — a pessoa pode estar pagando.
  * - **Um toque = uma compra**: `isPurchasing` é ligado de forma síncrona antes do `launch`; o segundo
@@ -123,6 +129,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * @param platformStore a loja desta plataforma (2.316.0) — a troca de plano só existe dentro dela.
  *   Default: a do aparelho. Teste passa uma fixa.
  * @param purchaseGuard a trava contra a segunda cobrança; `null` = a do app ([PurchaseGuard.shared]).
+ * @param clock mede o intervalo entre a pergunta em mensagem e o toque que a responde. Teste passa um fixo.
  */
 class PaywallViewModel(
     private val entitlementProvider: EntitlementProvider,
@@ -132,6 +139,7 @@ class PaywallViewModel(
     private val identityGate: suspend () -> StoreIdentityStatus = { MonetizationManager.ensureIdentityForPurchase() },
     private val platformStore: () -> PurchaseStore = ::platformPurchaseStore,
     private val purchaseGuard: PurchaseGuard? = null,
+    private val clock: MonotonicTimeSource = MonotonicClock,
 ) : BaseViewModel<PaywallHostState, PaywallHostAction, PaywallHostEffect>(PaywallHostState()) {
 
     private var cachedMessages: PaywallMessages? = null
@@ -173,6 +181,21 @@ class PaywallViewModel(
     /** A pergunta na tela: o plano que a pessoa quis comprar e a dúvida que ela está vendo. */
     private data class Question(val packageId: String, val doubt: PurchaseDoubt)
     private var question: Question? = null
+
+    /** Quantos [PreviousPurchaseQuestionHost] estão na composição. Contador: na troca de tela, dois convivem. */
+    private var questionHosts = 0
+
+    /** A pergunta que saiu como mensagem, por não haver quem a mostrasse. */
+    private data class AskedInMessage(val packageId: String, val doubt: PurchaseDoubt, val atMillis: Long)
+    private var askedInMessage: AskedInMessage? = null
+
+    internal fun questionHostEntered() {
+        questionHosts++
+    }
+
+    internal fun questionHostLeft() {
+        questionHosts--
+    }
 
     private suspend fun messages(): PaywallMessages =
         cachedMessages ?: loadMessages().also { cachedMessages = it }
@@ -242,7 +265,7 @@ class PaywallViewModel(
                     val error = when {
                         storeTurn != turn -> paywall.error
                         paywall.plans.isEmpty() -> guidance(m) ?: PurchaseErrorCode.UNKNOWN.userMessage(m.purchaseErrors)
-                        else -> guidance(m)
+                        else -> guidance(m) ?: paywall.openQuestionMessage(m)
                     }
                     copy(isRefreshing = false, paywall = paywall.copy(isLoadingPlans = false, error = error))
                 }
@@ -332,9 +355,16 @@ class PaywallViewModel(
             pendingPurchasePlanId = waitingPlanId(premium),
             subscription = if (premium) read else null,
             grantedByCentral = premium && isGrantedByCentral(read),
-            error = guidance(m, premium) ?: offerError,
+            error = guidance(m, premium) ?: offerError ?: openQuestionMessage(m).takeIf { !premium },
         )
     }
+
+    /** A pergunta em mensagem que ainda está na tela e ainda aceita resposta: reler a oferta não a apaga. */
+    private fun PaywallState.openQuestionMessage(m: PaywallMessages): String? =
+        error?.takeIf { it == m.previousPurchaseUnconfirmed && (askedInMessage?.ageMillis() ?: Long.MAX_VALUE) <= RETAP_MAX_MS }
+
+    /** `null` = o aparelho reiniciou. */
+    private fun AskedInMessage.ageMillis(): Long? = clock.millisSince(atMillis)
 
     // ---------------------------------------------------------------- compra em dúvida (2.403.0)
 
@@ -364,7 +394,10 @@ class PaywallViewModel(
                     val confirmed = hadDoubt && s.doubt == null && s.isConfirmed
                     hadDoubt = s.doubt != null
                     // A dúvida acabou por outro caminho: não há mais o que perguntar.
-                    if (s.doubt == null) closeQuestion()
+                    if (s.doubt == null) {
+                        closeQuestion()
+                        dropQuestionMessage()
+                    }
                     followOtherScreen(s)
                     if (confirmed && !currentState.paywall.isPurchasing && !currentState.paywall.isPremium) {
                         // A loja respondeu tarde: a tela aberta vira "assinatura ativa" sozinha.
@@ -771,9 +804,13 @@ class PaywallViewModel(
             PaywallAction.Terms -> sendEffect(PaywallHostEffect.OpenUrl(config.termsUrl))
             PaywallAction.OpenDeveloper -> sendEffect(PaywallHostEffect.OpenDeveloper)
             PaywallAction.ManageSubscription -> sendEffect(PaywallHostEffect.OpenSubscriptionManagement)
-            PaywallAction.Back -> sendEffect(PaywallHostEffect.Close)
+            PaywallAction.Back -> {
+                askedInMessage = null
+                sendEffect(PaywallHostEffect.Close)
+            }
             PaywallAction.DismissError -> {
-                // A orientação de compra em espera não se dispensa.
+                // A orientação de compra em espera não se dispensa. A pergunta em mensagem sim, e o toque seguinte
+                // ainda a responde: há tela que dispensa o erro sozinha logo depois de mostrar.
                 val waiting = cachedMessages?.let { guidance(it) }
                 setState { copy(paywall = paywall.copy(error = waiting)) }
                 // Sem plano na tela (abriu sem rede), dispensar o aviso é tentar de novo.
@@ -843,6 +880,7 @@ class PaywallViewModel(
         if (currentState.paywall.isPurchasing) return
         // O card do plano ativo não compra (o botão já vem desligado; isto cobre a tela própria do app).
         if (currentState.paywall.plans.any { it.id == packageId && it.isCurrent }) return
+        val saidUnpaid = answeredByTap(packageId)
         closeQuestion()
         val reconcile = !hadAccessBeforePurchase
         val activeBefore = activeProductBeforePurchase()
@@ -859,7 +897,7 @@ class PaywallViewModel(
         }
         launchAtStore { turn ->
             if (!identityAllowsPurchase()) return@launchAtStore
-            if (guard.state.value.doubt != null && !mayBuyAgain(packageId)) return@launchAtStore
+            if (guard.state.value.doubt != null && !mayBuyAgain(packageId, saidUnpaid)) return@launchAtStore
             val kind = tierPurchaseFor(packageId)
             if (kind == TierPurchase.OtherStore) {
                 val m = messages()
@@ -903,20 +941,32 @@ class PaywallViewModel(
         }
     }
 
-    /** A compra anterior ficou em dúvida: confere a loja antes de abrir outra ([PurchaseGuard.check]). */
-    private suspend fun mayBuyAgain(packageId: String): Boolean {
+    /**
+     * A compra anterior ficou em dúvida: confere a loja antes de abrir outra ([PurchaseGuard.check]).
+     *
+     * @param saidUnpaid a dúvida que este toque respondeu ([answeredByTap]). Só vale depois de a loja, relida
+     *   agora, continuar sem a compra.
+     */
+    private suspend fun mayBuyAgain(packageId: String, saidUnpaid: PurchaseDoubt?): Boolean {
         when (guard.check(::readStore)) {
             PurchaseGuardCheck.ALLOWED -> return true
             PurchaseGuardCheck.ALREADY_ACTIVE -> finish(PurchaseOutcome.Ativado, PaymentAlertKind.CompraFalhou)
             PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> showWaiting()
             PurchaseGuardCheck.NO_ANSWER -> showWaiting { it.purchaseErrors.storeUnanswered }
-            PurchaseGuardCheck.CONFIRM_PREVIOUS -> askPreviousPurchase(packageId, guard.state.value.doubt)
+            PurchaseGuardCheck.CONFIRM_PREVIOUS -> {
+                if (saidUnpaid != null && guard.confirmUnpaid(saidUnpaid)) return true
+                askPreviousPurchase(packageId, guard.state.value.doubt)
+            }
         }
         return false
     }
 
     /** Solta os botões e pergunta. Nada é vendido até a pessoa dizer que não pagou. */
-    private fun askPreviousPurchase(packageId: String, doubt: PurchaseDoubt?) {
+    private suspend fun askPreviousPurchase(packageId: String, doubt: PurchaseDoubt?) {
+        if (doubt != null && questionHosts == 0) {
+            askInMessage(packageId, doubt)
+            return
+        }
         question = doubt?.let { Question(packageId, it) }
         setState {
             copy(
@@ -929,6 +979,40 @@ class PaywallViewModel(
                 ),
             )
         }
+    }
+
+    /** Ninguém na tela mostra a pergunta: ela sai pelo canal de erro, que toda tela já mostra. */
+    private suspend fun askInMessage(packageId: String, doubt: PurchaseDoubt) {
+        val text = messages().previousPurchaseUnconfirmed
+        setState {
+            copy(
+                paywall = paywall.copy(
+                    isPurchasing = false,
+                    purchasingPlanId = null,
+                    pendingPurchasePlanId = waitingPlanId(),
+                    error = text,
+                ),
+            )
+        }
+        askedInMessage = AskedInMessage(packageId, doubt, clock.elapsedMillis())
+    }
+
+    /**
+     * Este toque responde "não concluí" à pergunta em mensagem? Só no mesmo plano, e nem cedo demais (toque
+     * repetido, sem ler) nem tarde demais. Qualquer toque em comprar gasta a pergunta: o que não respondeu
+     * pergunta de novo, e a contagem recomeça.
+     */
+    private fun answeredByTap(packageId: String): PurchaseDoubt? {
+        val asked = askedInMessage ?: return null
+        askedInMessage = null
+        val age = asked.ageMillis() ?: return null
+        return asked.doubt.takeIf { asked.packageId == packageId && age in RETAP_MIN_MS..RETAP_MAX_MS }
+    }
+
+    private fun dropQuestionMessage() {
+        askedInMessage = null
+        val text = cachedMessages?.previousPurchaseUnconfirmed ?: return
+        if (currentState.paywall.error == text) setState { copy(paywall = paywall.copy(error = null)) }
     }
 
     private fun closeQuestion() {
@@ -972,6 +1056,8 @@ class PaywallViewModel(
     private fun restore() {
         observeGuard()
         if (currentState.paywall.isPurchasing) return
+        // Quem restaura está dizendo que talvez tenha pago.
+        askedInMessage = null
         val reconcile = !hadAccessBeforePurchase
         val waiting = cachedMessages?.let { guidance(it) }
         setState {
@@ -1154,6 +1240,10 @@ class PaywallViewModel(
     private companion object {
         const val TAG = "PaywallViewModel"
         const val MAX_DETAIL = 120
+
+        /** Entre a pergunta em mensagem e o toque que a responde. */
+        const val RETAP_MIN_MS = 2_000L
+        const val RETAP_MAX_MS = 5 * 60_000L
 
         /** Havia acesso antes da compra, mas a loja não disse de qual produto. */
         const val UNKNOWN_PRODUCT = "desconhecido"

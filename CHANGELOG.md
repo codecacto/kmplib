@@ -37,9 +37,12 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
     (`PurchaseGuard.confirmUnpaid`, só se a dúvida ainda for a que a pessoa viu e não houver folha aberta) e retoma o plano
     escolhido com todas as conferências; "Concluí" ou fechar mantém a dúvida e mostra a orientação. Restaurar sem
     resultado não libera. Já vem no `PaywallHost` e na `FamilyPremiumScreen`.
-    **Atenção, tela própria sobre o `PaywallViewModel`:** desenhe `PreviousPurchaseDialog` com
-    `PaywallState.asksPreviousPurchase` e responda com `PaywallHostAction.AnswerPreviousPurchase` (na `PaywallScreen`,
-    `onAnswerPreviousPurchase`). Sem isso, quem teve uma compra sem resposta e não pagou fica sem poder assinar.
+    Tela própria sobre o `PaywallViewModel` ganha o diálogo com uma linha: `PreviousPurchaseQuestionHost(viewModel)`.
+  - **Tela própria que não desenha a pergunta não trava a venda.** Sem `PreviousPurchaseQuestionHost` na composição, a
+    pergunta sai em `PaywallState.error` (`PaywallMessages.previousPurchaseUnconfirmed`, 4 idiomas). Tocar de novo em
+    assinar o mesmo plano, de 2 s a 5 min depois, vale como "não concluí": a loja é relida antes, e a dúvida precisa ser a
+    mesma. Toque antes de 2 s recomeça a contagem; outro plano, restaurar ou `Back` descartam. Pagamento em análise ou
+    pago sem acesso há menos de 72 h continua recusado.
   - `PurchaseGuardCheck.CONFIRM_PREVIOUS` e `PurchaseGuardState.asksToConfirm`, para o paywall próprio. `begin`/`purchase`
     recusam qualquer dúvida visível.
   - Loja sem resposta: o aviso (`PurchaseErrorTexts.storeUnanswered`, 4 idiomas) diz o que fazer a quem pagou e a quem

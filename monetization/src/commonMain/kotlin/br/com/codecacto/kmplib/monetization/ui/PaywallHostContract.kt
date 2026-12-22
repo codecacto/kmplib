@@ -7,6 +7,7 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_savings
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_unavailable
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_tier_change_other_store
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_tier_change_scheduled
+import br.com.codecacto.kmplib.generated.resources.kmplib_previous_purchase_unconfirmed
 import br.com.codecacto.kmplib.monetization.entitlement.EntitlementController
 import br.com.codecacto.kmplib.monetization.entitlement.PlansResult
 import br.com.codecacto.kmplib.monetization.entitlement.UsageSnapshot
@@ -246,6 +247,13 @@ data class PaywallMessages(
     /** Assinatura ativa feita na loja da OUTRA plataforma: a troca só existe na loja de origem (2.316.0). */
     val tierChangeOtherStore: String =
         "Sua assinatura foi feita em outra loja. Para trocar de plano, use o aparelho em que você assinou.",
+    /**
+     * A pergunta da compra anterior, em mensagem, para a tela sem [PreviousPurchaseQuestionHost] (2.403.0). Sai em
+     * [PaywallState.error]; tocar de novo no mesmo plano, de 2 s a 5 min depois, vale como "não concluí".
+     */
+    val previousPurchaseUnconfirmed: String =
+        "Você concluiu o pagamento anterior? A loja ainda não mostra essa compra. " +
+            "Se já pagou, não compre de novo: use \"Restaurar compras\". Se não concluiu o pagamento, toque em assinar de novo.",
 ) {
     /** "Economize 33%". O `%` vai no argumento: `%%` na string não desescapa igual no iOS. */
     fun savingsLabel(percent: Int): String = savingsTemplate.replace("%1\$s", "$percent%")
@@ -261,6 +269,7 @@ suspend fun loadPaywallMessages(): PaywallMessages {
             identityUnconfirmed = kmpGetString(Res.string.kmplib_paywall_identity_unconfirmed),
             tierChangeScheduled = kmpGetString(Res.string.kmplib_paywall_tier_change_scheduled),
             tierChangeOtherStore = kmpGetString(Res.string.kmplib_paywall_tier_change_other_store),
+            previousPurchaseUnconfirmed = kmpGetString(Res.string.kmplib_previous_purchase_unconfirmed),
         )
     } catch (e: CancellationException) {
         throw e

@@ -68,6 +68,7 @@ import br.com.codecacto.kmplib.ui.screens.paywall.PaywallPlan
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallState
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallTestTags
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallTexts
+import br.com.codecacto.kmplib.ui.screens.paywall.PreviousPurchaseQuestionHost
 import br.com.codecacto.kmplib.ui.screens.paywall.rememberPaywallTexts
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallViewModel
 import kotlinx.datetime.TimeZone
@@ -162,7 +163,7 @@ fun FamilyPremiumScreen(
             else PremiumOffer(state, appName, benefits, note, viewModel)
         }
     }
-    if (state.asksPreviousPurchase) PreviousPurchaseQuestion { viewModel.dispatch(PaywallHostAction.AnswerPreviousPurchase(it)) }
+    PreviousPurchaseQuestionHost(viewModel) { PreviousPurchaseQuestion(it) }
     if (state.isPurchasing && state.purchasingPlanId != null) FamilyProgressDialog(familiaString(Res.string.familia_opening_store), testTag = "premium-abrindo-loja")
 }
 

@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.monetization
 
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseErrorTexts
+import br.com.codecacto.kmplib.ui.screens.paywall.PaywallMessages
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallPlanLabels
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallTexts
 import java.io.File
@@ -55,6 +56,7 @@ class MonetizationPtResourceParityTest {
         assertEquals(d.previousPurchaseMessage, pt["kmplib_previous_purchase_message"])
         assertEquals(d.previousPurchaseNotPaid, pt["kmplib_previous_purchase_not_paid"])
         assertEquals(d.previousPurchasePaid, pt["kmplib_previous_purchase_paid"])
+        assertEquals(PaywallMessages().previousPurchaseUnconfirmed, pt["kmplib_previous_purchase_unconfirmed"])
     }
 
     @Test

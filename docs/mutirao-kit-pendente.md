@@ -119,9 +119,14 @@ existirem (registro gravado antes da 2.403.0), o estado continua `UNREADABLE`: c
   Pendente e pago sem acesso não liberam nenhum plano por 72 h, salvo a loja mostrar a assinatura. Resposta perdida, ou
   72 h vencidas: o toque em comprar pergunta "Você concluiu o pagamento anterior?", e só o "não" libera. O tempo e o
   "Restaurar" sem resultado não apagam a dúvida. **Compra avulsa e consumível ficam fora da trava.**
-- **Tela própria sobre o `PaywallViewModel`** (sem `PaywallHost` nem `FamilyPremiumScreen`): desenhe
-  `PreviousPurchaseDialog` com `state.asksPreviousPurchase` e responda `PaywallHostAction.AnswerPreviousPurchase`.
-  Obrigatório ao subir para a 2.403.0: sem a pergunta, quem não pagou não consegue assinar.
+- **Tela própria sobre o `PaywallViewModel`** (sem `PaywallHost` nem `FamilyPremiumScreen`): ponha
+  `PreviousPurchaseQuestionHost(viewModel)` na tela e a pergunta aparece em diálogo. Sem ele, a pergunta sai em
+  `state.error`, e tocar de novo em assinar o mesmo plano (de 2 s a 5 min depois) vale como "não concluí". Por isso a
+  tela própria **precisa** mostrar `state.error` com o botão de assinar disponível.
+  Conferido por leitura nos 10 apps nesse caso em 22/dez/2026: super8, super8-nova, Todos a Bordo, AppDoPersonal,
+  Combinado, MinhaBoleia, MinhaVistoria, PontoDeOuro, ProSolari e Vitalis. Todos mostram. Na **MinhaVistoria** o erro
+  fica no fim da rolagem e o botão no rodapé fixo: em tela baixa a mensagem pode ficar fora da vista. Ao tocar nela,
+  use o `PreviousPurchaseQuestionHost` ou suba o erro para junto do botão.
 - **Compra promovida da App Store:** mesma trava; com dúvida ou folha aberta, é descartada.
 - **Prazos:** 15 s em cada leitura e na identidade, 20 s para confirmar a compra, 60 s na restauração (contados depois do
   portão de pais), nenhum na folha de compra.

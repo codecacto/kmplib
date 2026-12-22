@@ -160,8 +160,9 @@ data class PaywallState(
     val grantedByCentral: Boolean = false,
     /**
      * Mostre a pergunta "Você concluiu o pagamento anterior?" (2.403.0). Só liga no toque em comprar, nunca ao
-     * carregar. O [PaywallHost] já a desenha; tela própria usa [PreviousPurchaseDialog] e responde com
-     * `PaywallHostAction.AnswerPreviousPurchase`. **Sem ela, quem não pagou fica sem poder comprar.**
+     * carregar. O [PaywallHost] já a desenha; tela própria sobre o [PaywallViewModel] põe
+     * [PreviousPurchaseQuestionHost]. Sem ele este campo não liga, e a pergunta sai em [error]
+     * ([PaywallMessages.previousPurchaseUnconfirmed]).
      */
     val asksPreviousPurchase: Boolean = false,
 )

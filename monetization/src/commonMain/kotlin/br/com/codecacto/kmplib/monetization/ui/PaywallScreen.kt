@@ -45,6 +45,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -53,6 +55,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -90,9 +93,9 @@ import br.com.codecacto.kmplib.platform.automation.TopBarTestTags
  *   liga em `PaywallHostAction.SelectTier`; `null` desenha os chips desligados.
  * @param onRetryPlans "Tentar de novo" quando não há plano na tela (2.403.0); `null` = sem o botão. O
  *   [PaywallHost] liga na releitura da oferta.
- * @param onAnswerPreviousPurchase resposta à pergunta de [PaywallState.asksPreviousPurchase] (2.403.0). Quem usa
- *   o [PaywallViewModel] sem o [PaywallHost] **precisa** ligá-la em `PaywallHostAction.AnswerPreviousPurchase`;
- *   `null` = a pergunta não é desenhada.
+ * @param onAnswerPreviousPurchase resposta à pergunta de [PaywallState.asksPreviousPurchase] (2.403.0), para quem
+ *   tem ViewModel próprio; `null` = a pergunta não é desenhada. Sobre o [PaywallViewModel], deixe `null` e use
+ *   [PreviousPurchaseQuestionHost].
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -273,8 +276,35 @@ fun PaywallContent(
 }
 
 /**
- * "Você concluiu o pagamento anterior?" (2.403.0), para a tela própria: desenhe enquanto
- * [PaywallState.asksPreviousPurchase], ou quando [PurchaseGuard.check] responder `CONFIRM_PREVIOUS`.
+ * Mostra a pergunta da compra anterior numa tela sobre o [PaywallViewModel] (2.403.0). Uma linha, em qualquer
+ * ponto da tela; o [PaywallHost] já a tem:
+ * ```kotlin
+ * PreviousPurchaseQuestionHost(viewModel)
+ * ```
+ * Enquanto está na composição, o ViewModel sabe que há quem pergunte e liga [PaywallState.asksPreviousPurchase].
+ * Sem ela, a pergunta sai em [PaywallState.error].
+ *
+ * @param question o diálogo; o default é o [PreviousPurchaseDialog]. Fechar sem responder = `onAnswer(true)`.
+ */
+@Composable
+fun PreviousPurchaseQuestionHost(
+    viewModel: PaywallViewModel,
+    question: @Composable (onAnswer: (completed: Boolean) -> Unit) -> Unit = { PreviousPurchaseDialog(onAnswer = it) },
+) {
+    DisposableEffect(viewModel) {
+        viewModel.questionHostEntered()
+        onDispose { viewModel.questionHostLeft() }
+    }
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    if (state.paywall.asksPreviousPurchase) {
+        question { viewModel.dispatch(PaywallHostAction.AnswerPreviousPurchase(it)) }
+    }
+}
+
+/**
+ * "Você concluiu o pagamento anterior?" (2.403.0), só o diálogo. Sobre o [PaywallViewModel], use
+ * [PreviousPurchaseQuestionHost]; com a trava direta, desenhe quando [PurchaseGuard.check] responder
+ * `CONFIRM_PREVIOUS`.
  *
  * @param onAnswer `false` = não concluiu; `true` = concluiu, ou fechou sem responder.
  */

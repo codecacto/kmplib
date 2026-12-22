@@ -252,6 +252,7 @@
     <string name="kmplib_previous_purchase_message">La tienda aún no muestra su última compra. Si completó el pago, no compre de nuevo.</string>
     <string name="kmplib_previous_purchase_not_paid">No completé el pago</string>
     <string name="kmplib_previous_purchase_paid">Completé el pago</string>
+    <string name="kmplib_previous_purchase_unconfirmed">¿Completó el pago anterior? La tienda aún no muestra esa compra. Si ya pagó, no compre de nuevo: use "Restaurar compras". Si no completó el pago, toque suscribirse de nuevo.</string>
     <!-- Leitor de PDF (pdf/viewer). %1$d de %2$d = página. -->
     <string name="kmplib_pdf_loading">Abriendo el documento…</string>
     <string name="kmplib_pdf_retry">Reintentar</string>
