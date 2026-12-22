@@ -36,20 +36,100 @@ sealed interface StoreSubscriptionAnswer {
     data object NoAnswer : StoreSubscriptionAnswer
 }
 
+/** Por que a leitura da loja não respondeu (2.405.0). */
+enum class StoreReadFailure {
+    /** O aparelho está sem conexão. */
+    NO_NETWORK,
+
+    /** A loja, ou a RevenueCat, respondeu com erro: é incidente, não a rede da pessoa. */
+    STORE_UNAVAILABLE,
+
+    /** Passou do prazo. Não se sabe se foi a rede ou a loja. */
+    TIMEOUT,
+
+    /** A loja respondeu, mas a conta mudou no meio: a resposta é de outra pessoa. */
+    ACCOUNT_CHANGED,
+}
+
+/**
+ * A resposta da loja com o motivo quando ela não veio (2.405.0).
+ *
+ * @property failure só com [StoreSubscriptionAnswer.NoAnswer]; `null` nele = o repositório não sabe dizer.
+ */
+data class StoreSubscriptionRead(
+    val answer: StoreSubscriptionAnswer,
+    val failure: StoreReadFailure? = null,
+)
+
+/** [StoreSubscriptionReader] que também diz por que a loja não respondeu (2.405.0). */
+interface DiagnosedStoreSubscriptionReader : StoreSubscriptionReader {
+    suspend fun readSubscriptionWithReason(): StoreSubscriptionRead
+
+    override suspend fun readSubscriptionFromStore(): SubscriptionInfo? =
+        when (val answer = readSubscriptionWithReason().answer) {
+            is StoreSubscriptionAnswer.Active -> answer.info
+            StoreSubscriptionAnswer.Inactive -> SubscriptionInfo(isActive = false)
+            StoreSubscriptionAnswer.NoAnswer -> null
+        }
+}
+
+/**
+ * Classifica uma leitura da RevenueCat.
+ *
+ * @param info o que veio; `null` = falhou com [error].
+ * @param applied `false` = a conta mudou enquanto a resposta vinha.
+ */
+internal fun storeReadOf(info: SubscriptionInfo?, error: PurchaseErrorCode?, applied: Boolean): StoreSubscriptionRead = when {
+    info == null -> StoreSubscriptionRead(
+        StoreSubscriptionAnswer.NoAnswer,
+        if (error == PurchaseErrorCode.NETWORK_ERROR) StoreReadFailure.NO_NETWORK else StoreReadFailure.STORE_UNAVAILABLE,
+    )
+    !applied -> StoreSubscriptionRead(StoreSubscriptionAnswer.NoAnswer, StoreReadFailure.ACCOUNT_CHANGED)
+    info.isActive -> StoreSubscriptionRead(StoreSubscriptionAnswer.Active(info))
+    else -> StoreSubscriptionRead(StoreSubscriptionAnswer.Inactive)
+}
+
 /**
  * Pergunta à loja, sem cache e com prazo de 15 s, separando "não há assinatura" de "não consegui ler"
  * (2.403.0), para quem usa o repositório direto. Repositório sem [StoreSubscriptionReader] nunca responde
  * [StoreSubscriptionAnswer.Inactive]: ele não tem como garantir.
  */
-suspend fun PurchaseRepository.checkSubscriptionAtStore(): StoreSubscriptionAnswer {
-    val info = rereadSubscription()
-    return when {
-        info == null -> StoreSubscriptionAnswer.NoAnswer
-        info.isActive -> StoreSubscriptionAnswer.Active(info)
-        this is StoreSubscriptionReader -> StoreSubscriptionAnswer.Inactive
-        else -> StoreSubscriptionAnswer.NoAnswer
-    }
+suspend fun PurchaseRepository.checkSubscriptionAtStore(): StoreSubscriptionAnswer = readSubscriptionAtStore().answer
+
+/** Como [checkSubscriptionAtStore], dizendo por que a loja não respondeu (2.405.0). */
+suspend fun PurchaseRepository.readSubscriptionAtStore(): StoreSubscriptionRead {
+    val repo = this
+    return withTimeoutOrNull(StoreDeadlines.READ_MS) {
+        try {
+            if (repo is DiagnosedStoreSubscriptionReader) {
+                repo.readSubscriptionWithReason()
+            } else {
+                val info = repo.readUncached()
+                StoreSubscriptionRead(
+                    when {
+                        info == null -> StoreSubscriptionAnswer.NoAnswer
+                        info.isActive -> StoreSubscriptionAnswer.Active(info)
+                        repo is StoreSubscriptionReader -> StoreSubscriptionAnswer.Inactive
+                        else -> StoreSubscriptionAnswer.NoAnswer
+                    },
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLogger.w("StoreSubscriptionReader", "releitura da assinatura falhou (${e::class.simpleName})")
+            StoreSubscriptionRead(StoreSubscriptionAnswer.NoAnswer)
+        }
+    } ?: StoreSubscriptionRead(StoreSubscriptionAnswer.NoAnswer, StoreReadFailure.TIMEOUT)
 }
+
+private suspend fun PurchaseRepository.readUncached(): SubscriptionInfo? =
+    if (this is StoreSubscriptionReader) {
+        readSubscriptionFromStore()
+    } else {
+        refreshSubscriptionState()
+        getSubscriptionInfo()
+    }
 
 /** Prazos das conversas com a loja que seguram os botões. A folha de compra não tem prazo. */
 internal object StoreDeadlines {
@@ -75,12 +155,7 @@ internal suspend fun PurchaseRepository.rereadSubscription(): SubscriptionInfo? 
     val repo = this
     return withTimeoutOrNull(StoreDeadlines.READ_MS) {
         try {
-            if (repo is StoreSubscriptionReader) {
-                repo.readSubscriptionFromStore()
-            } else {
-                repo.refreshSubscriptionState()
-                repo.getSubscriptionInfo()
-            }
+            repo.readUncached()
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

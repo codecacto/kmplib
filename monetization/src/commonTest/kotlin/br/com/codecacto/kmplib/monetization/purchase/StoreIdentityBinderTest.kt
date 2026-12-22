@@ -84,6 +84,26 @@ class StoreIdentityBinderTest {
     private val sink = AlertSink()
     private val alerts = PaymentAlertReporter(sink, projeto = "teste", umaVezPorSessao = false)
 
+    // ------------------------------------------------------------------ conferência sem compra (2.405.0)
+
+    @Test
+    fun `conferencia sem compra nao alerta compra recusada e nao chama a loja sem precisar`() = runTest {
+        val store = RecordingStore(appUserId = "u1")
+        val binder = StoreIdentityBinder(store)
+        assertEquals(StoreIdentityStatus.UNMANAGED, binder.ensureQuietly())
+        binder.bind(flowOf("u1"), alerts)
+        assertEquals(StoreIdentityStatus.BOUND, binder.ensureQuietly())
+        assertTrue(store.calls.isEmpty())
+
+        store.identifyFailure = PurchaseIdentityError.STORE
+        binder.sync("u2")
+        val antes = store.calls.size
+        assertEquals(StoreIdentityStatus.MISMATCH, binder.currentStatus())
+        assertEquals(antes, store.calls.size, "o estado de agora nunca chama a loja")
+        assertEquals(StoreIdentityStatus.MISMATCH, binder.ensureQuietly())
+        assertTrue(sink.types.none { it == "compra_sem_identidade" })
+    }
+
     // ------------------------------------------------------------------ segue a sessão
 
     @Test

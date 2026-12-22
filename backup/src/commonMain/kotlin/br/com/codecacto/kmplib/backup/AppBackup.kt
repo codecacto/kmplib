@@ -43,9 +43,12 @@ object BackupArchive {
     const val ATTACHMENTS_DIR = "anexos/"
     const val FORMAT_VERSION = 1
 
+    /** Quantos anexos cabem numa cópia (2.405.0): o limite de arquivos, menos o manifesto e os dados. */
+    const val MAX_ATTACHMENTS: Int = ZipStore.MAX_ENTRIES - 2
+
     internal val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
-    /** Os bytes do arquivo. */
+    /** Os bytes do arquivo. Lança [BackupTooManyFilesException] acima de [MAX_ATTACHMENTS] anexos. */
     fun write(content: BackupContent): ByteArray {
         val entries = buildList {
             add(MANIFEST to json.encodeToString(BackupManifest.serializer(), content.manifest).encodeToByteArray())
@@ -140,7 +143,10 @@ class AppBackupManager(
     private val clock: Clock = Clock.System,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) {
-    /** Gera a cópia de agora. */
+    /**
+     * Gera a cópia de agora. Com mais de [BackupArchive.MAX_ATTACHMENTS] anexos lança
+     * [BackupTooManyFilesException], sem gerar nada: divida os anexos em mais de uma cópia (2.405.0).
+     */
     suspend fun create(): BackupFile {
         val now = clock.now()
         val manifest = BackupManifest(source.appSlug, source.schemaVersion, now.toString(), source.appVersion)

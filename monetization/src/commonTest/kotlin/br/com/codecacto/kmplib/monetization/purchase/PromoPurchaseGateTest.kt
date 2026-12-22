@@ -30,11 +30,14 @@ class PromoPurchaseGateTest {
     private var started = 0
     private var outcome: PurchaseOutcome = PurchaseOutcome.Ativado
 
-    private suspend fun promo(isSubscription: Boolean = true, active: String? = null) =
-        guardPromoPurchase(guard, "anual", isSubscription, { active }) {
+    /** @param active o produto ativo. 2.405.0: vem da leitura feita antes da folha, e não de um parâmetro à parte. */
+    private suspend fun promo(isSubscription: Boolean = true, active: String? = null): PurchaseOutcome? {
+        if (active != null) answer = StoreSubscriptionAnswer.Active(SubscriptionInfo(isActive = true, productId = active))
+        return guardPromoPurchase(guard, "anual", isSubscription) {
             started++
             outcome
         }
+    }
 
     @BeforeTest
     fun setUp() = clean()
@@ -68,7 +71,7 @@ class PromoPurchaseGateTest {
                 memory.save(PurchaseDoubt("mensal", code, 1_800_000_000_000L))
                 answer = a
                 val reopened = PurchaseGuard(memory, { answer }, { 1_800_000_000_000L })
-                assertNull(guardPromoPurchase(reopened, "anual", true, { null }) { error("não devia abrir") }, "$code $a")
+                assertNull(guardPromoPurchase(reopened, "anual", true) { error("não devia abrir") }, "$code $a")
                 assertEquals("mensal", memory.load()?.productId)
             }
         }
@@ -156,5 +159,33 @@ class PromoPurchaseGateTest {
         assertNull(purchase.await())
         assertEquals(0, started)
         assertEquals("mensal", memory.load()?.productId)
+    }
+
+    @Test
+    fun assinaturaAtivaNoMesmoProdutoDescarta() = runTest {
+        assertNull(promo(active = "ANUAL:base"))
+        assertEquals(0, started)
+        assertNull(memory.load())
+    }
+
+    @Test
+    fun assinaturaDeOutraLojaOuDeProdutoDesconhecidoDescarta() = runTest {
+        val outraLoja = PurchaseStore.entries.first { it != platformPurchaseStore() }
+        for (info in listOf(
+            SubscriptionInfo(isActive = true, productId = "mensal", store = outraLoja),
+            SubscriptionInfo(isActive = true, productId = null),
+        )) {
+            answer = StoreSubscriptionAnswer.Active(info)
+            assertNull(promo())
+        }
+        assertEquals(0, started, "seria uma segunda assinatura")
+    }
+
+    @Test
+    fun lojaSemRespostaDescartaSemDeixarDuvida() = runTest {
+        answer = StoreSubscriptionAnswer.NoAnswer
+        assertNull(promo())
+        assertEquals(0, started)
+        assertNull(memory.load())
     }
 }

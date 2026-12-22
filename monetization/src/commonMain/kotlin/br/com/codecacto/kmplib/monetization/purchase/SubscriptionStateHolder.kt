@@ -27,8 +27,11 @@ import kotlinx.coroutines.flow.update
  * operação atômica, então uma troca de identidade em outra thread não entra no meio.
  */
 internal class SubscriptionStateHolder(
-    /** Toda leitura ATIVA aplicada (abertura, releitura, compra, aviso do SDK) passa por aqui (2.403.0). */
-    private val onActive: (SubscriptionInfo) -> Unit = {},
+    /**
+     * Toda leitura ATIVA aplicada (abertura, releitura, compra, aviso do SDK) passa por aqui (2.403.0), com a
+     * conta na loja a que pertence (2.405.0).
+     */
+    private val onActive: (info: SubscriptionInfo, account: String?) -> Unit = { _, _ -> },
 ) {
 
     internal data class Snapshot(
@@ -73,7 +76,7 @@ internal class SubscriptionStateHolder(
                 account = account ?: current.account,
             )
         }
-        if (applied) notifyActive(info)
+        if (applied) notifyActive(info, account)
         return applied
     }
 
@@ -87,7 +90,7 @@ internal class SubscriptionStateHolder(
                 account = account,
             )
         }
-        notifyActive(info)
+        notifyActive(info, account)
     }
 
     /** Marca o início de uma leitura; devolva o token a [completeRead]. */
@@ -117,12 +120,12 @@ internal class SubscriptionStateHolder(
                 }
             }
         }
-        if (applied && info != null) notifyActive(info)
+        if (applied && info != null) notifyActive(info, account)
         return applied
     }
 
-    private fun notifyActive(info: SubscriptionInfo) {
-        if (info.isActive) onActive(info)
+    private fun notifyActive(info: SubscriptionInfo, account: String?) {
+        if (info.isActive) onActive(info, account)
     }
 }
 

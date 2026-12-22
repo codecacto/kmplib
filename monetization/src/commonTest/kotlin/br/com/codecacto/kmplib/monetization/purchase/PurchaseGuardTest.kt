@@ -281,6 +281,130 @@ class PurchaseGuardTest {
         assertNotNull(anonymous.state.value.guidance)
     }
 
+    // ------------------------------------------------------------ duas contas no mesmo aparelho (2.405.0)
+
+    private var logged: String? = "conta-a"
+
+    /** O app aberto de novo com [logged]: só o que está no aparelho sobrevive. */
+    private fun TestScope.reopen() = guardWith(backgroundScope) { logged }
+
+    @Test
+    fun `compra ativada de uma conta nao apaga a duvida da outra nem com o app reaberto`() = runTest {
+        val guard = reopen()
+        guard.purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
+        logged = "conta-b"
+        assertEquals<PurchaseOutcome?>(PurchaseOutcome.Ativado, guard.purchase("anual") { PurchaseOutcome.Ativado })
+        assertTrue(guard.state.value.isConfirmed)
+
+        logged = "conta-a"
+        assertEquals(PurchaseGuardCheck.WAIT, guard.check())
+        assertEquals(PurchaseGuardCheck.WAIT, reopen().check(), "app reaberto")
+        assertFalse(guard.state.value.isConfirmed, "a compra confirmada é da outra conta")
+    }
+
+    @Test
+    fun `cada conta guarda a propria duvida e as duas voltam com o app reaberto`() = runTest {
+        reopen().purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
+        logged = "conta-b"
+        reopen().purchase("anual") { lost(PurchaseErrorCode.NETWORK_ERROR) }
+        for ((conta, plano) in listOf("conta-a" to "m", "conta-b" to "anual")) {
+            logged = conta
+            val guard = reopen()
+            guard.restore()
+            assertEquals(plano, guard.state.value.doubt?.productId, conta)
+        }
+        assertEquals(PurchaseGuardCheck.CONFIRM_PREVIOUS, reopen().check())
+    }
+
+    @Test
+    fun `assinatura da conta que entrou nao confirma a compra em duvida de quem saiu`() = runTest {
+        reopen().purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
+        logged = "conta-b"
+        answer = StoreSubscriptionAnswer.Active(active)
+        val guard = reopen()
+        guard.restore()
+        guard.onSubscriptionRead(active)
+        runCurrent()
+        assertEquals(PurchaseGuardCheck.ALLOWED, guard.check(), "a dúvida não é desta conta")
+        assertFalse(guard.state.value.isConfirmed)
+
+        logged = "conta-a"
+        answer = StoreSubscriptionAnswer.Inactive
+        assertEquals(PurchaseGuardCheck.WAIT, reopen().check())
+        answer = StoreSubscriptionAnswer.Active(active)
+        assertEquals(PurchaseGuardCheck.ALREADY_ACTIVE, reopen().check())
+        assertNull(saved())
+    }
+
+    @Test
+    fun `conta trocada enquanto a loja responde nao confirma nem apaga`() = runTest {
+        val guard = reopen()
+        guard.purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
+        val result = guard.check {
+            logged = "conta-b"
+            StoreSubscriptionAnswer.Active(active)
+        }
+        assertEquals(PurchaseGuardCheck.NO_ANSWER, result)
+        logged = "conta-a"
+        assertEquals(PurchaseGuardCheck.WAIT, guard.check())
+        assertNotNull(saved())
+    }
+
+    @Test
+    fun `conta trocada antes de a folha abrir nao vende`() = runTest {
+        val trocaAoGravar = object : PurchaseDoubtMemory {
+            override suspend fun load(): PurchaseDoubt? = null
+            override suspend fun save(doubt: PurchaseDoubt) { logged = "conta-b" }
+            override suspend fun clear() = Unit
+        }
+        val guard = PurchaseGuard(trocaAoGravar, { answer }, { now }, { logged }, { null }, backgroundScope)
+        assertNull(guard.purchase("m") { error("a cobrança iria para a conta errada") })
+        logged = "conta-a"
+        assertEquals(PurchaseGuardCheck.ALLOWED, guard.check(), "nada foi à loja")
+    }
+
+    @Test
+    fun `compra feita sem conta passa a ser da primeira que entra`() = runTest {
+        logged = PurchaseIdentity.ANONYMOUS_ID_PREFIX + "x"
+        reopen().purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
+        logged = "conta-a"
+        reopen().restore()
+        logged = "conta-b"
+        val outra = reopen()
+        outra.restore()
+        assertNull(outra.state.value.doubt)
+        outra.onSubscriptionRead(active)
+        runCurrent()
+        logged = "conta-a"
+        assertEquals(PurchaseGuardCheck.WAIT, reopen().check())
+    }
+
+    @Test
+    fun `duvida gravada por versao anterior sem conta continua valendo`() = runTest {
+        val antigo = """{"product":"m","code":"PAYMENT_PENDING","at":$now}"""
+        prefs.setString(PurchaseGuard.STORAGE_KEY, antigo)
+        val guard = reopen()
+        assertEquals(PurchaseGuardCheck.WAIT, guard.check())
+        guard.onSubscriptionRead(active)
+        runCurrent()
+        assertNull(saved())
+        assertEquals(PurchaseGuardCheck.ALLOWED, guard.check())
+    }
+
+    @Test
+    fun `plano antigo ativo com a folha da troca aberta nao apaga a marca`() = runTest {
+        val guard = reopen()
+        val sheet = CompletableDeferred<PurchaseOutcome>()
+        launch { guard.purchase("anual", "premium_anual_teste", "premium_mensal_teste", true) { sheet.await() } }
+        runCurrent()
+        guard.onSubscriptionRead(active)
+        runCurrent()
+        assertEquals("anual", saved()?.productId, "fechado agora, o app tem de lembrar")
+        sheet.complete(lost(PurchaseErrorCode.NETWORK_ERROR))
+        runCurrent()
+        assertNotNull(guard.state.value.doubt)
+    }
+
     @Test
     fun `apagar os dados do app nao apaga a duvida`() = runTest {
         val guard = open()

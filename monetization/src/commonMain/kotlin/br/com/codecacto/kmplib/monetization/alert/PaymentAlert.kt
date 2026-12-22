@@ -136,6 +136,17 @@ enum class PaymentAlertKind(
     ),
 
     /**
+     * **A loja não respondeu (2.405.0).** A leitura da assinatura falhou com erro da loja ou da RevenueCat,
+     * antes de uma compra (que então não abre), depois dela ou na abertura. Falta de rede, demora e troca de
+     * conta **não** entram. O detalhe diz só o momento.
+     */
+    LojaSemResposta(
+        slug = "loja_sem_resposta",
+        titulo = "PAGAMENTO: a loja não respondeu à leitura da assinatura",
+        nivel = CrashLevel.Warning,
+    ),
+
+    /**
      * **Teste grátis fora da regra (2.357.0).** O produto declara que NÃO tem trial
      * (`PaywallTrialPolicy.NoTrial`), mas a loja trouxe oferta introdutória grátis em algum pacote —
      * produto mal configurado no console (App Store Connect / Play). O paywall continua vendendo e

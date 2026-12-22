@@ -5,6 +5,52 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.405.0 — a compra confere a loja antes de vender, e a dúvida é da conta que comprou (não publicada)
+
+> O `VERSION_NAME` sobe na publicação.
+>
+> PROVA_AQUI
+
+Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja a mais por compra.
+
+- **monetization, loja relida antes de toda compra:** o `PaywallViewModel` só relia a loja quando havia compra em dúvida;
+  quem assinou em outro aparelho com a tela aberta podia pagar de novo. Agora relê sempre, sem cache, e decide por essa
+  leitura: assinatura ativa não compra e aparece ativa; loja sem resposta não vende, diz por quê (sem conexão, loja fora
+  do ar, conta trocada), não deixa compra em dúvida, e o toque seguinte confere de novo. Assinatura reembolsada ou
+  encerrada com a tela aberta vira compra normal. Sem `config.tiers`, quem já assina não abre uma segunda assinatura em
+  outro plano. A conta é conferida de novo depois da leitura (`identityGate` roda duas vezes por compra).
+  - Paywall próprio: troque `guard.check()` por **`guard.checkBeforeBuying()`** no toque em "Assinar". `check()` continua
+    igual e só vai à loja com compra em dúvida. Com troca de plano, veja o KDoc.
+  - A compra promovida da App Store passa pela mesma leitura.
+- **monetization, a dúvida é da conta que comprou:** `PurchaseDoubt.accountId` (o id interno da conta na loja, só no
+  aparelho). Só a leitura feita por essa conta a confirma, inclusive depois de reabrir o app; a compra de outra conta não
+  a apaga; cada conta guarda a sua. Compra anônima passa a ser da primeira conta que entra. Dúvida gravada por versão
+  anterior, sem conta, continua valendo para todas.
+- **monetization, troca de conta no meio:** mudou antes de a folha abrir (portão de pais ou leitura lenta), a compra não
+  abre; mudou com ela aberta, o resultado da compra ou da restauração não aparece para quem entrou. Confirmação que chega
+  depois, na abertura ou com a tela aberta, só libera com a loja na conta logada.
+- **monetization, por que a loja não respondeu:** `readSubscriptionAtStore()` devolve `StoreSubscriptionRead` com o
+  `StoreReadFailure` (`NO_NETWORK`, `STORE_UNAVAILABLE`, `TIMEOUT`, `ACCOUNT_CHANGED`); repositório próprio pode dizer o
+  motivo com `DiagnosedStoreSubscriptionReader`. `checkSubscriptionAtStore()` e `StoreSubscriptionReader` não mudam.
+- **monetization, alerta novo:** `PaymentAlertKind.LojaSemResposta` (`loja_sem_resposta`, aviso), só quando a loja responde
+  com erro; sem rede, demora e troca de conta não alertam. **Atenção:** `when` exaustivo sobre `PaymentAlertKind` precisa
+  do ramo novo.
+- **testing:** `FakePurchaseRepository.lojaSemResposta` simula a loja muda; o dublê responde à leitura feita antes de vender.
+- **backup:** a cópia com mais de 10.000 arquivos era gravada e nunca mais abria. Agora `AppBackupManager.create()` e
+  `BackupArchive.write()` lançam `BackupTooManyFilesException`, sem gravar; divida em cópias de até
+  `BackupArchive.MAX_ATTACHMENTS` anexos.
+
+**O que cada app remove ao adotar** (até lá funciona, e só lê a loja duas vezes):
+
+- **Backhand** e **Todos a Bordo**: a classe `LojaRelidaAntesDeComprar` e o uso dela (no Backhand, em
+  `AssinaturaConfig.kt`; no Todos a Bordo, em `PremiumViewModel.kt`, onde o `ContandoAssinaturas` fica).
+- **MinhaAgenda**, **ControleDeValidade** e **Acervo**: em `ServerEntitlementProvider`, a releitura antes de comprar e o
+  `INELIGIBLE` dela; em `PaywallOffer.kt`, `comLojaNaoConferida()`.
+- **MinhaDespensa**: em `IdentidadeNaLoja.kt`, o `seNaoAssina`; em `PaywallContract.kt`, o texto trocado de `ineligible`.
+  A porta do dono da família fica.
+- Nos quatro últimos, a conferência de conta que sair do provider tem de estar no `identityGate`.
+- Teste de app que comprava com `FakePurchaseRepository` já ativo, sem degraus, passa a ver a assinatura em vez da compra.
+
 ## 2.404.0 — fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
 
 > O `VERSION_NAME` sobe na publicação. Conferência de segurança: conforme na 2ª rodada (22/12).

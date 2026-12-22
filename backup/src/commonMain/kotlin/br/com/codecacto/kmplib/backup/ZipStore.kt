@@ -15,9 +15,11 @@ internal object ZipStore {
     private const val CENTRAL_SIG = 0x02014b50
     private const val END_SIG = 0x06054b50
     private const val UTF8_FLAG = 0x0800
-    private const val MAX_ENTRIES = 10_000
+    /** O mesmo para gravar e para ler: acima disso a cópia seria gravada e nunca mais abriria. */
+    const val MAX_ENTRIES = 10_000
 
     fun write(entries: List<Pair<String, ByteArray>>): ByteArray {
+        if (entries.size > MAX_ENTRIES) throw BackupTooManyFilesException(entries.size, MAX_ENTRIES)
         val out = Bytes()
         val central = Bytes()
         entries.forEach { (name, data) ->
@@ -138,3 +140,12 @@ internal object ZipStore {
 
 /** O arquivo não é uma cópia legível (corrompido, truncado ou de outro formato). */
 class BackupFormatException(message: String) : Exception(message)
+
+/**
+ * A cópia teria arquivos demais para ser aberta depois, e por isso não foi gravada (2.405.0). O app divide os
+ * anexos em mais de uma cópia, até [BackupArchive.MAX_ATTACHMENTS] em cada.
+ *
+ * @property entries quantos arquivos a cópia teria, com o manifesto e os dados.
+ */
+class BackupTooManyFilesException(val entries: Int, val limit: Int) :
+    Exception("cópia com $entries arquivos; o máximo é $limit")

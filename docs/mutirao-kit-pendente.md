@@ -36,16 +36,24 @@ defeito: corrige numa versão nova. Este arquivo sai quando a lista fechar.
 
 ### 2.405.0: compra (`PaywallViewModel`, `PurchaseGuard`), os cinco juntos
 
-- [ ] Reler a loja sem cache antes de **toda** compra: ativa não compra e aparece ativa; sem resposta não vende, com motivo
+- [x] Reler a loja sem cache antes de **toda** compra: ativa não compra e aparece ativa; sem resposta não vende, com motivo
       próprio, sem deixar compra em dúvida. Retira o contorno de Backhand, Todos a Bordo, MinhaAgenda, MinhaDespensa,
       ControleDeValidade e Acervo.
-- [ ] Dúvida encerrada na abertura ou por confirmação tardia (`refreshAccess`, `observeGuard`): passar antes pelo
+- [x] Dúvida encerrada na abertura ou por confirmação tardia (`refreshAccess`, `observeGuard`): passar antes pelo
       `identityGate`. A loja pode estar com a conta de quem usou antes.
-- [ ] Releitura sem resposta: evento próprio no `PaymentAlertReporter`, sem dado pessoal, separado de falta de rede. Pede
+- [x] Releitura sem resposta: evento próprio no `PaymentAlertReporter`, sem dado pessoal, separado de falta de rede. Pede
       que a leitura da loja diga o motivo; hoje ela devolve só `null`.
-- [ ] `PurchaseGuard.end`: `Ativado` não apaga a dúvida de outra conta, e a anterior volta quando nada foi à loja.
-- [ ] Dúvida gravada sem a conta: reaberto o app com outra conta já assinante, ela é confirmada como compra dessa conta.
+- [x] `PurchaseGuard.end`: `Ativado` não apaga a dúvida de outra conta, e a anterior volta quando nada foi à loja.
+- [x] Dúvida gravada sem a conta: reaberto o app com outra conta já assinante, ela é confirmada como compra dessa conta.
       Gravar o id interno da conta junto e confirmar só para a mesma; dúvida antiga, sem conta, continua sendo lida.
+
+Falta provar no Mac ou num aparelho, na sandbox das duas lojas:
+
+- [ ] Assinar no aparelho 1 com o paywall aberto no 2: tocar em "Assinar" no 2 mostra a assinatura, sem cobrar.
+- [ ] Modo avião e loja fora do ar no toque em "Assinar": mensagem certa, botão solto e a tentativa seguinte passa.
+- [ ] Pagamento pendente na conta A, sair e entrar na B que já assina: B vê a dela, A volta e ainda vê a espera.
+- [ ] Trocar de conta com o portão de pais aberto: a folha da loja não abre.
+- [ ] Reembolso com o app aberto: o premium sai e "Assinar" vira compra normal.
 
 ### Candidato à versão seguinte
 

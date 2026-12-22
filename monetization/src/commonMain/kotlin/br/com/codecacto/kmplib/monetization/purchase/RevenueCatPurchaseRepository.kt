@@ -38,20 +38,20 @@ private typealias PromoSuccess = (storeTransaction: StoreTransaction, customerIn
 
 internal class RevenueCatPurchaseRepository(
     private val config: PurchaseConfig
-) : PurchaseRepository, StoreSubscriptionReader {
+) : PurchaseRepository, DiagnosedStoreSubscriptionReader {
 
     /**
      * Estado da assinatura + sinal de leitura + geração de identidade (2.250.0). O `isActive = false`
      * inicial é **marcador**, não resposta — ver [SubscriptionStateHolder].
      */
-    private val holder = SubscriptionStateHolder(onActive = { onActiveRead(it) })
+    private val holder = SubscriptionStateHolder(onActive = ::onActiveRead)
     override val subscriptionState: Flow<SubscriptionInfo> = holder.subscriptionState
     override val subscriptionReadState: Flow<SubscriptionReadState> = holder.readState
     override val subscriptionReading: Flow<SubscriptionReading> = holder.reading
 
     /** Assinatura ativa, lida em qualquer ponto do app, encerra a compra em dúvida (2.403.0). */
-    private fun onActiveRead(info: SubscriptionInfo) {
-        if (!detached) PurchaseGuard.shared.onSubscriptionRead(info)
+    private fun onActiveRead(info: SubscriptionInfo, account: String?) {
+        if (!detached) PurchaseGuard.shared.onSubscriptionRead(info, account)
     }
 
     /**
@@ -160,7 +160,6 @@ internal class RevenueCatPurchaseRepository(
                     guard = PurchaseGuard.shared,
                     productId = product.id,
                     isSubscription = product.category != ProductCategory.NON_SUBSCRIPTION,
-                    activeProductId = ::activeProductBeforePromo,
                 ) {
                     val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
                         startPurchase(
@@ -199,12 +198,13 @@ internal class RevenueCatPurchaseRepository(
     }
 
     /**
-     * O produto ativo antes da folha, para a assinatura antiga não passar por prova da nova. Na abertura do
-     * app nada foi lido ainda: pergunta à loja, e sem resposta conta como "havia, não se sabe qual".
+     * A conta mudou com o portão de pais ou a recarga do pacote no caminho (2.405.0): a folha não abre, porque a
+     * cobrança iria para quem entrou.
      */
-    private suspend fun activeProductBeforePromo(): String? {
-        val info = if (holder.readStateValue == SubscriptionReadState.READ) holder.info else rereadSubscription()
-        return if (info?.isActive == false) null else info?.productId ?: "desconhecido"
+    private fun accountLeft(buyer: String?): Boolean {
+        val changed = currentAppUserId() != buyer
+        if (changed) AppLogger.w(TAG, "Compra nao aberta: a conta na loja mudou antes da folha")
+        return changed
     }
 
     private var cachedProducts: List<StoreProduct> = emptyList()
@@ -302,6 +302,7 @@ internal class RevenueCatPurchaseRepository(
 
     override suspend fun purchasePackage(packageId: String, withoutFreeTrial: Boolean): PurchaseResult {
         // App infantil (2.259.0): compra só depois do portão de pais; negado = desistência.
+        val buyer = currentAppUserId()
         if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
         // Recarrega o MESMO offering que estava na tela se o pacote nao esta em cache (ex.: primeira
         // compra sem getOfferings) — o identifier `$rc_monthly` existe nos dois offerings.
@@ -312,7 +313,7 @@ internal class RevenueCatPurchaseRepository(
         // nao ha opcao sem a oferta no mesmo produto — compra o pacote (docs/43 §6).
         val planoBase = if (withoutFreeTrial) pkg.storeProduct.subscriptionOptions?.basePlan else null
 
-        val buyer = currentAppUserId()
+        if (accountLeft(buyer)) return PurchaseResult.Cancelled
         val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
             val onError: (PurchasesError, Boolean) -> Unit = { error, userCancelled ->
                 continuation.resume(error.toPurchaseResult(userCancelled))
@@ -347,6 +348,7 @@ internal class RevenueCatPurchaseRepository(
      */
     override suspend fun changeSubscription(packageId: String, change: SubscriptionChange): PurchaseResult {
         // App infantil (2.259.0): troca também é compra — passa pelo portão de pais.
+        val buyer = currentAppUserId()
         if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
         val pkg = cachedOrReloaded(packageId, { cachedPackages[packageId] }) { readOffering(cachedOfferingId) }
             .getOrElse { return it.toPurchaseError() }
@@ -357,7 +359,7 @@ internal class RevenueCatPurchaseRepository(
                 code = PurchaseErrorCode.CONFIGURATION_ERROR,
             )
         }
-        val buyer = currentAppUserId()
+        if (accountLeft(buyer)) return PurchaseResult.Cancelled
         val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.purchase(
                 packageToPurchase = pkg,
@@ -406,6 +408,7 @@ internal class RevenueCatPurchaseRepository(
     @Suppress("DEPRECATION")
     override suspend fun purchase(productId: String): PurchaseResult {
         // App infantil (2.259.0): compra só depois do portão de pais; negado = desistência.
+        val buyer = currentAppUserId()
         if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
         if (cachedProducts.none { it.id == productId }) {
             getProducts()
@@ -417,7 +420,7 @@ internal class RevenueCatPurchaseRepository(
                 code = PurchaseErrorCode.PRODUCT_NOT_FOUND
             )
 
-        val buyer = currentAppUserId()
+        if (accountLeft(buyer)) return PurchaseResult.Cancelled
         return suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.purchase(
                 storeProduct = product,
@@ -959,22 +962,23 @@ internal class RevenueCatPurchaseRepository(
     }
 
     override suspend fun getSubscriptionInfo(): SubscriptionInfo =
-        fetchSubscriptionInfo(CacheFetchPolicy.CACHED_OR_FETCHED) ?: SubscriptionInfo(isActive = false)
+        fetchSubscriptionInfo(CacheFetchPolicy.CACHED_OR_FETCHED).getOrNull() ?: SubscriptionInfo(isActive = false)
 
     /**
-     * Lê o `CustomerInfo` com [policy] — `null` quando a leitura falha, para quem chama separar "não é
-     * assinante" de "não consegui ler".
+     * Lê o `CustomerInfo` com [policy]. A falha traz o código ([PurchaseException]), para quem chama separar "não é
+     * assinante" de "não consegui ler", e por quê.
      */
-    private suspend fun fetchSubscriptionInfo(policy: CacheFetchPolicy): SubscriptionInfo? =
+    private suspend fun fetchSubscriptionInfo(policy: CacheFetchPolicy): Result<SubscriptionInfo> =
         suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.getCustomerInfo(
                 fetchPolicy = policy,
                 onError = { error ->
-                    AppLogger.e(TAG, "Erro ao buscar subscription info [${error.code.toPurchaseErrorCode()}]")
-                    continuation.resume(null)
+                    val code = error.code.toPurchaseErrorCode()
+                    AppLogger.e(TAG, "Erro ao buscar subscription info [$code]")
+                    continuation.resume(Result.failure(PurchaseException(code, "assinatura nao lida")))
                 },
                 onSuccess = { customerInfo ->
-                    continuation.resume(customerInfo.toSubscriptionInfo())
+                    continuation.resume(Result.success(customerInfo.toSubscriptionInfo()))
                 }
             )
         }
@@ -984,18 +988,19 @@ internal class RevenueCatPurchaseRepository(
      * a leitura de boot que chegasse depois de um `logIn` publicava o premium do sujeito anterior).
      * Falha não rebaixa ninguém: preserva o último estado lido, ou marca `FAILED` se nada foi lido.
      *
-     * @return o que a loja respondeu; `null` = não respondeu, ou a resposta era de outro sujeito.
+     * @return o que a loja respondeu, ou por que não respondeu ([storeReadOf]).
      */
-    private suspend fun readAndPublish(policy: CacheFetchPolicy): SubscriptionInfo? {
+    private suspend fun readAndPublish(policy: CacheFetchPolicy): StoreSubscriptionRead {
         val token = holder.beginRead(currentAppUserId())
-        val info = fetchSubscriptionInfo(policy)
+        val read = fetchSubscriptionInfo(policy)
+        val info = read.getOrNull()
         val applied = holder.completeRead(token, info, currentAppUserId())
         when {
             info == null -> AppLogger.w(TAG, "Subscription state NAO sincronizado: mantendo o ultimo estado lido")
             !applied -> AppLogger.d(TAG, "Leitura descartada: a identidade mudou durante a leitura")
             else -> AppLogger.d(TAG, "Subscription state synced ($policy): active=${info.isActive}")
         }
-        return info.takeIf { applied }
+        return storeReadOf(info, (read.exceptionOrNull() as? PurchaseException)?.code, applied)
     }
 
     override suspend fun syncSubscriptionState() {
@@ -1007,7 +1012,7 @@ internal class RevenueCatPurchaseRepository(
         readAndPublish(CacheFetchPolicy.FETCH_CURRENT)
     }
 
-    override suspend fun readSubscriptionFromStore(): SubscriptionInfo? =
+    override suspend fun readSubscriptionWithReason(): StoreSubscriptionRead =
         readAndPublish(CacheFetchPolicy.FETCH_CURRENT)
 
     private fun com.revenuecat.purchases.kmp.models.CustomerInfo.toSubscriptionInfo(): SubscriptionInfo {

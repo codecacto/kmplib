@@ -116,7 +116,7 @@ class SubscriptionStateHolderTest {
     @Test
     fun `compra da conta anterior nao entra na conta corrente`() {
         val seen = mutableListOf<SubscriptionInfo>()
-        val holder = SubscriptionStateHolder(onActive = { seen += it })
+        val holder = SubscriptionStateHolder(onActive = { info, _ -> seen += info })
         holder.identityChanged(inativa, "B")
 
         assertFalse(holder.publish(ativa, "A"))
@@ -148,7 +148,7 @@ class SubscriptionStateHolderTest {
     @Test
     fun `toda leitura ativa aplicada e avisada e a descartada nao`() {
         val seen = mutableListOf<SubscriptionInfo>()
-        val holder = SubscriptionStateHolder(onActive = { seen += it })
+        val holder = SubscriptionStateHolder(onActive = { info, _ -> seen += info })
         holder.publish(inativa)
         holder.publish(ativa)
         holder.completeRead(holder.beginRead(), ativa)
@@ -156,5 +156,16 @@ class SubscriptionStateHolderTest {
         holder.identityChanged(ativa)
         holder.completeRead(old, ativa)
         assertEquals(3, seen.size)
+    }
+
+    @Test
+    fun `a leitura ativa avisa de que conta e`() {
+        val accounts = mutableListOf<String?>()
+        val holder = SubscriptionStateHolder(onActive = { _, account -> accounts += account })
+        holder.completeRead(holder.beginRead("A"), ativa, "A")
+        holder.identityChanged(ativa, "B")
+        holder.publish(ativa, "B")
+        holder.publish(ativa, "A")
+        assertEquals(listOf<String?>("A", "B", "B"), accounts)
     }
 }

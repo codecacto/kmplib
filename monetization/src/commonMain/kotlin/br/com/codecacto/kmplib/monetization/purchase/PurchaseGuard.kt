@@ -4,6 +4,7 @@ import br.com.codecacto.kmplib.core.prefs.AppPreferences
 import br.com.codecacto.kmplib.core.prefs.appPreferences
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.core.util.currentTimeMillis
+import br.com.codecacto.kmplib.monetization.MonetizationManager
 import br.com.codecacto.kmplib.monetization.entitlement.EntitlementProvider
 import br.com.codecacto.kmplib.monetization.entitlement.PurchaseOutcome
 import kotlinx.coroutines.CancellationException
@@ -37,6 +38,8 @@ import kotlinx.serialization.json.Json
  *   assinatura. Com ele, a loja "ativa" só prova esta compra quando o produto ativo é o pedido.
  * @property takesEffectOnRenewal troca que só vale na renovação: o produto antigo segue ativo por semanas,
  *   e qualquer leitura ativa encerra a dúvida.
+ * @property accountId a conta na loja que comprou (id interno, 2.405.0). Só a leitura feita por ela encerra a
+ *   dúvida. `null` = não se sabe (gravada por versão anterior): vale para qualquer conta. Fica no aparelho.
  */
 data class PurchaseDoubt(
     val productId: String,
@@ -45,7 +48,11 @@ data class PurchaseDoubt(
     val storeProductId: String? = null,
     val previousStoreProductId: String? = null,
     val takesEffectOnRenewal: Boolean = false,
+    val accountId: String? = null,
 ) {
+    /** Sem a conta: este texto acaba em log. */
+    override fun toString(): String = "PurchaseDoubt(productId=$productId, code=$code, at=$recordedAtEpochMillis)"
+
     /** A loja recebeu o pagamento ou ainda o analisa: "sem assinatura" não libera outra compra. */
     val asksToWait: Boolean get() = code.asksToWait
 }
@@ -54,7 +61,10 @@ data class PurchaseDoubt(
 internal val PurchaseErrorCode.asksToWait: Boolean
     get() = this == PurchaseErrorCode.PAYMENT_PENDING || this == PurchaseErrorCode.PAID_WITHOUT_ACCESS
 
-/** Onde a dúvida fica guardada no aparelho. */
+/**
+ * Onde a dúvida fica guardada no aparelho. Guarda **uma**: a da conta de agora. Só a
+ * [PreferencesPurchaseDoubtMemory] guarda as de várias contas (2.405.0).
+ */
 interface PurchaseDoubtMemory {
     suspend fun load(): PurchaseDoubt?
     suspend fun save(doubt: PurchaseDoubt)
@@ -63,31 +73,23 @@ interface PurchaseDoubtMemory {
 
 /** [PurchaseDoubtMemory] nas [AppPreferences], numa chave só ([PurchaseGuard.STORAGE_KEY]). */
 class PreferencesPurchaseDoubtMemory(private val preferences: () -> AppPreferences) : PurchaseDoubtMemory {
-    override suspend fun load(): PurchaseDoubt? {
+    override suspend fun load(): PurchaseDoubt? = loadAll().firstOrNull()
+
+    override suspend fun save(doubt: PurchaseDoubt) = saveAll(listOf(doubt))
+
+    internal suspend fun loadAll(): List<PurchaseDoubt> {
         val text = preferences().getString(PurchaseGuard.STORAGE_KEY, "")
-        if (text.isEmpty()) return null
-        val stored = json.decodeFromString(StoredDoubt.serializer(), text)
-        return PurchaseDoubt(
-            productId = stored.product,
-            // Código de uma versão mais nova da lib: ainda é dúvida, sem se saber qual.
-            code = PurchaseErrorCode.entries.firstOrNull { it.name == stored.code } ?: PurchaseErrorCode.UNKNOWN,
-            recordedAtEpochMillis = stored.at,
-            storeProductId = stored.requested,
-            previousStoreProductId = stored.previous,
-            takesEffectOnRenewal = stored.onRenewal,
-        )
+        if (text.isEmpty()) return emptyList()
+        val first = json.decodeFromString(StoredDoubt.serializer(), text)
+        return (listOf(first) + first.others).map { it.toDoubt() }
     }
 
-    override suspend fun save(doubt: PurchaseDoubt) {
-        val stored = StoredDoubt(
-            product = doubt.productId,
-            code = doubt.code.name,
-            at = doubt.recordedAtEpochMillis,
-            requested = doubt.storeProductId,
-            previous = doubt.previousStoreProductId,
-            onRenewal = doubt.takesEffectOnRenewal,
-        )
-        preferences().setString(PurchaseGuard.STORAGE_KEY, json.encodeToString(StoredDoubt.serializer(), stored))
+    /** A primeira fica no lugar de sempre, onde a versão anterior da lib a lê. */
+    internal suspend fun saveAll(doubts: List<PurchaseDoubt>) {
+        val stored = doubts.map { it.toStored() }
+        val first = stored.firstOrNull() ?: return clear()
+        val text = json.encodeToString(StoredDoubt.serializer(), first.copy(others = stored.drop(1)))
+        preferences().setString(PurchaseGuard.STORAGE_KEY, text)
     }
 
     override suspend fun clear() = preferences().remove(PurchaseGuard.STORAGE_KEY)
@@ -105,6 +107,30 @@ private data class StoredDoubt(
     val requested: String? = null,
     val previous: String? = null,
     val onRenewal: Boolean = false,
+    val account: String? = null,
+    /** As das outras contas. */
+    val others: List<StoredDoubt> = emptyList(),
+)
+
+private fun StoredDoubt.toDoubt() = PurchaseDoubt(
+    productId = product,
+    // Código de uma versão mais nova da lib: ainda é dúvida, sem se saber qual.
+    code = PurchaseErrorCode.entries.firstOrNull { it.name == code } ?: PurchaseErrorCode.UNKNOWN,
+    recordedAtEpochMillis = at,
+    storeProductId = requested,
+    previousStoreProductId = previous,
+    takesEffectOnRenewal = onRenewal,
+    accountId = account,
+)
+
+private fun PurchaseDoubt.toStored() = StoredDoubt(
+    product = productId,
+    code = code.name,
+    at = recordedAtEpochMillis,
+    requested = storeProductId,
+    previous = previousStoreProductId,
+    onRenewal = takesEffectOnRenewal,
+    account = accountId,
 )
 
 /**
@@ -112,7 +138,7 @@ private data class StoredDoubt(
  *
  * @property doubt a compra em dúvida, inclusive a que está com a folha aberta agora.
  * @property purchasingProductId o plano com a folha da loja aberta; `null` = nenhuma.
- * @property isConfirmed a última dúvida terminou com a loja mostrando a assinatura.
+ * @property isConfirmed a última dúvida **desta conta** terminou com a loja mostrando a assinatura.
  */
 data class PurchaseGuardState(
     val doubt: PurchaseDoubt? = null,
@@ -136,7 +162,10 @@ enum class PurchaseGuardCheck {
     /** Pode abrir a loja. */
     ALLOWED,
 
-    /** A compra anterior está ativa: libere o acesso em vez de vender. */
+    /**
+     * A loja mostra a assinatura ativa: a da compra anterior ou, em [PurchaseGuard.checkBeforeBuying], qualquer
+     * uma. Libere o acesso em vez de vender.
+     */
     ALREADY_ACTIVE,
 
     /** Pagamento em análise ou já feito: mostre a orientação. */
@@ -172,10 +201,10 @@ enum class PurchaseGuardCheck {
  * guard.state.collect { s -> mostrar(orientacao = s.guidanceMessage(textos), comprando = s.purchasingProductId) }
  *
  * // No toque em "Assinar"
- * when (guard.check()) {
+ * when (guard.checkBeforeBuying()) {
  *     PurchaseGuardCheck.ALLOWED -> {
  *         val outcome = guard.purchase(plano.id, storeProductId = plano.produto) { provider.purchasePackage(plano.id) }
- *         // null = outra compra começou antes; o resto, como sempre
+ *         // null = outra compra começou antes, ou a conta mudou; o resto, como sempre
  *     }
  *     PurchaseGuardCheck.ALREADY_ACTIVE -> liberar()
  *     PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> Unit   // o state já mostra
@@ -190,6 +219,10 @@ enum class PurchaseGuardCheck {
  *
  * ## Regras
  *
+ * - Antes de **toda** compra a loja é relida sem cache ([checkBeforeBuying], 2.405.0): ativa, não vende; sem
+ *   resposta, também não, e nada fica em dúvida.
+ * - A dúvida é **da conta que comprou** (2.405.0): só a leitura feita por ela a encerra, e a compra de outra
+ *   conta não a apaga. Compra feita anônima passa a ser da primeira conta que entra.
  * - A dúvida é gravada **antes** de a folha abrir. App encerrado com ela aberta = resposta perdida.
  * - Resposta perdida: a próxima compra confere a loja e, sem assinatura lá, pergunta à pessoa
  *   ([PurchaseGuardCheck.CONFIRM_PREVIOUS]).
@@ -209,9 +242,6 @@ enum class PurchaseGuardCheck {
  *
  * A dúvida não é dado da pessoa e não deve sair junto, ou ela pode pagar duas vezes. Apague chave a chave
  * sem [STORAGE_KEY], ou envolva a limpeza geral em [preserveDuring].
- *
- * Depois que o app reabre, a dúvida vale para quem usar o aparelho: a conta não é gravada, e quem paga é a
- * conta da loja do aparelho.
  */
 class PurchaseGuard internal constructor(
     private val memory: PurchaseDoubtMemory,
@@ -221,6 +251,8 @@ class PurchaseGuard internal constructor(
     /** Loja trocada no meio do processo (dublê de teste) = outra memória. */
     private val storeKey: () -> Any?,
     private val background: CoroutineScope,
+    /** A conta da loja é a da sessão? Leitura de outra não prova nem libera nada. */
+    private val accepts: (String?) -> Boolean = { true },
 ) {
     /**
      * Instância própria, para teste. No app use [shared]: é a que a leitura da loja encerra sozinha.
@@ -234,15 +266,13 @@ class PurchaseGuard internal constructor(
     private data class Held(
         val store: Any?,
         val loaded: Boolean = false,
-        val doubt: PurchaseDoubt? = null,
-        /** Conta da loja em que a dúvida nasceu, só neste processo. */
-        val account: String? = null,
-        val purchasing: String? = null,
-        /** A dúvida de OUTRA conta, de antes da tentativa em curso; volta se ela for cancelada ou recusada. */
-        val previous: PurchaseDoubt? = null,
-        val previousAccount: String? = null,
+        /** De todas as contas, sem a da folha aberta. */
+        val doubts: List<PurchaseDoubt> = emptyList(),
+        /** A compra com a folha da loja aberta agora. */
+        val open: PurchaseDoubt? = null,
         val attempt: Long = 0,
         val confirmed: Boolean = false,
+        val confirmedAccount: String? = null,
     )
 
     private val stored = MutableStateFlow(Held(storeKey()))
@@ -257,9 +287,21 @@ class PurchaseGuard internal constructor(
 
     private fun Held.current(): Held = storeKey().let { key -> if (store === key) this else Held(key) }
 
-    /** A dúvida, se for desta conta. Compra feita anônima continua valendo depois do login. */
-    private fun Held.visibleDoubt(): PurchaseDoubt? =
-        doubt?.takeIf { account == null || account == account() || PurchaseIdentity.isAnonymous(account) }
+    /**
+     * A dúvida que esta conta vê. Conta que a loja não sabe dizer vê todas: melhor perguntar do que cobrar duas
+     * vezes. Entre várias, a que ainda manda esperar, e a mais nova.
+     */
+    private fun Held.visibleDoubt(): PurchaseDoubt? {
+        val now = account()
+        fun PurchaseDoubt.isVisible() = now == null || provableBy(now)
+        return open?.takeIf { it.isVisible() }
+            ?: doubts.filter { it.isVisible() }
+                .maxWithOrNull(compareBy<PurchaseDoubt> { it.mustWait() }.thenBy { it.recordedAtEpochMillis })
+    }
+
+    /** Uma leitura feita por [owner] diz algo sobre esta compra? */
+    private fun PurchaseDoubt.provableBy(owner: String?): Boolean =
+        accountId == null || accountId == owner || PurchaseIdentity.isAnonymous(accountId)
 
     private fun mutate(change: (Held) -> Held) {
         stored.update { change(it.current()) }
@@ -272,9 +314,9 @@ class PurchaseGuard internal constructor(
         val doubt = h.visibleDoubt()
         PurchaseGuardState(
             doubt = doubt,
-            purchasingProductId = h.purchasing,
-            isConfirmed = h.confirmed,
-            asksToConfirm = doubt != null && h.purchasing == null && !doubt.mustWait(),
+            purchasingProductId = h.open?.productId,
+            isConfirmed = h.confirmed && sameAccount(h.confirmedAccount, account()),
+            asksToConfirm = doubt != null && h.open == null && !doubt.mustWait(),
         )
     }
 
@@ -293,29 +335,46 @@ class PurchaseGuard internal constructor(
                 if (held().loaded) return@withLock
                 val read = readMemory() ?: return@withLock
                 damaged = read.damaged
-                mutate { h -> if (h.loaded) h else h.copy(loaded = true, doubt = h.doubt ?: read.doubt) }
+                mutate { h -> if (h.loaded) h else h.copy(loaded = true, doubts = h.doubts.ifEmpty { read.doubts }) }
             }
             // Na hora: sem gravar, cada abertura do app recomeçaria a espera.
             if (damaged) sync()
         }
+        adoptAnonymous()
         publish()
     }
 
-    private class MemoryRead(val doubt: PurchaseDoubt?, val damaged: Boolean = false)
+    /** Compra feita sem conta: a primeira que entra a recebe, e a loja a transfere para ela. */
+    private suspend fun adoptAnonymous() {
+        val owner = account()?.takeUnless { PurchaseIdentity.isAnonymous(it) }?.takeIf(accepts) ?: return
+        var adopted = false
+        mutate { h ->
+            adopted = h.doubts.any { it.accountId != null && PurchaseIdentity.isAnonymous(it.accountId) }
+            if (!adopted) return@mutate h
+            h.copy(
+                doubts = h.doubts.map {
+                    if (it.accountId != null && PurchaseIdentity.isAnonymous(it.accountId)) it.copy(accountId = owner) else it
+                },
+            )
+        }
+        if (adopted) sync()
+    }
+
+    private class MemoryRead(val doubts: List<PurchaseDoubt>, val damaged: Boolean = false)
 
     /** `null` = o aparelho não respondeu em nenhuma tentativa: não se sabe se há dúvida. */
     private suspend fun readMemory(): MemoryRead? {
         repeat(READ_ATTEMPTS) { attempt ->
             if (attempt > 0) delay(READ_RETRY_MS)
             try {
-                return MemoryRead(memory.load())
+                return MemoryRead(memory.loadEvery())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: IllegalArgumentException) {
                 // Havia uma compra em dúvida e não se sabe qual (a falha do JSON é deste tipo).
                 AppLogger.w(TAG, "registro da compra em dúvida ilegível (${e::class.simpleName})")
                 val doubt = PurchaseDoubt(UNKNOWN_PRODUCT, PurchaseErrorCode.PAYMENT_PENDING, nowEpochMillis())
-                return MemoryRead(doubt, damaged = true)
+                return MemoryRead(listOf(doubt), damaged = true)
             } catch (e: Exception) {
                 AppLogger.w(TAG, "leitura da compra em dúvida falhou (${e::class.simpleName})")
             }
@@ -329,27 +388,53 @@ class PurchaseGuard internal constructor(
      *
      * @param read a leitura da loja; troque só se o app não usa o `PurchaseManager`.
      */
-    suspend fun check(read: suspend () -> StoreSubscriptionAnswer = readStore): PurchaseGuardCheck {
+    suspend fun check(read: suspend () -> StoreSubscriptionAnswer = readStore): PurchaseGuardCheck =
+        ask(read, always = false)
+
+    /**
+     * O que chamar no toque em "Assinar" (2.405.0): como [check], mas relê a loja **mesmo sem dúvida guardada**.
+     * Quem assinou em outro aparelho, ou depois de a tela abrir, recebe [PurchaseGuardCheck.ALREADY_ACTIVE] em vez
+     * de pagar de novo. Loja sem resposta é [PurchaseGuardCheck.NO_ANSWER]: não venda, e nada fica em dúvida.
+     *
+     * Paywall com **troca de plano**: `ALREADY_ACTIVE` é o esperado para quem já assina. Compare o produto ativo
+     * com o tocado e siga com [purchase], informando `activeStoreProductId`.
+     */
+    suspend fun checkBeforeBuying(read: suspend () -> StoreSubscriptionAnswer = readStore): PurchaseGuardCheck =
+        ask(read, always = true)
+
+    /** A leitura padrão, para quem precisa ver a resposta além do veredito. */
+    internal suspend fun readStoreNow(): StoreSubscriptionAnswer = readStore()
+
+    private suspend fun ask(read: suspend () -> StoreSubscriptionAnswer, always: Boolean): PurchaseGuardCheck {
         restore()
         val before = held()
         if (!before.loaded) return PurchaseGuardCheck.UNREADABLE
-        if (before.purchasing != null) return PurchaseGuardCheck.IN_PROGRESS
-        if (before.visibleDoubt() == null) return PurchaseGuardCheck.ALLOWED
-        rebaseFutureDoubt()
+        if (before.open != null) return PurchaseGuardCheck.IN_PROGRESS
+        val inDoubt = before.visibleDoubt() != null
+        if (!inDoubt && !always) return PurchaseGuardCheck.ALLOWED
+        if (inDoubt) rebaseFutureDoubt()
+        val asking = account()
         val answer = read()
+        if (!sameAccount(asking, account()) || !accepts(asking)) {
+            // A resposta é de uma conta, e quem está na tela é outra.
+            publish()
+            return PurchaseGuardCheck.NO_ANSWER
+        }
         if (answer is StoreSubscriptionAnswer.Active) {
             val proof = held().visibleDoubt()?.provenBy(answer.info)
-            if (applyRead(answer.info)) sync()
+            if (applyRead(answer.info, asking)) sync()
             if (proof == Proof.CONFIRMED) return PurchaseGuardCheck.ALREADY_ACTIVE
         }
         val now = held()
-        if (now.purchasing != null) return PurchaseGuardCheck.IN_PROGRESS
+        if (now.open != null) return PurchaseGuardCheck.IN_PROGRESS
         val doubt = now.visibleDoubt()
-            ?: return if (now.confirmed) PurchaseGuardCheck.ALREADY_ACTIVE else PurchaseGuardCheck.ALLOWED
         return when {
-            answer == StoreSubscriptionAnswer.NoAnswer -> PurchaseGuardCheck.NO_ANSWER
-            doubt.mustWait() -> PurchaseGuardCheck.WAIT
-            else -> PurchaseGuardCheck.CONFIRM_PREVIOUS
+            answer == StoreSubscriptionAnswer.NoAnswer && (doubt != null || always) -> PurchaseGuardCheck.NO_ANSWER
+            doubt != null -> if (doubt.mustWait()) PurchaseGuardCheck.WAIT else PurchaseGuardCheck.CONFIRM_PREVIOUS
+            always && answer is StoreSubscriptionAnswer.Active -> PurchaseGuardCheck.ALREADY_ACTIVE
+            // Confirmada por outra leitura enquanto esta estava no ar.
+            inDoubt && _state.value.isConfirmed -> PurchaseGuardCheck.ALREADY_ACTIVE
+            else -> PurchaseGuardCheck.ALLOWED
         }.also { publish() }
     }
 
@@ -365,8 +450,8 @@ class PurchaseGuard internal constructor(
         restore()
         var cleared = false
         mutate { h ->
-            cleared = h.purchasing == null && h.visibleDoubt() == seen && !seen.mustWait()
-            if (cleared) h.copy(doubt = null, confirmed = false) else h
+            cleared = h.open == null && h.visibleDoubt() == seen && !seen.mustWait()
+            if (cleared) h.copy(doubts = h.doubts - seen, confirmed = false) else h
         }
         if (cleared) sync()
         return cleared
@@ -394,24 +479,12 @@ class PurchaseGuard internal constructor(
             storeProductId = storeProductId,
             previousStoreProductId = activeStoreProductId,
             takesEffectOnRenewal = takesEffectOnRenewal,
+            accountId = account(),
         )
         var started = false
         mutate { h ->
-            started = h.loaded && h.purchasing == null && h.visibleDoubt() == null
-            if (!started) {
-                h
-            } else {
-                h.copy(
-                    doubt = mark,
-                    account = account(),
-                    purchasing = productId,
-                    // A de outra conta também volta: ela só não é mostrada aqui.
-                    previous = h.doubt,
-                    previousAccount = h.account,
-                    attempt = h.attempt + 1,
-                    confirmed = false,
-                )
-            }
+            started = h.loaded && h.open == null && h.visibleDoubt() == null
+            if (!started) h else h.copy(open = mark, attempt = h.attempt + 1, confirmed = false)
         }
         if (started) sync()
         return started
@@ -424,7 +497,7 @@ class PurchaseGuard internal constructor(
      * Marca, compra e encerra. A compra **não** é cancelada com a tela: fechada no meio, o resultado ainda é
      * aplicado aqui, e a tela reaberta o vê em [state].
      *
-     * @return `null` = a folha não abriu (ver [begin]).
+     * @return `null` = a folha não abriu (ver [begin]), ou a conta na loja mudou antes de ela abrir.
      */
     suspend fun purchase(
         productId: String,
@@ -434,7 +507,13 @@ class PurchaseGuard internal constructor(
         buy: suspend () -> PurchaseOutcome,
     ): PurchaseOutcome? {
         if (!begin(productId, storeProductId, activeStoreProductId, takesEffectOnRenewal)) return null
-        val attempt = held().attempt
+        val marked = held()
+        val attempt = marked.attempt
+        if (!sameAccount(marked.open?.accountId, account())) {
+            // A cobrança iria para quem acabou de entrar.
+            withContext(NonCancellable) { end(PurchaseOutcome.Cancelado, attempt) }
+            return null
+        }
         val context = currentCoroutineContext()
         if (context[Job]?.isActive == false) {
             // A tela fechou antes de a folha abrir: nada foi comprado.
@@ -446,7 +525,7 @@ class PurchaseGuard internal constructor(
                 buy().also { end(it, attempt) }
             } finally {
                 // Exceção: a trava solta e a marca fica, como resposta perdida.
-                mutate { h -> if (h.attempt == attempt) h.copy(purchasing = null, previous = null) else h }
+                mutate { h -> if (h.attempt == attempt) h.copy(open = null, doubts = h.doubts + listOfNotNull(h.open)) else h }
             }
         }
         return call.await()
@@ -456,14 +535,17 @@ class PurchaseGuard internal constructor(
      * Informa uma leitura da loja. A da RevenueCat já chega aqui sozinha em [shared] (abertura, releitura e
      * aviso do SDK).
      */
-    fun onSubscriptionRead(info: SubscriptionInfo) {
-        if (!info.isActive) return
+    fun onSubscriptionRead(info: SubscriptionInfo) = onSubscriptionRead(info, account())
+
+    /** @param owner a conta na loja que fez a leitura. */
+    internal fun onSubscriptionRead(info: SubscriptionInfo, owner: String?) {
+        if (!info.isActive || !accepts(owner)) return
         if (held().loaded) {
-            if (applyRead(info)) background.launch { sync() }
+            if (applyRead(info, owner)) background.launch { sync() }
         } else {
             background.launch {
                 restore()
-                if (applyRead(info)) sync()
+                if (applyRead(info, owner)) sync()
             }
         }
     }
@@ -486,24 +568,25 @@ class PurchaseGuard internal constructor(
             h
         } else {
             val unknown = PurchaseDoubt(UNKNOWN_PRODUCT, PurchaseErrorCode.UNKNOWN, nowEpochMillis())
-            h.copy(loaded = true, doubt = h.doubt ?: unknown)
+            h.copy(loaded = true, doubts = h.doubts.ifEmpty { listOf(unknown) })
         }
     }
 
     private suspend fun end(outcome: PurchaseOutcome, attempt: Long) {
         var ended = false
         mutate { h ->
-            ended = h.purchasing != null && h.attempt == attempt
-            if (!ended) return@mutate h
+            val open = h.open
+            ended = open != null && h.attempt == attempt
+            if (!ended || open == null) return@mutate h
             val code = (outcome as? PurchaseOutcome.Falha)?.code
-            val closed = h.copy(purchasing = null, previous = null, previousAccount = null, confirmed = false)
+            val closed = h.copy(open = null, confirmed = false)
             when {
-                outcome == PurchaseOutcome.Ativado -> closed.copy(doubt = null, confirmed = true)
+                outcome == PurchaseOutcome.Ativado -> closed.copy(confirmed = true, confirmedAccount = open.accountId)
                 code != null && code.asksToWait ->
-                    closed.copy(doubt = h.doubt?.copy(code = code, recordedAtEpochMillis = nowEpochMillis()))
-                code != null && code.mayHaveCompletedAtStore -> closed.copy(doubt = h.doubt?.copy(code = code))
+                    closed.copy(doubts = h.doubts + open.copy(code = code, recordedAtEpochMillis = nowEpochMillis()))
+                code != null && code.mayHaveCompletedAtStore -> closed.copy(doubts = h.doubts + open.copy(code = code))
                 // Cancelou ou foi recusada: só a marca desta tentativa sai.
-                else -> closed.copy(doubt = h.previous, account = h.previousAccount)
+                else -> closed
             }
         }
         if (ended) sync()
@@ -521,17 +604,23 @@ class PurchaseGuard internal constructor(
         return if (active.equals(normalizeStoreProductId(requested), ignoreCase = true)) Proof.CONFIRMED else Proof.NONE
     }
 
-    /** @return `true` = a dúvida acabou. */
-    private fun applyRead(info: SubscriptionInfo): Boolean {
+    /** @return `true` = alguma dúvida de [owner] acabou. */
+    private fun applyRead(info: SubscriptionInfo, owner: String?): Boolean {
         var ended = false
         mutate { h ->
-            val proof = h.visibleDoubt()?.provenBy(info) ?: Proof.NONE
-            ended = proof != Proof.NONE
-            when (proof) {
-                Proof.CONFIRMED -> h.copy(doubt = null, purchasing = null, previous = null, confirmed = true)
-                Proof.DISMISSED -> h.copy(doubt = null)
-                Proof.NONE -> h
-            }
+            fun PurchaseDoubt.proof() = if (provableBy(owner)) provenBy(info) else Proof.NONE
+            // Troca para a renovação com a folha aberta: "ativa" é o plano de hoje, e a marca fica.
+            val openEnded = h.open?.proof() == Proof.CONFIRMED
+            val gone = h.doubts.filter { it.proof() != Proof.NONE }
+            ended = openEnded || gone.isNotEmpty()
+            if (!ended) return@mutate h
+            val confirmed = openEnded || gone.any { it.proof() == Proof.CONFIRMED }
+            h.copy(
+                open = if (openEnded) null else h.open,
+                doubts = h.doubts - gone.toSet(),
+                confirmed = h.confirmed || confirmed,
+                confirmedAccount = if (confirmed) owner else h.confirmedAccount,
+            )
         }
         return ended
     }
@@ -541,9 +630,9 @@ class PurchaseGuard internal constructor(
         val now = nowEpochMillis()
         var moved = false
         mutate { h ->
-            val doubt = h.doubt
-            moved = doubt != null && doubt.recordedAtEpochMillis > now
-            if (moved) h.copy(doubt = doubt?.copy(recordedAtEpochMillis = now)) else h
+            moved = h.doubts.any { it.recordedAtEpochMillis > now }
+            if (!moved) return@mutate h
+            h.copy(doubts = h.doubts.map { if (it.recordedAtEpochMillis > now) it.copy(recordedAtEpochMillis = now) else it })
         }
         if (moved) sync()
     }
@@ -552,7 +641,10 @@ class PurchaseGuard internal constructor(
     private suspend fun sync() = withContext(NonCancellable) {
         disk.withLock {
             val h = held()
-            if (h.loaded) writing { if (h.doubt == null) memory.clear() else memory.save(h.doubt) }
+            // Primeiro a que esta conta vê: é a única que uma memória de uma dúvida só guarda.
+            val first = h.visibleDoubt()
+            val all = (listOfNotNull(first, h.open) + h.doubts).distinct()
+            if (h.loaded) writing { memory.saveEvery(all) }
         }
         Unit
     }
@@ -590,6 +682,7 @@ class PurchaseGuard internal constructor(
                 account = ::currentStoreAccount,
                 storeKey = { PurchaseManager.repository },
                 background = newBackgroundScope(),
+                accepts = { MonetizationManager.storeIdentity.expected.value.accepts(it) },
             )
         }
 
@@ -607,6 +700,18 @@ class PurchaseGuard internal constructor(
     }
 }
 
+private suspend fun PurchaseDoubtMemory.loadEvery(): List<PurchaseDoubt> = when (this) {
+    is RealStoreOnly -> target.loadEvery()
+    is PreferencesPurchaseDoubtMemory -> loadAll()
+    else -> listOfNotNull(load())
+}
+
+private suspend fun PurchaseDoubtMemory.saveEvery(doubts: List<PurchaseDoubt>): Unit = when (this) {
+    is RealStoreOnly -> target.saveEvery(doubts)
+    is PreferencesPurchaseDoubtMemory -> saveAll(doubts)
+    else -> doubts.firstOrNull()?.let { save(it) } ?: clear()
+}
+
 private object ProcessOnly : PurchaseDoubtMemory {
     override suspend fun load(): PurchaseDoubt? = null
     override suspend fun save(doubt: PurchaseDoubt) = Unit
@@ -614,7 +719,7 @@ private object ProcessOnly : PurchaseDoubtMemory {
 }
 
 private class RealStoreOnly(private val real: PurchaseDoubtMemory) : PurchaseDoubtMemory {
-    private val target: PurchaseDoubtMemory
+    val target: PurchaseDoubtMemory
         get() = if (PurchaseManager.repository is RevenueCatPurchaseRepository) real else ProcessOnly
 
     override suspend fun load() = target.load()
@@ -624,6 +729,9 @@ private class RealStoreOnly(private val real: PurchaseDoubtMemory) : PurchaseDou
 
 private suspend fun readCurrentStore(): StoreSubscriptionAnswer =
     PurchaseManager.repository?.checkSubscriptionAtStore() ?: StoreSubscriptionAnswer.NoAnswer
+
+/** Sem saber uma das duas, não se afirma que mudou. */
+private fun sameAccount(a: String?, b: String?): Boolean = a == null || b == null || a == b
 
 private fun currentStoreAccount(): String? = PurchaseManager.repository?.currentAppUserId()
 

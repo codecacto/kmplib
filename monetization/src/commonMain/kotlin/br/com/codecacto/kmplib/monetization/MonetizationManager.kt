@@ -621,6 +621,11 @@ object MonetizationManager {
      */
     suspend fun ensureIdentityForPurchase(): StoreIdentityStatus = storeIdentity.ensureForPurchase()
 
+    /** Para o paywall mostrar ou encerrar algo sem compra. Ver `StoreIdentityBinder.ensureQuietly`. */
+    internal suspend fun ensureIdentityQuietly(): StoreIdentityStatus = storeIdentity.ensureQuietly()
+
+    internal val currentIdentityStatus: StoreIdentityStatus get() = storeIdentity.currentStatus()
+
     /**
      * Reaplica a identidade corrente na loja (2.305.1): refaz o `identify` que não pegou e, numa sessão
      * [StoreSubject.Anonymous], o reset que falhou. **Chame ao voltar ao primeiro plano** — a lib não

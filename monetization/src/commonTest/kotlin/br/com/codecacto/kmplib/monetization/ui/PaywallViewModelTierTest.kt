@@ -318,6 +318,34 @@ class PaywallViewModelTierTest {
     }
 
     @Test
+    fun `assinatura encerrada com a tela aberta vira compra normal e nao troca`() {
+        val store = assinante("premium_v3_mensal_$APP")
+        val vm = vm(store)
+        vm.onAction(PaywallHostAction.Load)
+        store.subscription = SubscriptionInfo(isActive = false) // reembolso ou fim do período
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan("v10_mensal")))
+        assertNull(store.changed, "não há o que substituir")
+        assertEquals("v10_mensal", store.purchased)
+    }
+
+    @Test
+    fun `plano trocado em outro aparelho usa o produto ativo de agora`() {
+        val store = assinante("premium_v3_mensal_$APP")
+        val vm = vm(store)
+        vm.onAction(PaywallHostAction.Load)
+        store.subscription = store.subscription!!.copy(productId = "premium_v10_anual_$APP")
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan("v25_mensal")))
+        assertEquals("premium_v10_anual_$APP", store.changed!!.second.oldProductId)
+
+        store.changed = null
+        store.subscription = store.subscription!!.copy(productId = "premium_v25_anual_$APP")
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan("v25_anual")))
+        assertNull(store.changed, "o plano tocado já é o ativo")
+        assertNull(store.purchased)
+        assertTrue(vm.p.isPremium)
+    }
+
+    @Test
     fun `descer de degrau fica para a renovacao e avisa`() = runTest {
         val store = assinante("premium_v10_anual_$APP")
         val vm = vm(store)

@@ -291,7 +291,29 @@ class StoreIdentityBinder internal constructor(
      * Recusar é a resposta certa, não a conservadora: a pessoa tenta de novo em um minuto e compra de
      * verdade, em vez de pagar por algo que nunca chega a esta conta.
      */
-    suspend fun ensureForPurchase(): StoreIdentityStatus = lock.withLock {
+    suspend fun ensureForPurchase(): StoreIdentityStatus = ensure(report = true)
+
+    /**
+     * A mesma conferência para **mostrar ou encerrar** algo, sem compra nenhuma (2.405.0): não alerta "compra
+     * recusada", que não houve. Só espera a loja se ela estiver com outra conta.
+     */
+    internal suspend fun ensureQuietly(): StoreIdentityStatus =
+        currentStatus().let { if (it == StoreIdentityStatus.MISMATCH) ensure(report = false) else it }
+
+    /** O estado de agora, sem chamar a loja: com a folha de compra aberta, não se troca a conta dela. */
+    internal fun currentStatus(): StoreIdentityStatus {
+        if (!isManaged) return StoreIdentityStatus.UNMANAGED
+        val current = store.currentAppUserId() ?: return StoreIdentityStatus.NO_STORE
+        return when (val session = expected.value) {
+            ExpectedStoreAccount.Undeclared -> StoreIdentityStatus.NO_SUBJECT
+            is ExpectedStoreAccount.Account ->
+                if (session.accepts(current)) StoreIdentityStatus.BOUND else StoreIdentityStatus.MISMATCH
+            ExpectedStoreAccount.Anonymous ->
+                if (session.accepts(current)) StoreIdentityStatus.NO_SUBJECT else StoreIdentityStatus.MISMATCH
+        }
+    }
+
+    private suspend fun ensure(report: Boolean): StoreIdentityStatus = lock.withLock {
         if (!isManaged) return@withLock StoreIdentityStatus.UNMANAGED
         if (store.currentAppUserId() == null) return@withLock StoreIdentityStatus.NO_STORE
         val id = _subject.value ?: run {
@@ -307,7 +329,7 @@ class StoreIdentityBinder internal constructor(
         if (valid && store.currentAppUserId() == id) return@withLock StoreIdentityStatus.BOUND
 
         // Sem rede a compra não aconteceria de qualquer forma: é o usuário, não um incidente.
-        if (failure != PurchaseIdentityError.NETWORK) {
+        if (report && failure != PurchaseIdentityError.NETWORK) {
             val current = store.currentAppUserId()
             val where = if (PurchaseIdentity.isAnonymous(current)) "anonima" else "outra-conta"
             alerts?.report(

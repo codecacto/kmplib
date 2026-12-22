@@ -165,6 +165,20 @@ class AppBackupTest {
     }
 
     @Test
+    fun `a copia no limite de arquivos abre e acima dele nem e gravada`() = runTest {
+        fun fotos(n: Int) = (1..n).associate { "f$it.jpg" to byteArrayOf(1) }
+        val src = Source().apply { files = fotos(9_998) } // mais o manifesto e os dados: 10.000 entradas
+        val m = AppBackupManager(src, clock)
+        assertEquals(9_998, assertIs<BackupReadResult.Ready>(m.inspect(m.create().bytes)).content.attachments.size)
+
+        src.files = fotos(9_999)
+        // Antes a cópia era gravada e nunca mais abria.
+        val erro = assertFailsWith<BackupTooManyFilesException> { m.create() }
+        assertEquals(10_001, erro.entries)
+        assertEquals(BackupArchive.MAX_ATTACHMENTS + 2, erro.limit)
+    }
+
+    @Test
     fun `falha na transacao do app nao conta como restaurado`() = runTest {
         val file = AppBackupManager(Source(), clock).create()
         val src = Source().apply { failReplace = true }

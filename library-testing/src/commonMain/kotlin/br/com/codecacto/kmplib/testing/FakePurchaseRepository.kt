@@ -25,6 +25,7 @@ import br.com.codecacto.kmplib.monetization.purchase.RestoreResult
 import br.com.codecacto.kmplib.monetization.purchase.StoreItem
 import br.com.codecacto.kmplib.monetization.purchase.StoreItemsOutcome
 import br.com.codecacto.kmplib.monetization.purchase.StorePurchaseClaim
+import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionReader
 import br.com.codecacto.kmplib.monetization.purchase.StoreVerification
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionChange
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
@@ -131,7 +132,7 @@ class FakePurchaseRepository(
      * não vende consumível por id e responde `CONFIGURATION_ERROR`, como um repositório sem suporte.
      */
     private val resultadoDoConsumivelPorId: ((String) -> ConsumableItemPurchaseResult)? = null,
-) : PurchaseRepository {
+) : PurchaseRepository, StoreSubscriptionReader {
 
     /**
      * Este dublê vende avulso? `false` (o default, sem catálogo de itens) faz a venda avulsa
@@ -285,6 +286,12 @@ class FakePurchaseRepository(
     override fun currentAppUserId(): String = appUserId
 
     override suspend fun getSubscriptionInfo(): SubscriptionInfo = _subscriptionState.value
+
+    /** Quando `true`, a "loja" não responde à leitura feita antes de cada compra (2.405.0): nada é vendido. */
+    var lojaSemResposta: Boolean = false
+
+    override suspend fun readSubscriptionFromStore(): SubscriptionInfo? =
+        _subscriptionState.value.takeUnless { lojaSemResposta }
 
     /** No-op: o dublê não tem servidor com quem sincronizar; o estado já é o que ele publicou. */
     override suspend fun syncSubscriptionState() = Unit

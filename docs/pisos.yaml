@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.405.0
+    motivo: "quem já tinha assinado em outro aparelho podia pagar de novo (a loja não era relida antes da compra), e a compra em dúvida de uma conta podia ser confirmada ou apagada por outra"
+    simbolos: [PaywallHost, PaywallViewModel, FamilyPremiumScreen]
+
   - versao: 2.404.0
     motivo: "fila offline: item de uma conta podia subir na conta de quem entrou depois (ligue sessionAccount no DomainApiClient), lote de fotos desistia no 429 e item salvo durante o download sumia"
     simbolos: [RestCrudSyncEngine, RestUploadOutbox, OfflineFirstRestRepository]
