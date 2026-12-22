@@ -9,7 +9,11 @@ import br.com.codecacto.kmplib.monetization.entitlement.EntitlementProvider
 import br.com.codecacto.kmplib.monetization.entitlement.OfferingsOutcome
 import br.com.codecacto.kmplib.monetization.entitlement.PlansResult
 import br.com.codecacto.kmplib.monetization.entitlement.PurchaseOutcome
+import br.com.codecacto.kmplib.monetization.purchase.PurchaseDoubt
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseErrorCode
+import br.com.codecacto.kmplib.monetization.purchase.PurchaseGuard
+import br.com.codecacto.kmplib.monetization.purchase.PurchaseGuardCheck
+import br.com.codecacto.kmplib.monetization.purchase.PurchaseGuardState
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseManager
 import br.com.codecacto.kmplib.monetization.purchase.PurchasePackage
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseStore
@@ -19,12 +23,15 @@ import br.com.codecacto.kmplib.monetization.purchase.normalizeStoreProductId
 import br.com.codecacto.kmplib.monetization.purchase.platformPurchaseStore
 import br.com.codecacto.kmplib.monetization.purchase.StoreDeadlines
 import br.com.codecacto.kmplib.monetization.purchase.StoreIdentityStatus
+import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionAnswer
 import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionReader
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
 import br.com.codecacto.kmplib.monetization.purchase.TrialEligibility
 import br.com.codecacto.kmplib.monetization.purchase.isPaymentIncident
 import br.com.codecacto.kmplib.monetization.purchase.mayHaveCompletedAtStore
+import br.com.codecacto.kmplib.monetization.purchase.retryAtStore
 import br.com.codecacto.kmplib.monetization.purchase.userMessage
+import br.com.codecacto.kmplib.monetization.purchase.withRestoreDeadline
 import br.com.codecacto.kmplib.ui.mvi.BaseViewModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -69,10 +76,9 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - **Resposta perdida não é recusa** (2.389.0): compra que volta com falha de rede/loja/desconhecida
  *   ([mayHaveCompletedAtStore]) relê a loja antes do erro — quem já foi cobrado vê a assinatura ativa,
  *   não a oferta de novo. Recusa explícita (cartão, permissão, outra conta) mostra o erro direto.
- * - **Compra em dúvida não vira segunda cobrança** (2.403.0): pagamento pendente, pago sem acesso ou
- *   resposta perdida ficam guardados ([PurchaseDoubts]) até a loja mostrar a assinatura ativa. A
- *   orientação de esperar volta a cada releitura, e a próxima compra confere a loja antes: ativa, libera;
- *   sem resposta, a folha de compra não abre.
+ * - **Compra em dúvida não vira segunda cobrança** (2.403.0): a regra inteira é a do [PurchaseGuard], a mesma
+ *   peça que o paywall próprio usa. A orientação deriva da dúvida gravada: volta ao reabrir a tela e não some
+ *   ao dispensar o cartão, comprar ou restaurar.
  * - **Nada fica travado**: toda leitura que segura os botões tem prazo, e qualquer saída (exceção
  *   inclusive) destrava. Só a folha de compra não tem prazo — a pessoa pode estar pagando.
  * - **Um toque = uma compra**: `isPurchasing` é ligado de forma síncrona antes do `launch`; o segundo
@@ -115,6 +121,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   declarou a identidade (`MonetizationManager.bindIdentity`); app sem conta compra como sempre.
  * @param platformStore a loja desta plataforma (2.316.0) — a troca de plano só existe dentro dela.
  *   Default: a do aparelho. Teste passa uma fixa.
+ * @param purchaseGuard a trava contra a segunda cobrança; `null` = a do app ([PurchaseGuard.shared]).
  */
 class PaywallViewModel(
     private val entitlementProvider: EntitlementProvider,
@@ -123,6 +130,7 @@ class PaywallViewModel(
     private val loadMessages: suspend () -> PaywallMessages = ::loadPaywallMessages,
     private val identityGate: suspend () -> StoreIdentityStatus = { MonetizationManager.ensureIdentityForPurchase() },
     private val platformStore: () -> PurchaseStore = ::platformPurchaseStore,
+    private val purchaseGuard: PurchaseGuard? = null,
 ) : BaseViewModel<PaywallHostState, PaywallHostAction, PaywallHostEffect>(PaywallHostState()) {
 
     private var cachedMessages: PaywallMessages? = null
@@ -148,6 +156,18 @@ class PaywallViewModel(
      * degraus chegam. Antes era descartado e a tela abria no degrau da regra.
      */
     private var pendingTierId: String? = null
+
+    /** Provider sem repositório (dublê) tem a trava dele, para um não contaminar o outro. */
+    private val doubleGuard by lazy { PurchaseGuard.forDouble(entitlementProvider) }
+    private val guard: PurchaseGuard
+        get() = purchaseGuard ?: if (PurchaseManager.repository != null) PurchaseGuard.shared else doubleGuard
+
+    private var observedGuard: PurchaseGuard? = null
+    private var guardJob: Job? = null
+
+    /** A folha aberta agora é de uma compra que começou em outra tela (fechada, ou destruída pelo sistema). */
+    private var purchaseFromOtherScreen: Boolean = false
+    private var consultJob: Job? = null
 
     private suspend fun messages(): PaywallMessages =
         cachedMessages ?: loadMessages().also { cachedMessages = it }
@@ -186,9 +206,13 @@ class PaywallViewModel(
     // ---------------------------------------------------------------- leitura da oferta
 
     private fun load(forceReload: Boolean, fromGesture: Boolean) {
-        // Voltar da folha de compra da loja também é um ON_RESUME: reler no meio da compra
-        // atropelaria o resultado dela.
-        if (currentState.paywall.isPurchasing) return
+        observeGuard()
+        if (currentState.paywall.isPurchasing) {
+            // Voltar da folha de compra da loja também é um ON_RESUME: reler a oferta no meio da compra
+            // atropelaria o resultado dela. Só a consulta à loja anda, e os botões continuam presos.
+            consultStoreWhilePurchasing()
+            if (!purchaseFromOtherScreen || currentState.paywall.plans.isNotEmpty()) return
+        }
         loadJob?.cancel()
         setState {
             copy(
@@ -223,48 +247,47 @@ class PaywallViewModel(
     /** @param turn o [storeTurn] de quando a leitura começou. */
     private suspend fun readOffer(forceReload: Boolean, turn: Int) {
         val m = messages()
-        // Com prazo: estado da assinatura desatualizado não impede mostrar a oferta.
-        withTimeoutOrNull(StoreDeadlines.READ_MS) {
-            try {
-                // "Verificar agora" com compra em dúvida: o cache é justamente o de antes da aprovação.
-                if (doubt() != null || currentState.paywall.pendingPurchasePlanId != null) {
-                    entitlementProvider.refreshFromStore()
-                } else {
-                    entitlementProvider.refresh()
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                AppLogger.w(TAG, "refresh da loja falhou (${e::class.simpleName})")
-            }
-        }
+        guard.restore()
 
         val central = config.offerSource as? PaywallOfferSource.CentralWithStoreFallback
         val tierConfig = config.tiers
-        val (centralResult, storeRead, trialUsed, outsideTier) = coroutineScope {
-            val c = async { central?.readPlans?.invoke(forceReload) }
-            val s = async { entitlementProvider.loadOfferings() }
-            val t = async { readTrialUsed() }
-            val d = async { tierConfig?.let { readCurrentTier(it) } }
-            OfferRead(c.await(), s.await(), t.await(), d.await())
+        val noTrialByRule = !config.trialPolicy.offersTrial
+        // Tudo em paralelo e cada leitura com o seu prazo: nenhuma segura a tela além de 15 s, e a que não
+        // respondeu cai na reserva dela.
+        val read = coroutineScope {
+            val refresh = async { refreshAccess() }
+            val c = async {
+                central?.let { withTimeoutOrNull(StoreDeadlines.READ_MS) { it.readPlans(forceReload) } ?: PlansResult.Unavailable(null) }
+            }
+            val t = async { withTimeoutOrNull(StoreDeadlines.READ_MS) { readTrialUsed() } ?: false }
+            val s = async { readStoreOffer(noTrialByRule) { t.await() } }
+            val d = async { withTimeoutOrNull(StoreDeadlines.READ_MS) { tierConfig?.let { readCurrentTier(it) } } }
+            refresh.await()
+            val (storeRead, shelf) = s.await()
+            OfferRead(c.await(), storeRead, shelf, t.await(), d.await())
         }
+        val centralResult = read.central
+        val storeRead = read.store
+        val trialUsed = read.trialUsed
+        val outsideTier = read.outsideTier
         // Produto sem trial por regra (2.357.0): a oferta introdutória que a loja trouxer é tratada
         // como trial já usado — e a fábrica é avisada para corrigir o produto.
-        val noTrialByRule = !config.trialPolicy.offersTrial
         if (noTrialByRule) reportUnexpectedTrial(storeRead)
         val skipTrial = trialUsed || noTrialByRule
         withoutFreeTrial = skipTrial
-        val store = if (skipTrial) offeringForUsedTrial(storeRead) else storeRead
+        val store = read.shelf
 
         if (tierConfig != null) {
             applyTierOffer(tierConfig, central != null, centralResult, store, skipTrial, outsideTier, m, turn)
             return
         }
 
-        val plans = buildPlans(centralResult, packagesFor(store.pacotes, skipTrial), m)
+        val packages = packagesFor(store.pacotes, skipTrial)
+        if (store !is OfferingsOutcome.Falha) lastPackages = packages.associateBy { it.packageId }
+        val plans = buildPlans(centralResult, packages, m)
         reportOffer(central != null, centralResult, store, plans)
 
-        val subscription = readSubscription()
+        val subscription = readSubscription()?.also(guard::onSubscriptionRead)
         val isPremium = entitlementProvider.isPremium.value || subscription?.isActive == true
 
         setState {
@@ -298,28 +321,116 @@ class PaywallViewModel(
         m: PaywallMessages,
     ): PaywallState {
         if (turn != storeTurn) return this
-        if (read?.isActive == true) PurchaseDoubts.clear(entitlementProvider)
         return copy(
             isPremium = premium,
-            pendingPurchasePlanId = if (premium) null else waitingPlanId() ?: pendingPurchasePlanId,
+            pendingPurchasePlanId = waitingPlanId(premium),
             subscription = if (premium) read else null,
             grantedByCentral = premium && isGrantedByCentral(read),
-            error = if (premium) offerError else guidance(m) ?: offerError,
+            error = guidance(m, premium) ?: offerError,
         )
     }
 
     // ---------------------------------------------------------------- compra em dúvida (2.403.0)
 
-    private fun storeAccount(): String? = PurchaseManager.repository?.currentAppUserId()
-
-    private fun doubt(): PurchaseDoubt? = PurchaseDoubts.of(entitlementProvider, storeAccount())
+    private fun doubt(premium: Boolean): PurchaseDoubt? = guard.state.value.doubt?.takeIf {
+        // Com acesso já liberado, só a troca de plano ainda tem o que esperar.
+        it.asksToWait && (!premium || it.previousStoreProductId != null)
+    }
 
     /** O plano que a tela mostra como "em espera". */
-    private fun waitingPlanId(): String? = doubt()?.takeIf { it.showsGuidance }?.planId
+    private fun waitingPlanId(premium: Boolean = currentState.paywall.isPremium): String? = doubt(premium)?.productId
 
     /** A orientação de não pagar de novo, enquanto houver compra em espera. */
-    private fun guidance(m: PaywallMessages): String? =
-        doubt()?.takeIf { it.showsGuidance }?.code?.userMessage(m.purchaseErrors)
+    private fun guidance(m: PaywallMessages, premium: Boolean = currentState.paywall.isPremium): String? =
+        doubt(premium)?.code?.userMessage(m.purchaseErrors)
+
+    /** Acompanha a trava: compra vinda de outra tela e confirmação que chega depois. */
+    private fun observeGuard() {
+        val current = guard
+        current.publish()
+        if (observedGuard !== current) {
+            observedGuard = current
+            guardJob?.cancel()
+            var hadDoubt = current.state.value.doubt != null
+            guardJob = viewModelScope.launch {
+                current.state.collect { s ->
+                    val confirmed = hadDoubt && s.doubt == null && s.isConfirmed
+                    hadDoubt = s.doubt != null
+                    followOtherScreen(s)
+                    if (confirmed && !currentState.paywall.isPurchasing && !currentState.paywall.isPremium) {
+                        // A loja respondeu tarde: a tela aberta vira "assinatura ativa" sozinha.
+                        storeTurn++
+                        finish(PurchaseOutcome.Ativado, PaymentAlertKind.CompraFalhou)
+                    }
+                }
+            }
+        }
+        followOtherScreen(current.state.value)
+    }
+
+    /** Folha aberta por uma tela que já não existe: os botões ficam presos até ela terminar. */
+    private fun followOtherScreen(s: PurchaseGuardState) {
+        val plan = s.purchasingProductId
+        if (plan != null && !currentState.paywall.isPurchasing) {
+            purchaseFromOtherScreen = true
+            setState { copy(paywall = paywall.copy(isPurchasing = true, purchasingPlanId = plan)) }
+        } else if (plan == null && purchaseFromOtherScreen) {
+            purchaseFromOtherScreen = false
+            unlock()
+            load(forceReload = false, fromGesture = false)
+        }
+    }
+
+    /** Com a folha aberta, a loja pode já ter concluído: ativa, libera; senão, nada muda. */
+    private fun consultStoreWhilePurchasing() {
+        val s = guard.state.value
+        // Restauração também liga `isPurchasing`, e não há compra a conferir.
+        if (s.purchasingProductId == null && !s.isConfirmed) return
+        // Com assinatura antes da folha, "ativa" pode ser a antiga.
+        if (s.doubt?.previousStoreProductId != null || currentState.paywall.isPremium) return
+        if (consultJob?.isActive == true) return
+        consultJob = viewModelScope.launch {
+            val answer = readStore() as? StoreSubscriptionAnswer.Active ?: return@launch
+            if (!currentState.paywall.isPurchasing) return@launch
+            storeTurn++
+            purchaseFromOtherScreen = false
+            finish(PurchaseOutcome.Ativado, PaymentAlertKind.CompraFalhou, confirmed = answer.info)
+        }
+    }
+
+    /** O estado do acesso, com prazo: desatualizado, não impede mostrar a oferta. */
+    private suspend fun refreshAccess() {
+        withTimeoutOrNull(StoreDeadlines.READ_MS) {
+            try {
+                val s = guard.state.value
+                // Com compra em dúvida, o cache é justamente o de antes da aprovação.
+                if (s.doubt != null && s.purchasingProductId == null) guard.check(::readStore)
+                entitlementProvider.refresh()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "refresh da loja falhou (${e::class.simpleName})")
+            }
+        }
+    }
+
+    /**
+     * A oferta da loja como ela veio e a que vai para a tela (sem trial, quando já usado), num prazo só.
+     * Loja muda = [PurchaseErrorCode.NETWORK_ERROR].
+     */
+    private suspend fun readStoreOffer(
+        noTrialByRule: Boolean,
+        trialUsed: suspend () -> Boolean,
+    ): Pair<OfferingsOutcome, OfferingsOutcome> {
+        var read: OfferingsOutcome? = null
+        val shelf = withTimeoutOrNull(StoreDeadlines.READ_MS) {
+            val offer = entitlementProvider.loadOfferings()
+            read = offer
+            if (noTrialByRule || trialUsed()) offeringForUsedTrial(offer) else offer
+        }
+        val base = read ?: OfferingsOutcome.Falha("a loja não respondeu no prazo", PurchaseErrorCode.NETWORK_ERROR)
+        return base to (shelf ?: base)
+    }
 
     /** A assinatura, com prazo. Falha ou demora = `null`. */
     private suspend fun readSubscription(): SubscriptionInfo? = withTimeoutOrNull(StoreDeadlines.READ_MS) {
@@ -338,6 +449,8 @@ class PaywallViewModel(
     private data class OfferRead(
         val central: PlansResult?,
         val store: OfferingsOutcome,
+        /** A que vai para a tela: [store], ou a oferta sem trial. */
+        val shelf: OfferingsOutcome,
         val trialUsed: Boolean,
         val outsideTier: String?,
     )
@@ -372,7 +485,7 @@ class PaywallViewModel(
         reportOffer(usesCentral, centralResult, store, allPlans)
         reportEmptyTiers(store, byTier, allPlans)
 
-        val subscription = readSubscription()
+        val subscription = readSubscription()?.also(guard::onSubscriptionRead)
         val isPremium = entitlementProvider.isPremium.value || subscription?.isActive == true
         val activeProduct = subscription?.takeIf { isPremium }?.productId?.takeIf { it.isNotBlank() }
         val ids = tierConfig.tiers.map { it.id }
@@ -651,7 +764,9 @@ class PaywallViewModel(
             PaywallAction.ManageSubscription -> sendEffect(PaywallHostEffect.OpenSubscriptionManagement)
             PaywallAction.Back -> sendEffect(PaywallHostEffect.Close)
             PaywallAction.DismissError -> {
-                setState { copy(paywall = paywall.copy(error = null)) }
+                // A orientação de compra em espera não se dispensa.
+                val waiting = cachedMessages?.let { guidance(it) }
+                setState { copy(paywall = paywall.copy(error = waiting)) }
                 // Sem plano na tela (abriu sem rede), dispensar o aviso é tentar de novo.
                 if (currentState.paywall.plans.isEmpty() && !currentState.paywall.isPremium) {
                     load(forceReload = false, fromGesture = false)
@@ -665,11 +780,12 @@ class PaywallViewModel(
      * mensagem; o cancelamento é relançado; e a saída, qualquer que seja, destrava os botões — só os
      * DESTA vez, porque depois do resultado a pessoa já pode ter começado outra.
      */
-    private fun launchAtStore(block: suspend () -> Unit) {
+    private fun launchAtStore(block: suspend (turn: Int) -> Unit) {
         val turn = ++storeTurn
         viewModelScope.launch {
             try {
-                block()
+                guard.restore()
+                block(turn)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -680,7 +796,7 @@ class PaywallViewModel(
                     setState { copy(paywall = paywall.copy(error = text)) }
                 }
             } finally {
-                if (storeTurn == turn && currentState.paywall.isPurchasing) unlock()
+                if (storeTurn == turn && currentState.paywall.isPurchasing && !purchaseFromOtherScreen) unlock()
             }
         }
     }
@@ -700,87 +816,119 @@ class PaywallViewModel(
     /** Já há assinatura ativa DA LOJA: relê-la não provaria nada sobre uma compra nova. */
     private val hasStoreSubscription: Boolean get() = currentState.paywall.subscription?.isActive == true
 
+    /**
+     * Premium antes da compra, pela loja ou por origem desconhecida (a leitura da assinatura falhou). Só a
+     * liberação da central não conta: ali a loja ainda não tem assinatura, e a releitura prova a compra.
+     */
+    private val hadAccessBeforePurchase: Boolean
+        get() = hasStoreSubscription || currentState.paywall.let { it.isPremium && !it.grantedByCentral }
+
+    /** O produto ativo antes da folha. Sem ele, a assinatura antiga passaria por prova da compra nova. */
+    private fun activeProductBeforePurchase(): String? =
+        if (hadAccessBeforePurchase) currentState.paywall.subscription?.productId ?: UNKNOWN_PRODUCT else null
+
     /** [packageId] = `PaywallPlan.id` (compra pela camada Offerings/Packages, nunca por id cru). */
     private fun purchase(packageId: String) {
+        observeGuard()
         // Trava SÍNCRONA (antes do launch): o duplo toque não abre duas compras.
         if (currentState.paywall.isPurchasing) return
         // O card do plano ativo não compra (o botão já vem desligado; isto cobre a tela própria do app).
         if (currentState.paywall.plans.any { it.id == packageId && it.isCurrent }) return
-        // Acesso liberado pela central não conta: ali a loja ainda não tem assinatura, e a releitura prova.
-        val reconcile = !hasStoreSubscription
+        val reconcile = !hadAccessBeforePurchase
+        val activeBefore = activeProductBeforePurchase()
         setState {
             copy(
                 paywall = paywall.copy(
                     selectedPlanId = packageId,
                     isPurchasing = true,
                     purchasingPlanId = packageId,
-                    error = null,
+                    error = cachedMessages?.let { guidance(it) },
                     pendingPurchasePlanId = waitingPlanId(),
                 ),
             )
         }
-        launchAtStore {
+        launchAtStore { turn ->
             if (!identityAllowsPurchase()) return@launchAtStore
-            if (reconcile && doubt() != null && !mayBuyAgain()) return@launchAtStore
-            when (val kind = tierPurchaseFor(packageId)) {
-                TierPurchase.Normal -> finish(
-                    storeCall { entitlementProvider.purchasePackage(packageId, withoutFreeTrial) },
-                    PaymentAlertKind.CompraFalhou,
-                    purchasedPlanId = packageId,
-                    reconcileLostResult = reconcile,
-                )
-                TierPurchase.OtherStore -> {
-                    val m = messages()
-                    setState {
-                        copy(paywall = paywall.copy(isPurchasing = false, purchasingPlanId = null, error = m.tierChangeOtherStore))
+            if (guard.state.value.doubt != null && !mayBuyAgain()) return@launchAtStore
+            val kind = tierPurchaseFor(packageId)
+            if (kind == TierPurchase.OtherStore) {
+                val m = messages()
+                setState {
+                    copy(paywall = paywall.copy(isPurchasing = false, purchasingPlanId = null, error = m.tierChangeOtherStore))
+                }
+                return@launchAtStore
+            }
+            val change = kind as? TierPurchase.Change
+            val scheduled = change?.direction == SubscriptionChangeDirection.DOWNGRADE ||
+                change?.direction == SubscriptionChangeDirection.CROSSGRADE
+            val result = guard.purchase(
+                productId = packageId,
+                storeProductId = lastPackages[packageId]?.storeProductId,
+                activeStoreProductId = activeBefore,
+                takesEffectOnRenewal = scheduled,
+            ) {
+                storeCall {
+                    if (change == null) {
+                        entitlementProvider.purchasePackage(packageId, withoutFreeTrial)
+                    } else {
+                        entitlementProvider.changeSubscription(packageId, change.change)
                     }
                 }
-                is TierPurchase.Change -> finish(
-                    storeCall { entitlementProvider.changeSubscription(packageId, kind.change) },
-                    PaymentAlertKind.CompraFalhou,
-                    purchasedPlanId = packageId,
-                    scheduled = kind.direction == SubscriptionChangeDirection.DOWNGRADE ||
-                        kind.direction == SubscriptionChangeDirection.CROSSGRADE,
-                )
             }
+            // A consulta feita com a folha aberta já liberou o acesso.
+            if (storeTurn != turn) return@launchAtStore
+            if (result == null) {
+                showWaiting()
+                return@launchAtStore
+            }
+            finish(
+                result,
+                PaymentAlertKind.CompraFalhou,
+                isPurchase = true,
+                scheduled = scheduled,
+                reconcileLostResult = reconcile && change == null,
+            )
         }
     }
 
-    /**
-     * A compra anterior ficou em dúvida: confere a loja antes de abrir outra. Assinatura ativa libera o
-     * acesso; loja sem resposta não abre compra. `true` = a loja respondeu que não há assinatura.
-     */
-    private suspend fun mayBuyAgain(): Boolean = when (checkStore()) {
-        StoreCheck.INACTIVE -> true
-        StoreCheck.ACTIVE -> {
-            finish(PurchaseOutcome.Ativado, PaymentAlertKind.CompraFalhou)
-            false
+    /** A compra anterior ficou em dúvida: confere a loja antes de abrir outra ([PurchaseGuard.check]). */
+    private suspend fun mayBuyAgain(): Boolean {
+        when (guard.check(::readStore)) {
+            PurchaseGuardCheck.ALLOWED -> return true
+            PurchaseGuardCheck.ALREADY_ACTIVE -> finish(PurchaseOutcome.Ativado, PaymentAlertKind.CompraFalhou)
+            PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> showWaiting()
+            PurchaseGuardCheck.NO_ANSWER -> showWaiting(orElse = PurchaseErrorCode.NETWORK_ERROR)
         }
-        StoreCheck.NO_ANSWER -> {
-            val m = messages()
-            setState {
-                copy(
-                    paywall = paywall.copy(
-                        isPurchasing = false,
-                        purchasingPlanId = null,
-                        error = guidance(m) ?: PurchaseErrorCode.NETWORK_ERROR.userMessage(m.purchaseErrors),
-                    ),
-                )
-            }
-            false
+        return false
+    }
+
+    /** Não abriu a folha: solta os botões e mostra a orientação da compra em espera. */
+    private suspend fun showWaiting(orElse: PurchaseErrorCode? = null) {
+        val m = messages()
+        setState {
+            copy(
+                paywall = paywall.copy(
+                    isPurchasing = false,
+                    purchasingPlanId = null,
+                    pendingPurchasePlanId = waitingPlanId(),
+                    error = guidance(m) ?: orElse?.userMessage(m.purchaseErrors),
+                ),
+            )
         }
     }
 
     private fun restore() {
+        observeGuard()
         if (currentState.paywall.isPurchasing) return
-        val reconcile = !hasStoreSubscription
+        val reconcile = !hadAccessBeforePurchase
+        val waiting = cachedMessages?.let { guidance(it) }
         setState {
-            copy(paywall = paywall.copy(isPurchasing = true, purchasingPlanId = null, error = null))
+            copy(paywall = paywall.copy(isPurchasing = true, purchasingPlanId = null, error = waiting))
         }
         launchAtStore {
             if (!identityAllowsPurchase()) return@launchAtStore
             // Com prazo, porque restaurar não cobra.
-            val result = withTimeoutOrNull(StoreDeadlines.RESTORE_MS) { storeCall { entitlementProvider.restore() } }
+            val result = withRestoreDeadline { storeCall { entitlementProvider.restore() } }
                 ?: PurchaseOutcome.Falha("restauração sem resposta da loja", PurchaseErrorCode.NETWORK_ERROR)
             finish(result, PaymentAlertKind.RestauracaoFalhou, reconcileLostResult = reconcile)
         }
@@ -789,12 +937,12 @@ class PaywallViewModel(
     /**
      * A porta da identidade antes de compra e restauração: com a loja anônima ou na conta anterior do
      * aparelho, a assinatura iria para outra pessoa (ou para ninguém). Recusa com mensagem na tela; o
-     * alerta (`CompraSemIdentidade`) já saiu da porta. Falha inesperada da porta também recusa — na
+     * alerta (`CompraSemIdentidade`) já saiu da porta. Falha inesperada ou demora da porta também recusa — na
      * dúvida sobre de quem é a compra, não se vende.
      */
     private suspend fun identityAllowsPurchase(): Boolean {
         val status = try {
-            identityGate()
+            withTimeoutOrNull(StoreDeadlines.READ_MS) { identityGate() } ?: StoreIdentityStatus.MISMATCH
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -804,7 +952,8 @@ class PaywallViewModel(
         if (status.allowsPurchase) return true
         val m = messages()
         setState {
-            copy(paywall = paywall.copy(isPurchasing = false, purchasingPlanId = null, error = m.identityUnconfirmed))
+            val text = guidance(m) ?: m.identityUnconfirmed
+            copy(paywall = paywall.copy(isPurchasing = false, purchasingPlanId = null, error = text))
         }
         return false
     }
@@ -812,7 +961,8 @@ class PaywallViewModel(
     /**
      * @param scheduled troca que só vale na renovação (descer de degrau, trocar o ciclo): a loja conclui
      *   com sucesso e a assinatura ativa continua a antiga até a data — a tela avisa, não comemora.
-     * @param purchasedPlanId o plano da compra; `null` = restauração, que não cobra e não deixa dúvida.
+     * @param isPurchase `false` = restauração, que não cobra.
+     * @param confirmed a assinatura ativa que a consulta à loja já trouxe.
      * @param reconcileLostResult falha que pode ter passado na loja ([mayHaveCompletedAtStore]) relê a
      *   loja e, ativa, vira [PurchaseOutcome.Ativado]. Só quem não tinha assinatura da loja antes (senão a
      *   loja ativa é a assinatura antiga, não esta compra).
@@ -820,31 +970,45 @@ class PaywallViewModel(
     private suspend fun finish(
         result: PurchaseOutcome,
         failureKind: PaymentAlertKind,
-        purchasedPlanId: String? = null,
+        isPurchase: Boolean = false,
         scheduled: Boolean = false,
         reconcileLostResult: Boolean = false,
+        confirmed: SubscriptionInfo? = null,
     ) {
         val m = messages()
         // A releitura roda com `isPurchasing` ainda ligado: segura o 2º toque e o ON_RESUME.
-        val check = if (reconcileLostResult && result is PurchaseOutcome.Falha && result.code.mayHaveCompletedAtStore) {
-            checkStore()
-        } else {
-            null
+        // Pago sem acesso já é o fim da insistência do provider: reler aqui só faria a pessoa esperar em dobro.
+        val lostCode = (result as? PurchaseOutcome.Falha)?.code?.takeIf {
+            reconcileLostResult && it.mayHaveCompletedAtStore && it != PurchaseErrorCode.PAID_WITHOUT_ACCESS
         }
-        if (check == StoreCheck.ACTIVE && result is PurchaseOutcome.Falha) {
-            AppLogger.i(TAG, "compra voltou com falha (${result.code}) mas a loja está ativa — tratada como concluída")
+        val check = lostCode?.let { checkStore(it) }
+        val active = (check as? StoreSubscriptionAnswer.Active)?.info ?: confirmed
+        if (check is StoreSubscriptionAnswer.Active) {
+            AppLogger.i(TAG, "compra voltou com falha ($lostCode) mas a loja está ativa — tratada como concluída")
         }
-        val outcome = if (check == StoreCheck.ACTIVE) PurchaseOutcome.Ativado else result
+        val outcome = if (check is StoreSubscriptionAnswer.Active) PurchaseOutcome.Ativado else result
         unlock()
         when (outcome) {
             PurchaseOutcome.Ativado -> {
-                PurchaseDoubts.clear(entitlementProvider)
                 val turn = storeTurn
                 setState {
                     copy(paywall = paywall.copy(isPremium = true, pendingPurchasePlanId = null, grantedByCentral = false, error = null))
                 }
+                active?.let(guard::onSubscriptionRead)
                 val subscription = readSubscription()
-                if (storeTurn == turn) setState { copy(paywall = paywall.copy(subscription = subscription ?: paywall.subscription)) }
+                guard.onSubscriptionRead(subscription?.takeIf { it.isActive } ?: SubscriptionInfo(isActive = true))
+                if (storeTurn == turn) {
+                    setState {
+                        copy(
+                            paywall = paywall.copy(
+                                subscription = subscription ?: paywall.subscription,
+                                // Restaurar com uma troca de plano em espera: a assinatura antiga não a prova.
+                                pendingPurchasePlanId = waitingPlanId(premium = true),
+                                error = guidance(m, premium = true),
+                            ),
+                        )
+                    }
+                }
                 if (scheduled) sendEffect(PaywallHostEffect.ShowMessage(m.tierChangeScheduled))
                 try {
                     config.onPremiumActivated()
@@ -867,31 +1031,21 @@ class PaywallViewModel(
                 if (waiting == null) sendEffect(PaywallHostEffect.ShowMessage(m.nothingToRestore)) else showError(waiting)
             }
             PurchaseOutcome.Cancelado -> guidance(m)?.let { showError(it) }
-            PurchaseOutcome.Indisponivel -> showError(m.unavailable)
+            PurchaseOutcome.Indisponivel -> showError(guidance(m) ?: m.unavailable)
             is PurchaseOutcome.Falha -> {
                 if (outcome.code.isPaymentIncident) {
                     paymentAlerts.report(failureKind, detalhe = "code=${outcome.code}")
                 }
                 // A loja nem respondeu à conferência: a pessoa pode ter pago, e vale a orientação de esperar.
                 // Sem rede, a mensagem da rede é a certa; a próxima compra confere a loja do mesmo jeito.
-                val unanswered = check == StoreCheck.NO_ANSWER && outcome.code != PurchaseErrorCode.NETWORK_ERROR
-                val code = if (unanswered && purchasedPlanId != null) {
-                    PurchaseErrorCode.PAID_WITHOUT_ACCESS
-                } else {
-                    outcome.code
-                }
-                if (reconcileLostResult && purchasedPlanId != null && code.leavesDoubt) {
-                    PurchaseDoubts.record(entitlementProvider, storeAccount(), PurchaseDoubt(purchasedPlanId, code))
-                }
+                val unanswered = check == StoreSubscriptionAnswer.NoAnswer && outcome.code != PurchaseErrorCode.NETWORK_ERROR
+                // Só a mensagem: na trava fica o código que a loja deu.
+                val shown = if (unanswered && isPurchase) PurchaseErrorCode.PAID_WITHOUT_ACCESS else outcome.code
                 setState {
                     copy(
                         paywall = paywall.copy(
-                            error = code.userMessage(m.purchaseErrors),
-                            pendingPurchasePlanId = if (code.asksToWait) {
-                                purchasedPlanId ?: paywall.selectedPlanId
-                            } else {
-                                paywall.pendingPurchasePlanId
-                            },
+                            error = guidance(m) ?: shown.userMessage(m.purchaseErrors),
+                            pendingPurchasePlanId = waitingPlanId(),
                         ),
                     )
                 }
@@ -901,34 +1055,52 @@ class PaywallViewModel(
 
     private fun showError(text: String) = setState { copy(paywall = paywall.copy(error = text)) }
 
-    /** [NO_ANSWER] = a leitura falhou ou não terminou no prazo: não confirma nem nega. */
-    private enum class StoreCheck { ACTIVE, INACTIVE, NO_ANSWER }
+    /**
+     * A resposta da compra se perdeu: a loja diz que há assinatura ativa? Insiste até ela responder, dentro
+     * de 20 s. Sem rede não insiste, para a mensagem certa não demorar; a próxima compra confere de novo.
+     */
+    private suspend fun checkStore(code: PurchaseErrorCode): StoreSubscriptionAnswer =
+        if (code == PurchaseErrorCode.NETWORK_ERROR) {
+            readStore()
+        } else {
+            retryAtStore(isFinal = { true }) { readStore().takeIf { it != StoreSubscriptionAnswer.NoAnswer } }
+                ?: StoreSubscriptionAnswer.NoAnswer
+        }
 
     /**
-     * A loja, lida AGORA e sem cache, diz que há assinatura ativa? Só a assinatura da loja prova a compra:
-     * o `isPremium` pode vir da central.
+     * A assinatura na loja, lida AGORA e sem cache. Só ela prova a compra: o `isPremium` pode vir da central.
+     * Vale a leitura do repositório corrente, que sabe dizer "não respondi" mesmo quando o app embrulha o
+     * provider; o caminho do provider é o de dublê sem repositório.
      */
-    private suspend fun checkStore(): StoreCheck = withTimeoutOrNull(StoreDeadlines.READ_MS) {
+    private suspend fun readStore(): StoreSubscriptionAnswer = withTimeoutOrNull(StoreDeadlines.READ_MS) {
         try {
-            val reader = entitlementProvider as? StoreSubscriptionReader
+            val reader = PurchaseManager.repository as? StoreSubscriptionReader
+                ?: entitlementProvider as? StoreSubscriptionReader
             val subscription = if (reader != null) {
-                reader.readSubscriptionFromStore() ?: return@withTimeoutOrNull StoreCheck.NO_ANSWER
+                reader.readSubscriptionFromStore() ?: return@withTimeoutOrNull StoreSubscriptionAnswer.NoAnswer
             } else {
                 entitlementProvider.refreshFromStore()
                 entitlementProvider.subscriptionInfo()
             }
-            if (subscription?.isActive == true) StoreCheck.ACTIVE else StoreCheck.INACTIVE
+            if (subscription?.isActive == true) {
+                StoreSubscriptionAnswer.Active(subscription)
+            } else {
+                StoreSubscriptionAnswer.Inactive
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             AppLogger.w(TAG, "releitura da loja falhou (${e::class.simpleName})")
-            StoreCheck.NO_ANSWER
+            StoreSubscriptionAnswer.NoAnswer
         }
-    } ?: StoreCheck.NO_ANSWER
+    } ?: StoreSubscriptionAnswer.NoAnswer
 
     private companion object {
         const val TAG = "PaywallViewModel"
         const val MAX_DETAIL = 120
+
+        /** Havia acesso antes da compra, mas a loja não disse de qual produto. */
+        const val UNKNOWN_PRODUCT = "desconhecido"
 
         /** Mantém a escolha se o plano ainda existe; senão, o de destaque; senão, o primeiro. */
         fun selectedPlanFor(plans: List<PaywallPlan>, current: String?): String? =

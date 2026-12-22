@@ -123,7 +123,8 @@ data class PurchaseErrorTexts(
     val productNotFound: String =
         "Este plano não está disponível no momento.",
     val paymentPending: String =
-        "Pagamento em análise pela loja. Seu acesso é liberado assim que for confirmado.",
+        "Pagamento em análise pela loja. Não pague de novo: seu acesso é liberado assim que " +
+            "for confirmado.",
     val paymentDeclined: String =
         "Pagamento recusado. Verifique a forma de pagamento cadastrada na loja e tente novamente.",
     val alreadyOwned: String =

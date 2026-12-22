@@ -110,4 +110,17 @@ class SubscriptionStateHolderTest {
         assertTrue(holder.completeRead(nova, ativa))
         assertEquals(ativa, holder.info)
     }
+
+    @Test
+    fun `toda leitura ativa aplicada e avisada, e a descartada nao`() {
+        val seen = mutableListOf<SubscriptionInfo>()
+        val holder = SubscriptionStateHolder(onActive = { seen += it })
+        holder.publish(inativa)
+        holder.publish(ativa)
+        holder.completeRead(holder.beginRead(), ativa)
+        val old = holder.beginRead()
+        holder.identityChanged(ativa)
+        holder.completeRead(old, ativa)
+        assertEquals(3, seen.size)
+    }
 }

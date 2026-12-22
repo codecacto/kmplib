@@ -236,7 +236,7 @@
     <string name="kmplib_purchase_network">Sin conexión a internet. Verifique su red e inténtelo de nuevo.</string>
     <string name="kmplib_purchase_store">La tienda no está disponible en este momento. Inténtelo de nuevo en unos minutos.</string>
     <string name="kmplib_purchase_product_not_found">Este plan no está disponible en este momento.</string>
-    <string name="kmplib_purchase_pending">Pago en revisión por la tienda. Su acceso se habilita en cuanto se confirme.</string>
+    <string name="kmplib_purchase_pending">Pago en revisión por la tienda. No pague de nuevo: su acceso se habilita en cuanto se confirme.</string>
     <string name="kmplib_purchase_declined">Pago rechazado. Verifique el método de pago registrado en la tienda e inténtelo de nuevo.</string>
     <string name="kmplib_purchase_already_owned">Ya tiene esta suscripción activa. Use "Restaurar compras" para habilitar el acceso.</string>
     <string name="kmplib_purchase_configuration">No se pudo iniciar la compra ahora. Ya fuimos notificados — inténtelo de nuevo más tarde.</string>

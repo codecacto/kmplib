@@ -35,9 +35,14 @@ internal class RevenueCatPurchaseRepository(
      * Estado da assinatura + sinal de leitura + geração de identidade (2.250.0). O `isActive = false`
      * inicial é **marcador**, não resposta — ver [SubscriptionStateHolder].
      */
-    private val holder = SubscriptionStateHolder()
+    private val holder = SubscriptionStateHolder(onActive = { onActiveRead(it) })
     override val subscriptionState: Flow<SubscriptionInfo> = holder.subscriptionState
     override val subscriptionReadState: Flow<SubscriptionReadState> = holder.readState
+
+    /** Assinatura ativa, lida em qualquer ponto do app, encerra a compra em dúvida (2.403.0). */
+    private fun onActiveRead(info: SubscriptionInfo) {
+        if (!detached) PurchaseGuard.shared.onSubscriptionRead(info)
+    }
 
     /** Estado vindo de um `CustomerInfo` do sujeito corrente (compra, restauração, listener). */
     private fun publish(info: SubscriptionInfo) {
@@ -223,15 +228,8 @@ internal class RevenueCatPurchaseRepository(
         if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
         // Recarrega o MESMO offering que estava na tela se o pacote nao esta em cache (ex.: primeira
         // compra sem getOfferings) — o identifier `$rc_monthly` existe nos dois offerings.
-        val pkg = cachedPackages[packageId]
-            ?: run {
-                readOffering(cachedOfferingId)
-                cachedPackages[packageId]
-            }
-            ?: return PurchaseResult.Error(
-                message = "Pacote nao encontrado: $packageId",
-                code = PurchaseErrorCode.PRODUCT_NOT_FOUND
-            )
+        val pkg = cachedOrReloaded(packageId, { cachedPackages[packageId] }) { readOffering(cachedOfferingId) }
+            .getOrElse { return it.toPurchaseError() }
 
         // Trial ja usado na outra ponta: no Play, compra o PLANO BASE (sem a fase gratis). Na Apple
         // nao ha opcao sem a oferta no mesmo produto — compra o pacote (docs/43 §6).
@@ -261,7 +259,7 @@ internal class RevenueCatPurchaseRepository(
                 )
             }
         }
-        return result.withStoreConfirmation { rereadSubscription() }
+        return result.withStoreConfirmation { confirmSubscription() }
     }
 
     /**
@@ -272,15 +270,8 @@ internal class RevenueCatPurchaseRepository(
     override suspend fun changeSubscription(packageId: String, change: SubscriptionChange): PurchaseResult {
         // App infantil (2.259.0): troca também é compra — passa pelo portão de pais.
         if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
-        val pkg = cachedPackages[packageId]
-            ?: run {
-                readOffering(cachedOfferingId)
-                cachedPackages[packageId]
-            }
-            ?: return PurchaseResult.Error(
-                message = "Pacote nao encontrado: $packageId",
-                code = PurchaseErrorCode.PRODUCT_NOT_FOUND
-            )
+        val pkg = cachedOrReloaded(packageId, { cachedPackages[packageId] }) { readOffering(cachedOfferingId) }
+            .getOrElse { return it.toPurchaseError() }
         val oldProductId = normalizeStoreProductId(change.oldProductId)
         if (oldProductId.isEmpty()) {
             return PurchaseResult.Error(
@@ -304,7 +295,7 @@ internal class RevenueCatPurchaseRepository(
                 replacementMode = change.replacementMode.toGoogleReplacementMode(),
             )
         }
-        return result.withStoreConfirmation { rereadSubscription() }
+        return result.withStoreConfirmation { confirmSubscription() }
     }
 
     @Deprecated(
@@ -416,8 +407,8 @@ internal class RevenueCatPurchaseRepository(
         }
     }
 
-    override suspend fun restorePurchases(): RestoreResult {
-        return suspendCancellableCoroutine { continuation ->
+    override suspend fun restorePurchases(): RestoreResult = restoreBehindParentalGate {
+        suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.restorePurchases(
                 onError = { error ->
                     // `restorePurchases` não informa "cancelou"; o código tipado é a única forma de
@@ -657,6 +648,10 @@ internal class RevenueCatPurchaseRepository(
         }
 
     override suspend fun restoreItems(): ItemRestoreResult {
+        // App infantil: como em [restorePurchases].
+        if (!ParentalGate.awaitPassOrRecent()) {
+            return ItemRestoreResult.Failed(PurchaseErrorCode.USER_CANCELLED, "portao de pais nao passou")
+        }
         return suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.restorePurchases(
                 onError = { error ->

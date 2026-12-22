@@ -9,17 +9,17 @@ import br.com.codecacto.kmplib.monetization.purchase.PurchaseManager
 import br.com.codecacto.kmplib.monetization.purchase.PurchasePackage
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseResult
 import br.com.codecacto.kmplib.monetization.purchase.RestoreResult
-import br.com.codecacto.kmplib.monetization.purchase.StoreDeadlines
 import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionReader
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionChange
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
+import br.com.codecacto.kmplib.monetization.purchase.confirmSubscription
 import br.com.codecacto.kmplib.monetization.purchase.hasStoreApiKey
 import br.com.codecacto.kmplib.monetization.purchase.rereadSubscription
+import br.com.codecacto.kmplib.monetization.purchase.withRestoreDeadline
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Fachada de **assinatura offline** — fonte do estado **premium/Free** do app (mapeia RevenueCat →
@@ -261,13 +261,13 @@ class PurchaseManagerEntitlementProvider : EntitlementProvider, StoreSubscriptio
     /**
      * Compra concluída só vira [PurchaseOutcome.Ativado] com a assinatura ATIVA. O `CustomerInfo` que
      * volta com a compra pode vir sem o entitlement (backend atrasado, produto fora do entitlement):
-     * nesse caso relê a loja sem cache e, ainda inativa, devolve
+     * nesse caso relê a loja sem cache (até 20 s) e, ainda inativa, devolve
      * [PurchaseErrorCode.PAID_WITHOUT_ACCESS]. Só assinatura passa por aqui — item avulso e consumível
      * têm o caminho deles (`purchaseItem`/`purchaseConsumableItem`), onde não há entitlement.
      */
     private suspend fun outcomeOf(result: PurchaseResult): PurchaseOutcome = when (result) {
         is PurchaseResult.Success ->
-            if (result.subscriptionInfo.isActive || readSubscriptionFromStore()?.isActive == true) {
+            if (result.subscriptionInfo.isActive || confirmedByReread()) {
                 PurchaseOutcome.Ativado
             } else {
                 AppLogger.w(TAG, "compra concluída sem assinatura ativa, mesmo relendo a loja")
@@ -278,6 +278,12 @@ class PurchaseManagerEntitlementProvider : EntitlementProvider, StoreSubscriptio
             }
         is PurchaseResult.Cancelled -> PurchaseOutcome.Cancelado
         is PurchaseResult.Error -> PurchaseOutcome.Falha(result.message, result.code)
+    }
+
+    /** O repositório que sabe ler a loja já insistiu antes de responder: não se espera duas vezes. */
+    private suspend fun confirmedByReread(): Boolean {
+        val repo = PurchaseManager.repository ?: return false
+        return repo !is StoreSubscriptionReader && repo.confirmSubscription()?.isActive == true
     }
 
     override suspend fun changeSubscription(packageId: String, change: SubscriptionChange): PurchaseOutcome {
@@ -291,7 +297,7 @@ class PurchaseManagerEntitlementProvider : EntitlementProvider, StoreSubscriptio
      */
     override suspend fun restore(): PurchaseOutcome {
         val repo = PurchaseManager.repository ?: return PurchaseOutcome.Indisponivel
-        val result = withTimeoutOrNull(StoreDeadlines.RESTORE_MS) { repo.restorePurchases() }
+        val result = withRestoreDeadline { repo.restorePurchases() }
             ?: return PurchaseOutcome.Falha("restauração sem resposta da loja", PurchaseErrorCode.NETWORK_ERROR)
         return when (val r = result) {
             is RestoreResult.Success ->

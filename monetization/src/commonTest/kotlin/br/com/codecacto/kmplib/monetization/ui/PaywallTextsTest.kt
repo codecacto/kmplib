@@ -21,7 +21,7 @@ class PaywallTextsTest {
             t.activeDescription, t.renewsAtLabel, t.expiresAtLabel, t.manageSubscription,
             t.legalInfoTitle, t.autoRenewalNotice, t.subscriptionDisclosure, t.privacyPolicy,
             t.termsOfUse, t.needHelpTitle, t.needHelpDescription, t.needHelpButton,
-            t.backContentDescription, t.errorDismiss,
+            t.backContentDescription, t.errorDismiss, t.retryPlans,
         ).forEach { texto ->
             assertFalse(semAcento.containsMatchIn(texto), "texto sem acento: $texto")
         }

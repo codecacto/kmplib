@@ -86,6 +86,8 @@ import br.com.codecacto.kmplib.platform.automation.TopBarTestTags
  *   portal"). So renderiza no estado nao-premium.
  * @param onSelectTier toque num chip de degrau (2.316.0) — so existe com `state.tiers`. O [PaywallHost]
  *   liga em `PaywallHostAction.SelectTier`; `null` desenha os chips desligados.
+ * @param onRetryPlans "Tentar de novo" quando não há plano na tela (2.403.0); `null` = sem o botão. O
+ *   [PaywallHost] liga na releitura da oferta.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -99,6 +101,7 @@ fun PaywallScreen(
     onSelectTier: ((String) -> Unit)? = null,
     beforePlansContent: (@Composable () -> Unit)? = null,
     afterPlansContent: (@Composable () -> Unit)? = null,
+    onRetryPlans: (() -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -136,6 +139,7 @@ fun PaywallScreen(
             beforePlansContent = beforePlansContent,
             afterPlansContent = afterPlansContent,
             onSelectTier = onSelectTier,
+            onRetryPlans = onRetryPlans,
         )
     }
 }
@@ -181,6 +185,7 @@ fun PaywallContent(
     onSelectTier: ((String) -> Unit)? = null,
     beforePlansContent: (@Composable () -> Unit)? = null,
     afterPlansContent: (@Composable () -> Unit)? = null,
+    onRetryPlans: (() -> Unit)? = null,
 ) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val wide = maxWidth >= 600.dp
@@ -223,7 +228,7 @@ fun PaywallContent(
                     } else {
                         beforePlansContent?.invoke()
                         TierSelector(state = state, texts = texts, onSelectTier = onSelectTier)
-                        PlansSection(state = state, onAction = onAction, texts = texts)
+                        PlansSection(state = state, onAction = onAction, texts = texts, onRetry = onRetryPlans)
                         afterPlansContent?.invoke()
                         LegalDisclosureSection(texts = texts, onAction = onAction)
                         RestoreButton(
@@ -374,6 +379,7 @@ private fun PlansSection(
     onAction: (PaywallAction) -> Unit,
     texts: PaywallTexts,
     changing: Boolean = false,
+    onRetry: (() -> Unit)? = null,
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(
@@ -407,6 +413,14 @@ private fun PlansSection(
                         .padding(vertical = 16.dp),
                     textAlign = TextAlign.Center,
                 )
+                onRetry?.let { retry ->
+                    AppButton(
+                        text = texts.retryPlans,
+                        onClick = retry,
+                        enabled = !state.isPurchasing,
+                        modifier = Modifier.fillMaxWidth().testTag(PaywallTestTags.TENTAR_DE_NOVO),
+                    )
+                }
             }
 
             else -> {

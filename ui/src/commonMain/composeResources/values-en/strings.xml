@@ -236,7 +236,7 @@
     <string name="kmplib_purchase_network">No internet connection. Check your network and try again.</string>
     <string name="kmplib_purchase_store">The store is unavailable right now. Try again in a few minutes.</string>
     <string name="kmplib_purchase_product_not_found">This plan is not available right now.</string>
-    <string name="kmplib_purchase_pending">Payment under review by the store. Your access is granted as soon as it is confirmed.</string>
+    <string name="kmplib_purchase_pending">Payment under review by the store. Do not pay again: your access is granted as soon as it is confirmed.</string>
     <string name="kmplib_purchase_declined">Payment declined. Check the payment method registered in the store and try again.</string>
     <string name="kmplib_purchase_already_owned">You already have this subscription active. Use "Restore purchases" to unlock access.</string>
     <string name="kmplib_purchase_configuration">Could not start the purchase right now. We have been notified — try again later.</string>

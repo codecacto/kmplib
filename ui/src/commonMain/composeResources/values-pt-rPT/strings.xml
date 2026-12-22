@@ -236,7 +236,7 @@
     <string name="kmplib_purchase_network">Sem ligação à internet. Verifique a sua rede e tente novamente.</string>
     <string name="kmplib_purchase_store">A loja está indisponível de momento. Tente novamente dentro de alguns minutos.</string>
     <string name="kmplib_purchase_product_not_found">Este plano não está disponível de momento.</string>
-    <string name="kmplib_purchase_pending">Pagamento em análise pela loja. O seu acesso é libertado assim que for confirmado.</string>
+    <string name="kmplib_purchase_pending">Pagamento em análise pela loja. Não pague de novo: o seu acesso é libertado assim que for confirmado.</string>
     <string name="kmplib_purchase_declined">Pagamento recusado. Verifique o método de pagamento registado na loja e tente novamente.</string>
     <string name="kmplib_purchase_already_owned">Já tem esta subscrição ativa. Utilize "Restaurar compras" para libertar o acesso.</string>
     <string name="kmplib_purchase_configuration">Não foi possível iniciar a compra agora. Já fomos avisados — tente novamente mais tarde.</string>

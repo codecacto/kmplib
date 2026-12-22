@@ -24,7 +24,10 @@ import kotlinx.coroutines.flow.update
  * Tudo num único `MutableStateFlow` atualizado por `update {}`: conferir a geração e publicar é UMA
  * operação atômica, então uma troca de identidade em outra thread não entra no meio.
  */
-internal class SubscriptionStateHolder {
+internal class SubscriptionStateHolder(
+    /** Toda leitura ATIVA aplicada (abertura, releitura, compra, aviso do SDK) passa por aqui (2.403.0). */
+    private val onActive: (SubscriptionInfo) -> Unit = {},
+) {
 
     internal data class Snapshot(
         val info: SubscriptionInfo = SubscriptionInfo(isActive = false),
@@ -49,6 +52,7 @@ internal class SubscriptionStateHolder {
      */
     fun publish(info: SubscriptionInfo) {
         snapshot.update { it.copy(info = info, readState = nextReadState(it.readState, succeeded = true)) }
+        notifyActive(info)
     }
 
     /** O sujeito mudou (`logIn`/`logOut`): leituras em voo ficam velhas, e [info] é o do novo sujeito. */
@@ -60,6 +64,7 @@ internal class SubscriptionStateHolder {
                 generation = it.generation + 1,
             )
         }
+        notifyActive(info)
     }
 
     /** Marca o início de uma leitura; devolva o token a [completeRead]. */
@@ -84,7 +89,12 @@ internal class SubscriptionStateHolder {
                 }
             }
         }
+        if (applied && info != null) notifyActive(info)
         return applied
+    }
+
+    private fun notifyActive(info: SubscriptionInfo) {
+        if (info.isActive) onActive(info)
     }
 }
 

@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Resposta da porta da compra ([StoreIdentityBinder.ensureForPurchase] /
@@ -283,7 +284,13 @@ class StoreIdentityBinder internal constructor(
     private suspend fun identifyLocked(id: String): PurchaseIdentityError? {
         val current = store.currentAppUserId() ?: return null // sem loja: nada a identificar
         if (current == id) return null
-        val error = store.identify(id).exceptionOrNull() ?: return null
+        val result = withTimeoutOrNull(StoreDeadlines.READ_MS) { store.identify(id) }
+        if (result == null) {
+            // Sem prazo, a trava ficaria presa e nenhuma compra nem troca de conta andaria.
+            AppLogger.w(TAG, "identify sem resposta da loja")
+            return PurchaseIdentityError.NETWORK
+        }
+        val error = result.exceptionOrNull() ?: return null
         val reason = (error as? PurchaseIdentityException)?.reason ?: PurchaseIdentityError.UNKNOWN
         AppLogger.w(TAG, "identify falhou (${reason.name})")
         if (reason != PurchaseIdentityError.NETWORK && reason != PurchaseIdentityError.NOT_CONFIGURED) {
@@ -298,9 +305,12 @@ class StoreIdentityBinder internal constructor(
     private suspend fun resetLocked() {
         val current = store.currentAppUserId() ?: return
         if (PurchaseIdentity.isAnonymous(current)) return
-        store.resetIdentity().onFailure { e ->
-            // Não-fatal: a porta da compra compara igualdade, então a conta anterior não vende.
-            AppLogger.w(TAG, "resetIdentity falhou (${e::class.simpleName})")
+        // Não-fatal: a porta da compra compara igualdade, então a conta anterior não vende.
+        val result = withTimeoutOrNull(StoreDeadlines.READ_MS) { store.resetIdentity() }
+        if (result == null) {
+            AppLogger.w(TAG, "resetIdentity sem resposta da loja")
+        } else {
+            result.onFailure { e -> AppLogger.w(TAG, "resetIdentity falhou (${e::class.simpleName})") }
         }
     }
 

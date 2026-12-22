@@ -59,6 +59,9 @@ object PaywallTestTags {
     /** Mensagem de "nenhum plano disponível" — o paywall vazio, que a suíte precisa distinguir. */
     const val SEM_PLANOS: String = "paywall-sem-planos"
 
+    /** "Tentar de novo" no paywall sem plano (2.403.0). */
+    const val TENTAR_DE_NOVO: String = "paywall-btn-tentar-de-novo"
+
     /** Card de erro do paywall. */
     const val ERRO: String = "paywall-erro"
 

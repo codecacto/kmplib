@@ -9,9 +9,13 @@ import br.com.codecacto.kmplib.monetization.purchase.PurchaseRepository
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseResult
 import br.com.codecacto.kmplib.monetization.purchase.RestoreResult
 import br.com.codecacto.kmplib.monetization.purchase.StoreReplacementMode
+import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionAnswer
 import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionReader
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionChange
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
+import br.com.codecacto.kmplib.monetization.purchase.cachedOrReloaded
+import br.com.codecacto.kmplib.monetization.purchase.checkSubscriptionAtStore
+import br.com.codecacto.kmplib.monetization.purchase.toPurchaseError
 import br.com.codecacto.kmplib.monetization.purchase.withStoreConfirmation
 import br.com.codecacto.kmplib.observability.CrashLevel
 import br.com.codecacto.kmplib.observability.CrashReporter
@@ -105,11 +109,11 @@ class PurchaseWithoutAccessTest {
     }
 
     @Test
-    fun `releitura que nunca termina desiste em 15 segundos`() = runTest {
+    fun `releitura que nunca termina desiste em 20 segundos`() = runTest {
         PurchaseManager.initializeWith(SilentStore(PurchaseResult.Success(inactive)))
         val compra = assertIs<PurchaseOutcome.Falha>(PurchaseManagerEntitlementProvider().purchasePackage("m"))
         assertEquals(PurchaseErrorCode.PAID_WITHOUT_ACCESS, compra.code)
-        assertEquals(15_000L, currentTime)
+        assertEquals(20_000L, currentTime)
     }
 
     @Test
@@ -152,6 +156,54 @@ class PurchaseWithoutAccessTest {
         PurchaseManager.reset()
         PurchaseManager.initializeWith(Reader(inactive))
         assertEquals(inactive, PurchaseManagerEntitlementProvider().readSubscriptionFromStore())
+    }
+
+    @Test
+    fun `repositorio que ja insistiu na loja nao e relido pelo provider`() = runTest {
+        var reads = 0
+        PurchaseManager.initializeWith(object : PurchaseRepository by FakePurchaseRepository(), StoreSubscriptionReader {
+            override suspend fun purchasePackage(packageId: String, withoutFreeTrial: Boolean) = PurchaseResult.Success(inactive)
+            override suspend fun readSubscriptionFromStore(): SubscriptionInfo { reads++; return inactive }
+        })
+        val compra = assertIs<PurchaseOutcome.Falha>(PurchaseManagerEntitlementProvider().purchasePackage("m"))
+        assertEquals(PurchaseErrorCode.PAID_WITHOUT_ACCESS, compra.code)
+        assertEquals(0, reads)
+    }
+
+    @Test
+    fun `assinatura que aparece na segunda tentativa vira Ativado`() = runTest {
+        var reads = 0
+        PurchaseManager.initializeWith(object : PurchaseRepository by FakePurchaseRepository() {
+            override suspend fun purchasePackage(packageId: String, withoutFreeTrial: Boolean) = PurchaseResult.Success(inactive)
+            override suspend fun refreshSubscriptionState() { reads++ }
+            override suspend fun getSubscriptionInfo() = if (reads >= 2) active else inactive
+        })
+        assertEquals<PurchaseOutcome>(PurchaseOutcome.Ativado, PurchaseManagerEntitlementProvider().purchasePackage("m"))
+        assertEquals(2, reads)
+    }
+
+    @Test
+    fun `quem usa o repositorio direto distingue inativa de sem resposta`() = runTest {
+        class Reader(val answer: SubscriptionInfo?) :
+            PurchaseRepository by FakePurchaseRepository(), StoreSubscriptionReader {
+            override suspend fun readSubscriptionFromStore() = answer
+        }
+        assertEquals<StoreSubscriptionAnswer>(StoreSubscriptionAnswer.NoAnswer, Reader(null).checkSubscriptionAtStore())
+        assertEquals<StoreSubscriptionAnswer>(StoreSubscriptionAnswer.Inactive, Reader(inactive).checkSubscriptionAtStore())
+        assertEquals<StoreSubscriptionAnswer>(StoreSubscriptionAnswer.Active(active), Reader(active).checkSubscriptionAtStore())
+        // Repositório que não sabe dizer: nunca "inativa".
+        val plain = CachedStore(PurchaseResult.Cancelled, onServer = inactive)
+        assertEquals<StoreSubscriptionAnswer>(StoreSubscriptionAnswer.NoAnswer, plain.checkSubscriptionAtStore())
+    }
+
+    @Test
+    fun `item recarregado antes da folha tem prazo de 15 s`() = runTest {
+        assertEquals("a", cachedOrReloaded("a", { "a" }) { error("não devia recarregar") }.getOrThrow())
+        val silent = cachedOrReloaded<String>("a", { null }) { awaitCancellation() }
+        assertEquals(15_000L, currentTime)
+        assertEquals(PurchaseErrorCode.NETWORK_ERROR, silent.exceptionOrNull()?.toPurchaseError()?.code)
+        val missing = cachedOrReloaded<String>("a", { null }) {}
+        assertEquals(PurchaseErrorCode.PRODUCT_NOT_FOUND, missing.exceptionOrNull()?.toPurchaseError()?.code)
     }
 
     // ------------------------------------------ compra direta pelo repositório (RevenueCat)

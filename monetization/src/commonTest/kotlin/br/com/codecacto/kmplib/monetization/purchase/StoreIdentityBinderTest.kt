@@ -386,6 +386,23 @@ class StoreIdentityBinderTest {
         job.cancel()
     }
 
+    @Test
+    fun `identify que nunca responde recusa em 15 s sem alerta e solta a trava`() = runTest {
+        val store = RecordingStore()
+        store.identifyGate = CompletableDeferred()
+        val binder = StoreIdentityBinder(store)
+        val bind = launch { binder.bind(flowOf("u1"), alerts) }
+        testScheduler.advanceTimeBy(15_001)
+        val purchase = async { binder.ensureForPurchase() }
+        testScheduler.advanceTimeBy(15_001)
+        assertEquals(StoreIdentityStatus.MISMATCH, purchase.await())
+        assertTrue(sink.types.isEmpty())
+
+        store.identifyGate = null
+        assertEquals(StoreIdentityStatus.BOUND, binder.ensureForPurchase())
+        bind.cancel()
+    }
+
     // ------------------------------------------------------------------ MonetizationManager
 
     @BeforeTest

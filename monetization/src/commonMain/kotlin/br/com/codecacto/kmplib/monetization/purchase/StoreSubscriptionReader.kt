@@ -1,7 +1,13 @@
 package br.com.codecacto.kmplib.monetization.purchase
 
 import br.com.codecacto.kmplib.core.util.AppLogger
+import br.com.codecacto.kmplib.platform.audience.ParentalGate
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
@@ -19,9 +25,43 @@ interface StoreSubscriptionReader {
     suspend fun readSubscriptionFromStore(): SubscriptionInfo?
 }
 
+/** O que a loja disse agora sobre a assinatura (2.403.0). */
+sealed interface StoreSubscriptionAnswer {
+    data class Active(val info: SubscriptionInfo) : StoreSubscriptionAnswer
+
+    /** A loja respondeu: não há assinatura ativa. */
+    data object Inactive : StoreSubscriptionAnswer
+
+    /** Falha, demora ou repositório que não sabe dizer. Não é prova de que não há assinatura. */
+    data object NoAnswer : StoreSubscriptionAnswer
+}
+
+/**
+ * Pergunta à loja, sem cache e com prazo de 15 s, separando "não há assinatura" de "não consegui ler"
+ * (2.403.0), para quem usa o repositório direto. Repositório sem [StoreSubscriptionReader] nunca responde
+ * [StoreSubscriptionAnswer.Inactive]: ele não tem como garantir.
+ */
+suspend fun PurchaseRepository.checkSubscriptionAtStore(): StoreSubscriptionAnswer {
+    val info = rereadSubscription()
+    return when {
+        info == null -> StoreSubscriptionAnswer.NoAnswer
+        info.isActive -> StoreSubscriptionAnswer.Active(info)
+        this is StoreSubscriptionReader -> StoreSubscriptionAnswer.Inactive
+        else -> StoreSubscriptionAnswer.NoAnswer
+    }
+}
+
 /** Prazos das conversas com a loja que seguram os botões. A folha de compra não tem prazo. */
 internal object StoreDeadlines {
     const val READ_MS = 15_000L
+
+    /** Confirmação de uma compra, somadas todas as tentativas. */
+    const val CONFIRM_MS = 20_000L
+
+    /** Uma tentativa dentro da confirmação: a que trava dá lugar à seguinte. */
+    const val ATTEMPT_MS = 8_000L
+
+    const val RETRY_GAP_MS = 2_000L
 
     /** Maior que o da leitura: na restauração a loja pode pedir a senha, e a pessoa precisa digitar. */
     const val RESTORE_MS = 60_000L
@@ -51,6 +91,29 @@ internal suspend fun PurchaseRepository.rereadSubscription(): SubscriptionInfo? 
 }
 
 /**
+ * Repete [read] até [isFinal], dentro de [StoreDeadlines.CONFIRM_MS] no total. `null` de [read] = sem
+ * resposta. Devolve a última resposta recebida.
+ */
+internal suspend fun <T : Any> retryAtStore(isFinal: (T) -> Boolean, read: suspend () -> T?): T? {
+    var last: T? = null
+    withTimeoutOrNull(StoreDeadlines.CONFIRM_MS) {
+        while (true) {
+            val answer = withTimeoutOrNull(StoreDeadlines.ATTEMPT_MS) { read() }
+            if (answer != null) {
+                last = answer
+                if (isFinal(answer)) break
+            }
+            delay(StoreDeadlines.RETRY_GAP_MS)
+        }
+    }
+    return last
+}
+
+/** A assinatura depois de uma compra que a loja concluiu: insiste até ela aparecer ativa, ou até o prazo. */
+internal suspend fun PurchaseRepository.confirmSubscription(): SubscriptionInfo? =
+    retryAtStore(isFinal = { it.isActive }) { rereadSubscription() }
+
+/**
  * Compra que a loja concluiu com a assinatura ainda INATIVA na resposta: relê ([reread], sem cache e com
  * prazo) e devolve o mesmo `Success` com o que a loja diz agora. Continua `Success` mesmo inativa: a loja
  * concluiu a compra, e quem libera acesso confere `subscriptionInfo.isActive`.
@@ -58,4 +121,59 @@ internal suspend fun PurchaseRepository.rereadSubscription(): SubscriptionInfo? 
 internal suspend fun PurchaseResult.withStoreConfirmation(reread: suspend () -> SubscriptionInfo?): PurchaseResult {
     if (this !is PurchaseResult.Success || subscriptionInfo.isActive) return this
     return PurchaseResult.Success(reread() ?: subscriptionInfo)
+}
+
+/**
+ * O item a comprar, do cache ou relido com prazo ANTES de a folha abrir: loja muda não pode segurar os
+ * botões. Falha com [PurchaseErrorCode.NETWORK_ERROR] no prazo e [PurchaseErrorCode.PRODUCT_NOT_FOUND] se a
+ * loja respondeu sem o item.
+ */
+internal suspend fun <T : Any> cachedOrReloaded(id: String, cached: () -> T?, reload: suspend () -> Unit): Result<T> {
+    cached()?.let { return Result.success(it) }
+    withTimeoutOrNull(StoreDeadlines.READ_MS) { reload(); true }
+        ?: return Result.failure(PurchaseException(PurchaseErrorCode.NETWORK_ERROR, "loja sem resposta ao recarregar $id"))
+    return cached()?.let { Result.success(it) }
+        ?: Result.failure(PurchaseException(PurchaseErrorCode.PRODUCT_NOT_FOUND, "Pacote nao encontrado: $id"))
+}
+
+internal fun Throwable.toPurchaseError(): PurchaseResult.Error = PurchaseResult.Error(
+    message = message.orEmpty(),
+    code = (this as? PurchaseException)?.code ?: PurchaseErrorCode.UNKNOWN,
+)
+
+/**
+ * [restore] com 60 s de prazo, contados com o portão de pais FECHADO: o tempo do adulto não conta, e o prazo
+ * recomeça depois da resposta dele. `null` = a loja não respondeu.
+ */
+internal suspend fun <T : Any> withRestoreDeadline(restore: suspend () -> T): T? {
+    if (!ParentalGate.isRequired) return withTimeoutOrNull(StoreDeadlines.RESTORE_MS) { restore() }
+    return coroutineScope {
+        val work = async { restore() }
+        val deadline = async {
+            do {
+                ParentalGate.pending.first { it == null }
+                val gateOpened = withTimeoutOrNull(StoreDeadlines.RESTORE_MS) { ParentalGate.pending.first { it != null } }
+            } while (gateOpened != null)
+        }
+        val result = select<T?> {
+            work.onAwait { it }
+            deadline.onAwait { null }
+        }
+        work.cancel()
+        deadline.cancel()
+        result
+    }
+}
+
+/**
+ * App infantil: restaurar também abre a loja (e pode pedir a senha), então passa pelo portão de pais como a
+ * compra. Recusa = desistência ([PurchaseErrorCode.USER_CANCELLED]), que não mostra erro nem alerta. Quem
+ * acabou de passar pelo portão (tela que já o exige) não responde de novo.
+ */
+internal suspend fun restoreBehindParentalGate(restore: suspend () -> RestoreResult): RestoreResult {
+    if (!ParentalGate.awaitPassOrRecent()) {
+        return RestoreResult.Error("portao de pais nao passou", PurchaseErrorCode.USER_CANCELLED)
+    }
+    return withTimeoutOrNull(StoreDeadlines.RESTORE_MS) { restore() }
+        ?: RestoreResult.Error("restauracao sem resposta da loja", PurchaseErrorCode.NETWORK_ERROR)
 }

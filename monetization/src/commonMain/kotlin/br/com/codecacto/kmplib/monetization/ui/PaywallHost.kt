@@ -100,6 +100,7 @@ fun PaywallHost(
             beforePlansContent = beforePlansContent,
             afterPlansContent = afterPlansContent,
             onSelectTier = { viewModel.dispatch(PaywallHostAction.SelectTier(it)) },
+            onRetryPlans = { viewModel.dispatch(PaywallHostAction.Refresh) },
         )
     }
 }

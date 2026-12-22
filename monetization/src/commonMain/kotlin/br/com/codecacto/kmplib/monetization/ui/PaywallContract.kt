@@ -25,6 +25,7 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_auto_renewal
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_disclosure
 import br.com.codecacto.kmplib.generated.resources.kmplib_privacy_policy
 import br.com.codecacto.kmplib.generated.resources.kmplib_terms_of_use
+import br.com.codecacto.kmplib.generated.resources.kmplib_try_again_short
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_help_title
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_help_description
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_help_button
@@ -252,6 +253,8 @@ data class PaywallTexts(
     /** Como a troca vale — o que as duas lojas fazem com os modos default (`PaywallTierChangeModes`). */
     val tierChangeNotice: String = "Subir de nível vale na hora, com o valor ajustado pela loja. " +
         "Descer de nível ou trocar o período vale na próxima renovação.",
+    /** Botão ao lado de [emptyPlans]: a loja não respondeu, ou não trouxe planos (2.403.0). */
+    val retryPlans: String = "Tentar de novo",
 ) {
     /**
      * Texto do botao de compra de [plan]: "Começar 7 dias grátis" quando a loja confirmou o trial,
@@ -334,4 +337,5 @@ fun rememberPaywallTexts(): PaywallTexts = PaywallTexts(
     ctaChangePlan = kmpStringResource(Res.string.kmplib_paywall_change_plan_cta),
     currentPlanLabel = kmpStringResource(Res.string.kmplib_paywall_current_plan),
     tierChangeNotice = kmpStringResource(Res.string.kmplib_paywall_tier_change_notice),
+    retryPlans = kmpStringResource(Res.string.kmplib_try_again_short),
 )
