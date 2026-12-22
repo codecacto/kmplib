@@ -20,6 +20,29 @@ internal fun FeedbackContactPolicy.contactFieldOrder(): List<FeedbackField> = wh
 }
 
 /**
+ * O contato que a tela pede (2.403.0). Com [emailOnly], nome e WhatsApp não aparecem **e não vão no envio**,
+ * mesmo que o app os tenha entregado preenchidos.
+ */
+internal data class FeedbackContact(val policy: FeedbackContactPolicy, val emailOnly: Boolean) {
+    fun optional(value: String): String = if (emailOnly) "" else value.trim()
+}
+
+/** O que a tela passou vence o que o app declarou; "só e-mail" sem declaração segue o modo infantil. */
+internal fun resolveFeedbackContact(
+    screenPolicy: FeedbackContactPolicy?,
+    screenEmailOnly: Boolean?,
+    config: FeedbackConfig?,
+    isKids: Boolean,
+): FeedbackContact {
+    val emailOnly = screenEmailOnly ?: config?.emailOnly ?: isKids
+    val policy = when {
+        emailOnly -> FeedbackContactPolicy.EMAIL_REQUIRED
+        else -> screenPolicy ?: config?.contactPolicy ?: FeedbackContactPolicy.forLanguage()
+    }
+    return FeedbackContact(policy, emailOnly)
+}
+
+/**
  * Regra pura do envio do feedback (2.347.0; política de contato 2.349.0): devolve os campos
  * recusados, na ordem da tela — vazio quando pode enviar.
  *

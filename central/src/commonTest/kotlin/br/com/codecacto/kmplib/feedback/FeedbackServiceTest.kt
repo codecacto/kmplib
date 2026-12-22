@@ -150,6 +150,7 @@ class FeedbackServiceTest {
     @Test
     fun `updateUser guarda nome e telefone e o fluxo publica o usuario logado`() {
         init()
+        val policy = FeedbackService.config?.contactPolicy
         FeedbackService.updateUser(userId = "u1", userEmail = "mariana@codecacto.com.br", userName = "Mariana Costa", userPhone = "65999998888")
         val cfg = FeedbackService.configFlow.value
         kotlin.test.assertEquals("Mariana Costa", cfg?.userName)
@@ -159,6 +160,6 @@ class FeedbackServiceTest {
         FeedbackService.updateUser()
         kotlin.test.assertEquals("", FeedbackService.config?.userName)
         kotlin.test.assertEquals("", FeedbackService.config?.userPhone)
-        kotlin.test.assertEquals(FeedbackContactPolicy.WHATSAPP_REQUIRED, FeedbackService.config?.contactPolicy)
+        kotlin.test.assertEquals(policy, FeedbackService.config?.contactPolicy)
     }
 }

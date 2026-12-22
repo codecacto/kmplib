@@ -107,9 +107,11 @@ import br.com.codecacto.kmplib.feedback.FeedbackMotivo
 import br.com.codecacto.kmplib.feedback.FeedbackService
 import br.com.codecacto.kmplib.feedback.FeedbackSource
 import br.com.codecacto.kmplib.feedback.feedbackInitialMessage
+import br.com.codecacto.kmplib.feedback.resolveFeedbackContact
 import br.com.codecacto.kmplib.feedback.shouldSeedFeedbackField
 import br.com.codecacto.kmplib.feedback.validateFeedbackForm
 import br.com.codecacto.kmplib.mask.PhoneInputFormat
+import br.com.codecacto.kmplib.platform.audience.KmpLibAudience
 import br.com.codecacto.kmplib.platform.automation.TopBarTestTags
 import br.com.codecacto.kmplib.platform.motion.LocalReduceMotion
 import br.com.codecacto.kmplib.ui.components.AppButton
@@ -147,8 +149,9 @@ object FeedbackTestTags {
  * Tela completa de feedback com formulário.
  *
  * Gerencia seu próprio estado internamente e envia o feedback
- * via [FeedbackService] (deve estar inicializado). Mensagem e WhatsApp
- * são obrigatórios para permitir retorno ao usuário.
+ * via [FeedbackService] (deve estar inicializado). A mensagem e um canal de retorno
+ * (WhatsApp ou e-mail, ver [FeedbackContactPolicy]) são obrigatórios. No modo infantil a
+ * tela pede só o e-mail: nome e WhatsApp não aparecem nem são enviados (2.403.0).
  *
  * ## Desenho (2.347.0)
  *
@@ -233,10 +236,12 @@ fun FeedbackScreen(
     /**
      * Canal obrigatório de retorno (2.349.0). `null` (default) = o declarado na inicialização
      * ([br.com.codecacto.kmplib.feedback.FeedbackConfig.contactPolicy] /
-     * `CentralServicesConfig.feedbackContactPolicy`), que por sua vez é WhatsApp por default. Passe
+     * `CentralServicesConfig.feedbackContactPolicy`), que sem declaração segue o idioma. Passe
      * aqui só para uma tela que precise fugir da regra do app.
      */
     contactPolicy: FeedbackContactPolicy? = null,
+    /** Só e-mail, sem nome nem WhatsApp (2.403.0). `null` = o declarado na inicialização; sem ele, o modo infantil. */
+    emailOnly: Boolean? = null,
     onFeedbackSent: (() -> Unit)? = null
 ) {
     @Suppress("NAME_SHADOWING")
@@ -245,7 +250,11 @@ fun FeedbackScreen(
     // com que nome, e-mail e WhatsApp nascem quando o app não passa `default*`. Observado, porque o
     // perfil costuma chegar depois de a tela abrir.
     val serviceConfig by FeedbackService.configFlow.collectAsState()
-    val policy = contactPolicy ?: serviceConfig?.contactPolicy ?: FeedbackContactPolicy.WHATSAPP_REQUIRED
+    val audience by KmpLibAudience.current.collectAsState()
+    val contact = remember(contactPolicy, emailOnly, serviceConfig, audience) {
+        resolveFeedbackContact(contactPolicy, emailOnly, serviceConfig, KmpLibAudience.isKids)
+    }
+    val policy = contact.policy
     @Suppress("NAME_SHADOWING")
     val defaultName = feedbackPrefillValue(defaultName, serviceConfig?.userName)
     @Suppress("NAME_SHADOWING")
@@ -320,7 +329,7 @@ fun FeedbackScreen(
             motivo = selectedMotivo,
             mensagem = mensagem,
             email = email,
-            whatsapp = whatsapp,
+            whatsapp = contact.optional(whatsapp),
             whatsappComplete = phoneFormat.isCompleteWhatsapp(whatsapp),
             policy = policy,
         )
@@ -350,9 +359,9 @@ fun FeedbackScreen(
                         source = FeedbackSource.FEEDBACK_SCREEN,
                         motivo = motivo.valor,
                         mensagem = mensagem.trim(),
-                        nome = nome.trim(),
+                        nome = contact.optional(nome),
                         email = email.trim(),
-                        whatsapp = phoneFormat.toSubmitValue(whatsapp)
+                        whatsapp = contact.optional(phoneFormat.toSubmitValue(whatsapp))
                     ).onSuccess {
                         isLoading = false
                         isSent = true
@@ -406,7 +415,7 @@ fun FeedbackScreen(
                         motivo = selectedMotivo,
                         policy = policy,
                         email = email.trim(),
-                        whatsappFormatado = formatWhatsapp(phoneFormat, whatsapp),
+                        whatsappFormatado = formatWhatsapp(phoneFormat, contact.optional(whatsapp)),
                         primaryColor = primaryColor,
                         backgroundColor = backgroundColor,
                         cardColor = cardColor,
@@ -542,22 +551,26 @@ fun FeedbackScreen(
                                 }
                                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                                     SectionTitle(texts.contactSectionLabel)
-                                    if (emailObrigatorio) campoEmail(ImeAction.Next) else campoWhatsapp(ImeAction.Next)
-                                    AppTextField(
-                                        value = nome,
-                                        onValueChange = {
-                                            nome = it
-                                            serverError = null
-                                        },
-                                        modifier = Modifier.testTag(FeedbackTestTags.NOME),
-                                        label = texts.nomeLabel,
-                                        placeholder = texts.nomePlaceholder,
-                                        keyboardType = KeyboardType.Text,
-                                        enabled = !isLoading,
-                                        primaryColor = primaryColor,
-                                        keepTextLocally = true,
-                                    )
-                                    if (emailObrigatorio) campoWhatsapp(ImeAction.Done) else campoEmail(ImeAction.Done)
+                                    if (contact.emailOnly) {
+                                        campoEmail(ImeAction.Done)
+                                    } else {
+                                        if (emailObrigatorio) campoEmail(ImeAction.Next) else campoWhatsapp(ImeAction.Next)
+                                        AppTextField(
+                                            value = nome,
+                                            onValueChange = {
+                                                nome = it
+                                                serverError = null
+                                            },
+                                            modifier = Modifier.testTag(FeedbackTestTags.NOME),
+                                            label = texts.nomeLabel,
+                                            placeholder = texts.nomePlaceholder,
+                                            keyboardType = KeyboardType.Text,
+                                            enabled = !isLoading,
+                                            primaryColor = primaryColor,
+                                            keepTextLocally = true,
+                                        )
+                                        if (emailObrigatorio) campoWhatsapp(ImeAction.Done) else campoEmail(ImeAction.Done)
+                                    }
                                 }
                             }
                         }

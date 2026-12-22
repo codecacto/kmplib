@@ -89,6 +89,7 @@ object CentralServices {
                     userId = config.userId,
                     userEmail = config.userEmail,
                     contactPolicy = config.feedbackContactPolicy,
+                    emailOnly = config.feedbackEmailOnly,
                 ),
             )
         }
@@ -221,9 +222,15 @@ data class CentralServicesConfig(
     val presencePayingProvider: (suspend () -> Boolean?)? = null,
     /**
      * Canal obrigatório de retorno da `FeedbackScreen` pelo alcance do app (2.349.0):
-     * `FeedbackContactPolicy.forStoreReach("GLOBAL")` = e-mail obrigatório. Default: WhatsApp (o de sempre).
+     * `FeedbackContactPolicy.forStoreReach("GLOBAL")` = e-mail obrigatório. Sem declarar (2.403.0): pelo idioma
+     * da tela, WhatsApp em pt-BR e e-mail nos outros.
      */
-    val feedbackContactPolicy: FeedbackContactPolicy = FeedbackContactPolicy.WHATSAPP_REQUIRED,
+    val feedbackContactPolicy: FeedbackContactPolicy = FeedbackContactPolicy.forLanguage(),
+    /**
+     * Feedback só com e-mail, sem nome nem WhatsApp (2.403.0). `null` = ligado no modo infantil.
+     * Ver `FeedbackConfig.emailOnly`.
+     */
+    val feedbackEmailOnly: Boolean? = null,
 ) {
     companion object {
         const val DEFAULT_APPS_API_BASE_URL: String = "https://apps-api.codecacto.com.br"

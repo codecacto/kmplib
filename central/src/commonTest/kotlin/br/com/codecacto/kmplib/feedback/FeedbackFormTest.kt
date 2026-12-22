@@ -1,5 +1,8 @@
 package br.com.codecacto.kmplib.feedback
 
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.mock.MockEngine
+import io.ktor.client.engine.mock.respondOk
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -76,5 +79,35 @@ class FeedbackFormTest {
         assertEquals(br, FeedbackContactPolicy.forStoreReach("BR"))
         assertEquals(br, FeedbackContactPolicy.forStoreReach(""))
         assertEquals(br, FeedbackContactPolicy.forStoreReach(null))
+    }
+
+    @Test
+    fun semDeclararSegueOIdiomaDaTela() {
+        assertEquals(br, FeedbackContactPolicy.forLanguage("pt-BR"))
+        for (tag in listOf("en", "es", "pt-PT")) assertEquals(global, FeedbackContactPolicy.forLanguage(tag), tag)
+    }
+
+    private fun config(policy: FeedbackContactPolicy, emailOnly: Boolean? = null) =
+        FeedbackConfig("app", HttpClient(MockEngine { respondOk() }), contactPolicy = policy, emailOnly = emailOnly)
+
+    @Test
+    fun modoInfantilPedeSoEmailMesmoComWhatsappDeclarado() {
+        val kids = resolveFeedbackContact(null, null, config(br), isKids = true)
+        assertEquals(FeedbackContact(global, emailOnly = true), kids)
+        assertEquals("", kids.optional("65999998888"), "nome e WhatsApp preenchidos pelo app não são enviados")
+    }
+
+    @Test
+    fun adultoGlobalContinuaComWhatsappOpcional() {
+        val adult = resolveFeedbackContact(null, null, config(global), isKids = false)
+        assertEquals(FeedbackContact(global, emailOnly = false), adult)
+        assertEquals("Ana", adult.optional(" Ana "))
+    }
+
+    @Test
+    fun aTelaVenceADeclaracaoDoApp() {
+        assertEquals(FeedbackContact(br, false), resolveFeedbackContact(br, null, config(global), isKids = false))
+        assertEquals(FeedbackContact(global, true), resolveFeedbackContact(br, true, config(br), isKids = false))
+        assertEquals(FeedbackContact(br, false), resolveFeedbackContact(null, false, config(br, true), isKids = true))
     }
 }

@@ -25,7 +25,11 @@ import io.ktor.client.HttpClient
  * @param userPhone Telefone/WhatsApp do usuário autenticado (2.349.0, opcional; dígitos, E.164 ou já
  *   mascarado — a tela normaliza) — o campo de WhatsApp nasce com ele.
  * @param contactPolicy Canal obrigatório de retorno (2.349.0) pelo alcance do app — ver
- *   [FeedbackContactPolicy]. Default: WhatsApp obrigatório (o de sempre).
+ *   [FeedbackContactPolicy]. Sem declarar (2.403.0): pelo idioma da tela, WhatsApp em pt-BR e e-mail
+ *   nos outros. App GLOBAL declara `FeedbackContactPolicy.forStoreReach("GLOBAL")`.
+ * @param emailOnly Só e-mail (2.403.0): a tela não mostra nem envia nome e WhatsApp, e o e-mail é
+ *   obrigatório, qualquer que seja a [contactPolicy]. `null` (default) = ligado no modo infantil
+ *   (`KmpLibAudience.isKids`), desligado nos demais.
  */
 data class FeedbackConfig(
     val projectSlug: String,
@@ -36,7 +40,8 @@ data class FeedbackConfig(
     val userEmail: String = "",
     val userName: String = "",
     val userPhone: String = "",
-    val contactPolicy: FeedbackContactPolicy = FeedbackContactPolicy.WHATSAPP_REQUIRED,
+    val contactPolicy: FeedbackContactPolicy = FeedbackContactPolicy.forLanguage(),
+    val emailOnly: Boolean? = null,
 ) {
     companion object {
         const val DEFAULT_APPS_API_BASE_URL: String = "https://apps-api.codecacto.com.br"

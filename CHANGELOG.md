@@ -72,6 +72,14 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
 - **textos em inglês (`ui` e `familia`):** 13 frases apareciam com uma barra antes do apóstrofo (`couldn\'t`): o
   `compose-resources` não trata esse escape. Corrigidas, com teste que reprova a volta em qualquer módulo.
 - **mask:** `InternationalPhoneOutputTransformation(defaultRegion)`, a máscara de exibição que faltava ao par.
+- **central, feedback (mudança de comportamento):**
+  - Modo infantil (`KmpLibAudience`) pede **só o e-mail**: nome e WhatsApp não aparecem nem são enviados, mesmo que o app os
+    tenha entregado preenchidos. App adulto pode pedir o mesmo com `FeedbackConfig.emailOnly`,
+    `CentralServicesConfig.feedbackEmailOnly` ou `FeedbackScreen(emailOnly = true)`; `false` desliga no infantil.
+  - App que não declara a política deixou de ser sempre "WhatsApp obrigatório": segue o idioma da tela
+    (`FeedbackContactPolicy.forLanguage()`), WhatsApp em pt-BR e e-mail nos outros. App só pt-BR com
+    `KmpLibLocales.configure` chamado **antes** de iniciar os serviços não muda. **O idioma não substitui o alcance:** app
+    GLOBAL aberto em pt-BR ainda exige WhatsApp até declarar `FeedbackContactPolicy.forStoreReach("GLOBAL")`.
 - **central:** `DeveloperInfoService.fetchAppsOrNull()` separa falha (`null`) de lista vazia.
 - **widget:** `Widgets.scheduleDailyRefresh(enabled, extraTimes)`.
 - **familia:**
