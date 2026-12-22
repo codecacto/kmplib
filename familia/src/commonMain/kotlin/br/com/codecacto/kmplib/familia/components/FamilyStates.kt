@@ -5,6 +5,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -15,7 +16,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -36,9 +40,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
@@ -103,6 +109,18 @@ fun FamilyLoadingSkeletons(heights: List<Dp>, modifier: Modifier = Modifier) {
     }
 }
 
+/** O que o aviso rápido está dizendo — decide o ícone. */
+enum class FamilyToastKind {
+    /** Deu certo (✓) — o default. */
+    SUCCESS,
+
+    /** Falhou (alerta). */
+    ERROR,
+
+    /** Informação que não é acerto nem falha. */
+    INFO,
+}
+
 /** Estado do aviso rápido (`.toast`). Um por tela raiz (o [FamilyScaffold] cria e mostra). */
 @Stable
 class FamilyToastState {
@@ -111,8 +129,19 @@ class FamilyToastState {
 
     /** Mostra [message] por 2,6 s (substitui o anterior). */
     fun show(message: String) {
-        current = FamilyToastMessage(message, (current?.id ?: 0) + 1)
+        show(message, FamilyToastKind.SUCCESS)
     }
+
+    /**
+     * Mostra [message] com o ícone de [kind] e, com [actionLabel] + [onAction], um botão ("Desfazer") —
+     * o aviso com ação fica mais tempo ([ACTION_DURATION_MILLIS]) e some ao tocar. Id `aviso-acao`.
+     */
+    fun show(message: String, kind: FamilyToastKind, actionLabel: String? = null, onAction: (() -> Unit)? = null) {
+        val action = if (actionLabel != null && onAction != null) FamilyToastAction(actionLabel, onAction) else null
+        current = FamilyToastMessage(message, nextId++, kind, action)
+    }
+
+    private var nextId = 1
 
     internal fun clear(id: Int) {
         if (current?.id == id) current = null
@@ -121,17 +150,25 @@ class FamilyToastState {
     companion object {
         /** Quanto o aviso fica na tela (o do protótipo). */
         const val DURATION_MILLIS: Long = 2_600
+
+        /** Quanto fica o aviso que tem botão: tempo de ler e alcançar o toque. */
+        const val ACTION_DURATION_MILLIS: Long = 6_000
     }
 }
 
-internal data class FamilyToastMessage(val text: String, val id: Int)
+internal class FamilyToastAction(val label: String, val onClick: () -> Unit)
+
+internal data class FamilyToastMessage(val text: String, val id: Int, val kind: FamilyToastKind, val action: FamilyToastAction?) {
+    val durationMillis: Long
+        get() = if (action != null) FamilyToastState.ACTION_DURATION_MILLIS else FamilyToastState.DURATION_MILLIS
+}
 
 /** Cria o estado do aviso. */
 @Composable
 fun rememberFamilyToastState(): FamilyToastState = remember { FamilyToastState() }
 
 /**
- * O aviso (`.toast`): 18 das bordas, fundo `fg`, texto `bg`, 700, com ✓; região viva (o leitor de tela
+ * O aviso (`.toast`): 18 das bordas, fundo `fg`, texto `bg`, 700, com o ícone do [FamilyToastKind]; região viva (o leitor de tela
  * anuncia). [bottomOffset] = distância da base (152 acima da base com banner + abas — o scaffold calcula).
  */
 @Composable
@@ -140,10 +177,14 @@ fun BoxScope.FamilyToastHost(state: FamilyToastState, bottomOffset: Dp) {
     val msg = state.current
     LaunchedEffect(msg?.id) {
         if (msg != null) {
-            delay(FamilyToastState.DURATION_MILLIS)
+            delay(msg.durationMillis)
             state.clear(msg.id)
         }
     }
+    // O último aviso continua desenhado enquanto a saída anima (senão o texto some antes da caixa).
+    val last = remember { arrayOfNulls<FamilyToastMessage>(1) }
+    if (msg != null) last[0] = msg
+    val shown = last[0]
     AnimatedVisibility(
         visible = msg != null,
         enter = fadeIn(),
@@ -162,8 +203,24 @@ fun BoxScope.FamilyToastHost(state: FamilyToastState, bottomOffset: Dp) {
             horizontalArrangement = Arrangement.spacedBy(10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Icon(FamilyIcons.Check, null, tint = c.bg, modifier = Modifier.size(22.dp))
-            Text(msg?.text.orEmpty(), style = FamilyTheme.type.sm.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold), color = c.bg)
+            val icon = when (shown?.kind) {
+                FamilyToastKind.ERROR -> FamilyIcons.Alert
+                FamilyToastKind.INFO -> FamilyIcons.Info
+                else -> FamilyIcons.Check
+            }
+            val bold = FamilyTheme.type.sm.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+            Icon(icon, null, tint = c.bg, modifier = Modifier.size(22.dp))
+            Text(shown?.text.orEmpty(), style = bold, color = c.bg, modifier = Modifier.weight(1f))
+            shown?.action?.let { action ->
+                Box(
+                    Modifier
+                        .heightIn(min = 48.dp)
+                        .clickable(enabled = msg != null, role = Role.Button) { state.clear(shown.id); action.onClick() }
+                        .testTag("aviso-acao")
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) { Text(action.label, style = bold.copy(textDecoration = TextDecoration.Underline), color = c.bg) }
+            }
         }
     }
 }
@@ -172,10 +229,20 @@ fun BoxScope.FamilyToastHost(state: FamilyToastState, bottomOffset: Dp) {
  * Folha de baixo (`.sheet`) — só para ESCOLHER (compartilhar, horário, cópia, seletor), nunca para
  * formulário (regra D15: formulário é diálogo ou tela). Raio 30 30 0 0, padding 12 18 28, gap 14, alça
  * 42×5 `ln`, véu do protótipo. Sobre `AppModalBottomSheet` (ids visíveis ao Maestro).
+ *
+ * @param footer os botões da folha. Com ele, o [content] ROLA e os botões ficam fixos embaixo — é o que
+ *   os mantém alcançáveis com letra grande ou tela baixa. O [content] então não pode ter rolagem
+ *   vertical própria (`LazyColumn`, `verticalScroll`). `null` = tudo no [content], sem rolagem da folha.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun FamilySheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, testTag: String = "folha", content: @Composable ColumnScope.() -> Unit) {
+fun FamilySheet(
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    testTag: String = "folha",
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     val c = FamilyTheme.colors
     AppModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -189,17 +256,39 @@ fun FamilySheet(onDismiss: () -> Unit, modifier: Modifier = Modifier, testTag: S
         },
         modifier = modifier.testTag(testTag),
     ) {
-        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp), content = content)
+        Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 14.dp, bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            ScrollingBody(footer, content)
+        }
     }
 }
 
-/** Diálogo (`.dialog`): raio 28, padding 24 20 18, gap 14, fundo `sf`. Sobre `AppDialog`. */
+/** Com [footer]: o miolo rola e o rodapé fica fixo. Sem: o conteúdo direto na coluna, como sempre foi. */
+@Composable
+private fun ColumnScope.ScrollingBody(footer: (@Composable ColumnScope.() -> Unit)?, content: @Composable ColumnScope.() -> Unit) {
+    if (footer == null) {
+        content()
+    } else {
+        Column(
+            Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            content = content,
+        )
+        footer()
+    }
+}
+
+/**
+ * Diálogo (`.dialog`): raio 28, padding 24 20 18, gap 14, fundo `sf`. Sobre `AppDialog`.
+ *
+ * @param footer os botões: com ele o [content] rola e os botões ficam fixos (mesma regra do [FamilySheet]).
+ */
 @Composable
 fun FamilyDialog(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     dismissible: Boolean = true,
     testTag: String = "dialogo",
+    footer: (@Composable ColumnScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val c = FamilyTheme.colors
@@ -207,12 +296,11 @@ fun FamilyDialog(
         Column(
             modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(c.sf).padding(start = 20.dp, end = 20.dp, top = 24.dp, bottom = 18.dp).testTag(testTag),
             verticalArrangement = Arrangement.spacedBy(14.dp),
-            content = content,
-        )
+        ) { ScrollingBody(footer, content) }
     }
 }
 
-/** Diálogo de confirmação no desenho do protótipo: h2 + texto `mu` + dois botões lado a lado. */
+/** Diálogo de confirmação no desenho do protótipo: h2 + texto `mu` (rola se não couber) + dois botões lado a lado, sempre à vista. */
 @Composable
 fun FamilyConfirmDialog(
     title: String,
@@ -225,13 +313,18 @@ fun FamilyConfirmDialog(
     testTag: String = "dialogo",
 ) {
     val c = FamilyTheme.colors
-    FamilyDialog(onDismiss, testTag = testTag) {
+    FamilyDialog(
+        onDismiss,
+        testTag = testTag,
+        footer = {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FamilyButton(dismissLabel, onDismiss, Modifier.weight(1f), variant = FamilyButtonVariant.OUTLINE, testTag = "$testTag-btn-cancelar")
+                FamilyButton(confirmLabel, onConfirm, Modifier.weight(1f), testTag = "$testTag-btn-confirmar")
+            }
+        },
+    ) {
         Text(title, style = FamilyTheme.type.h2, color = c.fg)
         Text(message, style = FamilyTheme.type.body, color = c.mu)
-        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            FamilyButton(dismissLabel, onDismiss, Modifier.weight(1f), variant = FamilyButtonVariant.OUTLINE, testTag = "$testTag-btn-cancelar")
-            FamilyButton(confirmLabel, onConfirm, Modifier.weight(1f), testTag = "$testTag-btn-confirmar")
-        }
     }
 }
 
