@@ -45,6 +45,22 @@ interface AppPreferences {
     suspend fun remove(key: String)
     suspend fun clear()
 
+    /**
+     * [remove] que **confirma**: só volta depois de o sistema dizer que gravou. `false` = o valor pode
+     * reaparecer na próxima abertura. Para "apagar meus dados", onde [remove] não basta (no Android a
+     * gravação dele é assíncrona e a falha não é informada). Mais lento: não use em preferência comum.
+     */
+    suspend fun removeConfirmed(key: String): Boolean {
+        remove(key)
+        return !has(key)
+    }
+
+    /** [clear] que **confirma**, com o mesmo contrato de [removeConfirmed]. */
+    suspend fun clearConfirmed(): Boolean {
+        clear()
+        return true
+    }
+
     fun observeString(key: String, default: String = ""): Flow<String>
     fun observeBoolean(key: String, default: Boolean = false): Flow<Boolean>
     fun observeInt(key: String, default: Int = 0): Flow<Int>

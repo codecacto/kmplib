@@ -76,6 +76,13 @@ internal class AndroidAppPreferences : AppPreferences {
         changes.tryEmit(WILDCARD)
     }
 
+    // `commit()` é síncrono e devolve se gravou em disco; `apply()` não informa nada.
+    override suspend fun removeConfirmed(key: String): Boolean =
+        withContext(Dispatchers.IO) { prefs.edit().remove(key).commit() }.also { changes.tryEmit(key) }
+
+    override suspend fun clearConfirmed(): Boolean =
+        withContext(Dispatchers.IO) { prefs.edit().clear().commit() }.also { changes.tryEmit(WILDCARD) }
+
     override fun observeString(key: String, default: String): Flow<String> = flow {
         emit(prefs.getString(key, default) ?: default)
         changes.filter { it == key || it == WILDCARD }.collect {

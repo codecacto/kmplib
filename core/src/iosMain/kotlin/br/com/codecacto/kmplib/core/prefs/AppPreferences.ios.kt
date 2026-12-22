@@ -5,6 +5,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
+import platform.Foundation.NSBundle
 import platform.Foundation.NSUserDefaults
 
 actual fun appPreferences(): AppPreferences = IosAppPreferences()
@@ -65,6 +66,24 @@ internal class IosAppPreferences : AppPreferences {
         val keys = (defaults.dictionaryRepresentation().keys as? Set<*>) ?: emptySet<Any?>()
         keys.forEach { rawKey -> (rawKey as? String)?.let { defaults.removeObjectForKey(it) } }
         changes.tryEmit(WILDCARD)
+    }
+
+    // `synchronize()` só é dispensável quando ninguém precisa da resposta: é a única API que diz se
+    // gravou em disco. A conferência é no domínio do APP (o `objectForKey` também olha o global).
+    override suspend fun removeConfirmed(key: String): Boolean {
+        remove(key)
+        return defaults.synchronize() && key !in appDomainKeys()
+    }
+
+    override suspend fun clearConfirmed(): Boolean {
+        val before = appDomainKeys()
+        clear()
+        return defaults.synchronize() && appDomainKeys().none { it in before }
+    }
+
+    private fun appDomainKeys(): Set<Any?> {
+        val bundleId = NSBundle.mainBundle.bundleIdentifier ?: return emptySet()
+        return defaults.persistentDomainForName(bundleId)?.keys.orEmpty()
     }
 
     override fun observeString(key: String, default: String): Flow<String> = flow {

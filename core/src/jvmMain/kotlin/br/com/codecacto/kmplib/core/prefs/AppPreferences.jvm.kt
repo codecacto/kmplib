@@ -22,6 +22,7 @@ import kotlinx.serialization.json.floatOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.longOrNull
+import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
@@ -89,6 +90,18 @@ internal class DesktopAppPreferences private constructor(private val file: Path)
     override suspend fun has(key: String): Boolean = read(key) != null
     override suspend fun remove(key: String) = mutate(key) { it.remove(key) }
     override suspend fun clear() = mutate(WILDCARD) { it.clear() }
+
+    override suspend fun removeConfirmed(key: String): Boolean = confirmed { remove(key) }
+    override suspend fun clearConfirmed(): Boolean = confirmed { clear() }
+
+    /** A gravação daqui já é durável e lança quando falha. */
+    private suspend fun confirmed(write: suspend () -> Unit): Boolean = try {
+        write()
+        true
+    } catch (e: IOException) {
+        AppLogger.w(TAG, "preferences.json não gravado: ${e::class.simpleName}")
+        false
+    }
 
     private fun <T> observe(key: String, value: suspend () -> T): Flow<T> = flow {
         emit(value())

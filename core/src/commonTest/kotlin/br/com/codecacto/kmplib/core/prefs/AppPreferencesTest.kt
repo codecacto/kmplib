@@ -185,6 +185,35 @@ class AppPreferencesTest {
         assertEquals(listOf("v", "default"), collected)
     }
 
+    // ====== remoção confirmada ======
+
+    @Test
+    fun `removeConfirmed e clearConfirmed apagam e avisam quem observa`() = runTest {
+        prefs.setString("a", "1")
+        prefs.setString("b", "2")
+        val collected = mutableListOf<String>()
+        val job = launch { prefs.observeString("a", "vazio").take(2).toList(collected) }
+        runCurrent()
+
+        assertTrue(prefs.removeConfirmed("a"))
+        runCurrent()
+        job.join()
+        assertEquals(listOf("1", "vazio"), collected)
+        assertTrue(prefs.has("b"))
+        assertTrue(prefs.clearConfirmed())
+        assertFalse(prefs.has("b"))
+    }
+
+    @Test
+    fun `removeConfirmed diz falso quando o valor continua la`() = runTest {
+        val teimosa = object : AppPreferences by prefs {
+            override suspend fun remove(key: String) = Unit
+            override suspend fun removeConfirmed(key: String) = super<AppPreferences>.removeConfirmed(key)
+        }
+        teimosa.setString("a", "1")
+        assertFalse(teimosa.removeConfirmed("a"))
+    }
+
     // ====== distinctUntilChanged ======
 
     @Test
