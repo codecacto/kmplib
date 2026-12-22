@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.sync.rest
 
 import br.com.codecacto.kmplib.core.network.ConnectivityObserver
+import br.com.codecacto.kmplib.core.storage.BlobStore
 import br.com.codecacto.kmplib.core.storage.InMemoryBlobStore
 import br.com.codecacto.kmplib.sync.FakeSyncStore
 import br.com.codecacto.kmplib.sync.SyncOpType
@@ -227,12 +228,24 @@ class RestSyncGuardsTest {
     @Test
     fun `a pausa de uma conta nao segura a outra nem prende quando o relogio volta`() {
         var agora = 1_000_000L
-        val portao = RateLimitGate { agora }
-        portao.onRateLimited("A", DomainResult.Error(429, "x"))
-        assertTrue(portao.isPaused("A"))
-        assertFalse(portao.isPaused("B"))
+        val portao = RateLimitGate()
+        portao.onRateLimited("A", DomainResult.Error(429, "x"), agora)
+        assertTrue(portao.isPaused("A", agora))
+        assertFalse(portao.isPaused("B", agora))
         agora = 0L
-        assertFalse(portao.isPaused("A"))
+        assertFalse(portao.isPaused("A", agora))
+    }
+
+    @Test
+    fun `pedidos em voo que levam 429 juntos nao dobram a espera e o aceite atrasado nao a encerra`() {
+        val portao = RateLimitGate()
+        portao.onRateLimited("A", DomainResult.Error(429, "x"), 0L)
+        portao.onRateLimited("A", DomainResult.Error(429, "x"), 1_000L)
+        assertEquals(1, assertNotNull(portao.pause.value).consecutive)
+        portao.onAccepted("A", 2_000L)
+        assertTrue(portao.isPaused("A", 2_000L))
+        portao.onAccepted("A", 61_000L)
+        assertNull(portao.pause.value)
     }
 
     @Test
@@ -378,6 +391,261 @@ class RestSyncGuardsTest {
         repo.mirror.putDirty(Moeda("local-1", "um"), SyncOpType.CREATE)
         repo.drainOutbox()
         assertTrue(repo.stateOf("local-1").isSynced)
+    }
+
+    // -- Conta que muda enquanto a escrita espera a vez ---------------------
+
+    /** Segura a 1ª escrita no servidor, deixa [escrita] esperando a vez dela, troca A por B e solta. */
+    private suspend fun TestScope.trocaDeContaNaEspera(
+        modo: RestWriteMode,
+        escrita: suspend OfflineFirstRestRepository<Moeda>.() -> DomainResult<*>,
+    ): Pair<DomainResult<*>, OfflineFirstRestRepository<Moeda>> {
+        val solta = CompletableDeferred<Unit>()
+        // Sem a conferência da credencial: a captura do titular tem de bastar.
+        val repo = repo(api(confereConta = false) { solta.await(); respond("""{"id":"a1","nome":"x"}""", HttpStatusCode.OK, json) }, modo)
+        entrar("B")
+        repo.mirror.putClean(Moeda("a2", "de B"))
+        entrar("A")
+        repo.mirror.putClean(Moeda("a1", "um"))
+        repo.mirror.putClean(Moeda("a2", "dois"))
+        val primeira = async { repo.update(Moeda("a1", "um novo")) }
+        runCurrent()
+        val segunda = async { repo.escrita() }
+        runCurrent()
+        entrar("B")
+        solta.complete(Unit)
+        primeira.await()
+        val r = segunda.await()
+        assertEquals(listOf("A PUT /v1/moedas/a1"), pedidos, "a segunda nao sai com a credencial de B")
+        assertEquals("de B", repo.getCached("a2")?.nome)
+        assertTrue(repo.mirror.dirtyRows().isEmpty(), "nada entra na fila de B")
+        return r to repo
+    }
+
+    @Test
+    fun `edicao que esperava a vez nao sai em nome de quem entrou`() = runTest {
+        val (r, _) = trocaDeContaNaEspera(RestWriteMode.OnlineFirst) { update(Moeda("a2", "dois novo")) }
+        assertTrue(assertIs<DomainResult.Error>(r).isAccountChanged)
+    }
+
+    @Test
+    fun `edicao ja guardada que esperava a vez fica na fila do dono`() = runTest {
+        val (r, repo) = trocaDeContaNaEspera(RestWriteMode.LocalFirst) { update(Moeda("a2", "dois novo")) }
+        assertEquals("dois novo", assertIs<Moeda>(r.getOrNull()).nome, "devolve o que a pessoa gravou, nao o de B")
+        entrar("A")
+        assertEquals("dois novo", repo.getCached("a2")?.nome)
+        assertTrue(repo.stateOf("a2").isUntriedPending)
+    }
+
+    @Test
+    fun `exclusao que esperava a vez nao exclui em nome de quem entrou`() = runTest {
+        for (modo in RestWriteMode.entries) {
+            pedidos.clear()
+            val (r, _) = trocaDeContaNaEspera(modo) { delete("a2") }
+            assertTrue(assertIs<DomainResult.Error>(r).isAccountChanged, "$modo")
+        }
+    }
+
+    @Test
+    fun `exclusao cuja resposta chega depois da troca nao diz que deu certo`() = runTest {
+        for (status in listOf(HttpStatusCode.NoContent, HttpStatusCode.NotFound, HttpStatusCode.BadGateway)) {
+            entrar("A")
+            val solta = CompletableDeferred<Unit>()
+            val repo = repo(api { solta.await(); respond("", status) })
+            repo.mirror.putClean(Moeda("a1", "um"))
+            val excluir = async { repo.delete("a1") }
+            runCurrent()
+            entrar("B")
+            solta.complete(Unit)
+            assertTrue(assertIs<DomainResult.Error>(excluir.await()).isAccountChanged, "status ${status.value}")
+            assertTrue(repo.mirror.dirtyRows().isEmpty())
+        }
+    }
+
+    @Test
+    fun `foto guardada durante a troca de conta nao cai na fila de quem entrou`() = runTest {
+        entrar("A")
+        val solta = CompletableDeferred<Unit>()
+        val lento = object : BlobStore by blobs {
+            override suspend fun write(id: String, bytes: ByteArray): Boolean { solta.await(); return blobs.write(id, bytes) }
+        }
+        val fila = RestUploadOutbox(api { criada(it) }, store, lento, nowMillis = { 0L }, isMetered = { false })
+        val guardar = async { fila.enqueue(byteArrayOf(1), "a.jpg", "image/jpeg", "/v1/fotos", id = "f1") }
+        runCurrent()
+        entrar("B")
+        solta.complete(Unit)
+        assertIs<UploadEnqueueResult.Rejected>(guardar.await())
+        assertTrue(fila.pending().isEmpty())
+        assertTrue(blobs.ids().isEmpty(), "o arquivo nao fica orfao")
+    }
+
+    @Test
+    fun `foto lida do disco durante a troca de conta nao sai`() = runTest {
+        entrar("A")
+        val lendo = CompletableDeferred<Unit>()
+        val solta = CompletableDeferred<Unit>()
+        val lento = object : BlobStore by blobs {
+            override suspend fun read(id: String): ByteArray? { lendo.complete(Unit); solta.await(); return blobs.read(id) }
+        }
+        val fila = RestUploadOutbox(api(confereConta = false) { criada(it) }, store, lento, nowMillis = { 0L }, isMetered = { false })
+        fila.foto("f1")
+        val ciclo = async { fila.drainNow() }
+        lendo.await()
+        entrar("B")
+        solta.complete(Unit)
+        assertTrue(ciclo.await().paused)
+        assertTrue(pedidos.isEmpty())
+    }
+
+    @Test
+    fun `descartar foto que esperava a vez nao descarta a de quem entrou`() = runTest {
+        entrar("B")
+        val solta = CompletableDeferred<Unit>()
+        var segurar = false
+        val lento = object : BlobStore by blobs {
+            override suspend fun write(id: String, bytes: ByteArray): Boolean {
+                if (segurar) solta.await()
+                return blobs.write(id, bytes)
+            }
+        }
+        val fila = RestUploadOutbox(api { criada(it) }, store, lento, nowMillis = { 0L }, isMetered = { false })
+        fila.foto("perfil")
+        entrar("A")
+        segurar = true
+        val outra = async { fila.enqueue(byteArrayOf(1), "a.jpg", "image/jpeg", "/v1/fotos", id = "f1") }
+        runCurrent()
+        val descarte = async { fila.discard("perfil") }
+        runCurrent()
+        entrar("B")
+        solta.complete(Unit)
+        outra.await()
+        assertFalse(descarte.await())
+        assertEquals(listOf("perfil"), fila.pending().map { it.model.id })
+    }
+
+    // -- Sem credencial agora ----------------------------------------------
+
+    @Test
+    fun `sem credencial e com o dono ativo a escrita entra na fila`() = runTest {
+        entrar("A")
+        val repo = repo(api { req -> if (req.method == HttpMethod.Delete) respond("", HttpStatusCode.NoContent) else criada(req) })
+        repo.mirror.putClean(Moeda("a1", "um"))
+        repo.mirror.putClean(Moeda("a2", "dois"))
+        sessao = null
+
+        val nova = assertNotNull(repo.create(Moeda("", "nova")).getOrNull())
+        assertTrue(repo.update(Moeda("a1", "um novo")).isSuccess)
+        assertTrue(repo.delete("a2").isSuccess)
+        assertTrue(pedidos.isEmpty())
+        assertTrue(repo.stateOf(nova.id).isUntriedPending, "nao conta tentativa")
+        assertTrue(repo.stateOf("a1").isUntriedPending)
+        assertTrue(repo.getAllCached().none { it.id == "a2" })
+        repo.drainOutbox()
+        assertEquals(3, repo.mirror.drainableRows().size)
+        assertTrue(repo.stateOf("a1").isUntriedPending)
+
+        sessao = "A"
+        repo.drainOutbox()
+        assertTrue(repo.mirror.dirtyRows().isEmpty())
+        assertEquals(3, pedidos.size)
+    }
+
+    @Test
+    fun `refresh sem credencial depois do 401 guarda a escrita e a foto`() = runTest {
+        entrar("A")
+        var renova = false
+        val api = api(tokens = { forcado -> if (forcado && !renova) null else "A" }) { req ->
+            if (renova) criada(req) else respond("", HttpStatusCode.Unauthorized)
+        }
+        val repo = repo(api)
+        val fila = fila(api)
+        val nova = assertNotNull(repo.create(Moeda("", "nova")).getOrNull())
+        assertTrue(repo.stateOf(nova.id).isUntriedPending)
+        fila.foto("f1")
+        assertTrue(fila.drainNow().paused)
+        assertTrue(fila.stateOf("f1").isUntriedPending)
+        renova = true
+        repo.drainOutbox()
+        fila.drainNow()
+        assertTrue(repo.mirror.dirtyRows().isEmpty())
+        assertTrue(fila.pending().isEmpty())
+    }
+
+    @Test
+    fun `fila sem dono declarado nao sai quando a conta e conferida`() = runTest {
+        sessao = "B"
+        val api = api { criada(it) }
+        val repo = repo(api, RestWriteMode.LocalFirst)
+        val fila = fila(api)
+        assertTrue(repo.create(Moeda("", "x")).isSuccess)
+        fila.foto("f1")
+        repo.drainOutbox()
+        assertTrue(fila.drainNow().paused)
+        assertTrue(pedidos.isEmpty())
+        assertEquals(1, repo.mirror.drainableRows().size)
+
+        val semConferir = repo(api(confereConta = false) { criada(it) }, RestWriteMode.LocalFirst)
+        semConferir.drainOutbox()
+        assertEquals(1, pedidos.size, "app de uma conta so segue enviando")
+    }
+
+    // -- 429 compartilhado --------------------------------------------------
+
+    @Test
+    fun `o 429 de um segura os outros da mesma conta e o download da lista`() = runTest {
+        entrar("A")
+        val api = api { req -> if (req.method == HttpMethod.Get) lista() else devagar("60") }
+        val fila = fila(api) { currentTime }
+        val repo = repo(api) { currentTime }
+        repo.mirror.putDirty(Moeda("local-1", "um"), SyncOpType.CREATE)
+        fila.foto("f1")
+        fila.drainNow()
+        repo.drainOutbox()
+        assertFalse(repo.refresh())
+        assertEquals(listOf("A POST /v1/fotos"), pedidos)
+        assertNotNull(repo.rateLimitPause.value)
+
+        entrar("B")
+        assertTrue(repo.refresh(), "a pausa e da conta A")
+        entrar("A")
+        advanceTimeBy(60_000L)
+        assertTrue(repo.refresh())
+        assertEquals(3, pedidos.size)
+    }
+
+    @Test
+    fun `o 429 da lista pausa e o motor volta uma vez so`() = runTest {
+        entrar("A")
+        var livre = false
+        val api = api { req -> if (!livre) devagar("60") else if (req.method == HttpMethod.Get) lista() else criada(req) }
+        val repo = repo(api) { currentTime }
+        val fila = fila(api) { currentTime }
+        RestCrudSyncEngine(listOf(repo, fila), ConnectivityObserver(), backgroundScope, store = store).start()
+        runCurrent()
+        assertEquals(listOf("A GET /v1/moedas"), pedidos)
+        fila.foto("f1")
+        assertTrue(fila.drainNow().paused)
+        livre = true
+        advanceTimeBy(60_001L)
+        runCurrent()
+        assertEquals(listOf("A GET /v1/moedas", "A POST /v1/fotos", "A GET /v1/moedas"), pedidos, "um ciclo, nao um por participante")
+    }
+
+    @Test
+    fun `escrita da tela durante a espera guarda na fila sem ir a rede`() = runTest {
+        entrar("A")
+        val repo = repo(api { devagar("60") }) { currentTime }
+        repo.mirror.putClean(Moeda("a1", "um"))
+        repo.mirror.putClean(Moeda("a2", "dois"))
+        assertTrue(repo.create(Moeda("", "x")).isSuccess)
+        assertEquals(1, pedidos.size)
+        assertTrue(repo.create(Moeda("", "y")).isSuccess)
+        assertTrue(repo.update(Moeda("a1", "um novo")).isSuccess)
+        assertTrue(repo.delete("a2").isSuccess)
+        assertEquals(1, pedidos.size, "$pedidos")
+        assertEquals(4, repo.mirror.drainableRows().size)
+        assertEquals("um novo", repo.getCached("a1")?.nome)
+        assertTrue(repo.getAllCached().none { it.id == "a2" })
     }
 
     // -- Linha que saiu durante o envio ------------------------------------

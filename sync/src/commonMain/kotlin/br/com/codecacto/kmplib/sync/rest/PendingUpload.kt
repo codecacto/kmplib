@@ -214,7 +214,7 @@ enum class UploadRejectReason {
     /** Conteúdo vazio, id inválido, caminho com `{owner}` sem dono informado. */
     InvalidRequest,
 
-    /** O disco recusou a escrita (sem espaço, sem permissão) — a foto **não** está guardada. */
+    /** A foto **não** está guardada: o disco recusou (sem espaço, sem permissão) ou a conta mudou durante a gravação. */
     StorageFailed,
 }
 

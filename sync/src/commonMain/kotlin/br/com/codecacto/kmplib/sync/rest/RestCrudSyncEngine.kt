@@ -129,8 +129,8 @@ class RestCrudSyncEngine(
             .launchIn(scope)
         // 429 (2.404.0): a fila parou a pedido do servidor. Volta sozinha ao fim da espera, enquanto o app viver. O
         // ciclo roda em outra corrotina: ele mesmo muda a pausa, e o `collectLatest` o cancelaria no meio.
-        participants.forEach { participante ->
-            val pausa = participante.rateLimitPause ?: return@forEach
+        // Participantes do mesmo servidor dividem a espera: um ciclo no fim dela, não um por participante.
+        participants.mapNotNull { it.rateLimitPause }.distinct().forEach { pausa ->
             scope.launch {
                 pausa.collectLatest { espera ->
                     if (espera == null) return@collectLatest

@@ -50,7 +50,7 @@ enum class RestWriteMode {
  * servidor instável.
  */
 enum class RestFailureClass {
-    /** Sem rede/transporte ([DomainResult.OFFLINE_CODE]) — outbox, retenta ao reconectar. */
+    /** O pedido não saiu: sem rede ([DomainResult.OFFLINE_CODE]) ou sem credencial agora — outbox, sem contar tentativa. */
     Offline,
 
     /** 5xx, 408, 429 e 401 pós-refresh — outbox, retenta no próximo ciclo (o 429 para a fila; ver [RestSyncPause]). */
@@ -75,11 +75,12 @@ enum class RestFailureClass {
  * - **429** é retentável (limite de taxa passa), mas **402 não** (cota do plano só passa com upgrade).
  * - [DomainResult.ACCOUNT_CHANGED_CODE] é retentável: o pedido nem saiu. As filas da lib param nele antes de chegar
  *   aqui (não conta tentativa); quem classifica à mão deve fazer o mesmo.
- * - Código **negativo diferente** de [DomainResult.OFFLINE_CODE] (ex.: resposta ilegível) é
+ * - [DomainResult.NO_CREDENTIAL_CODE] conta como [RestFailureClass.Offline]: o pedido não saiu e o dono é o mesmo.
+ * - Outro código **negativo** (ex.: resposta ilegível) é
  *   **terminal**: a requisição pode ter sido aplicada no servidor, e repeti-la duplicaria o registro.
  */
 fun classifyRestFailure(code: Int): RestFailureClass = when {
-    code == DomainResult.OFFLINE_CODE -> RestFailureClass.Offline
+    code == DomainResult.OFFLINE_CODE || code == DomainResult.NO_CREDENTIAL_CODE -> RestFailureClass.Offline
     code == 402 -> RestFailureClass.Quota
     code == 401 || code == 408 || code == 429 -> RestFailureClass.Retryable
     code == DomainResult.ACCOUNT_CHANGED_CODE -> RestFailureClass.Retryable
