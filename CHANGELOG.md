@@ -9,10 +9,11 @@
 
 > O `VERSION_NAME` sobe na publicação.
 >
-> **Provado** (no servidor, 22/12, sobre `df4d03d5`, antes de juntar o bloqueio do app): a suíte inteira, 6.506 testes, 0
-> falhas e 15 pulados; todos os módulos e o umbrella compilam em Android e `iosArm64`. Os testes novos da compra e do backup
-> reprovam no código anterior (25). **Não provado:** compra de verdade nas lojas (sandbox), a conferência de conta dentro
-> do repositório da RevenueCat, link do framework e aparelho (`docs/mutirao-kit-pendente.md`).
+> **Provado** (no servidor, 22/12, já com a 2.404.0): a suíte inteira, 6.564 testes de unidade no Android e 3.381 no
+> desktop, 0 falhas e 15 pulados em cada (de tela, já pulados antes); todos os módulos e o umbrella compilam em Android e
+> `iosArm64`. Os testes novos reprovam no código anterior (30). A regra que segura a folha quando a conta muda tem teste
+> próprio, sem o SDK. **Não provado:** compra de verdade nas lojas (sandbox), a regra ligada ao SDK da RevenueCat, link do
+> framework e aparelho (`docs/mutirao-kit-pendente.md`).
 
 Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja a mais por compra.
 
