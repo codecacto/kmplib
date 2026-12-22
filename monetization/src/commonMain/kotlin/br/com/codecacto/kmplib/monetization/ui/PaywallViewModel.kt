@@ -1,7 +1,6 @@
 package br.com.codecacto.kmplib.ui.screens.paywall
 
 import androidx.lifecycle.viewModelScope
-import br.com.codecacto.kmplib.core.text.takeSafe
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.monetization.MonetizationManager
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertKind
@@ -613,7 +612,7 @@ class PaywallViewModel(
             AppLogger.w(TAG, "oferta central indisponível — paywall pela loja")
             paymentAlerts.report(
                 PaymentAlertKind.OfertaCentralIndisponivel,
-                detalhe = "pacotes=${store.pacotes.size} motivo=${central.message?.takeSafe(MAX_DETAIL) ?: "sem detalhe"}",
+                detalhe = "pacotes=${store.pacotes.size}",
             )
         }
         val origin = when {
@@ -757,7 +756,7 @@ class PaywallViewModel(
             finish(PurchaseOutcome.Ativado, PaymentAlertKind.CompraFalhou)
             false
         }
-        StoreCheck.FAILED, StoreCheck.NO_ANSWER -> {
+        StoreCheck.NO_ANSWER -> {
             val m = messages()
             setState {
                 copy(
@@ -873,8 +872,10 @@ class PaywallViewModel(
                 if (outcome.code.isPaymentIncident) {
                     paymentAlerts.report(failureKind, detalhe = "code=${outcome.code}")
                 }
-                // A loja nem respondeu à conferência: a pessoa pode ter pago. Vale a orientação de esperar.
-                val code = if (check == StoreCheck.NO_ANSWER && purchasedPlanId != null) {
+                // A loja nem respondeu à conferência: a pessoa pode ter pago, e vale a orientação de esperar.
+                // Sem rede, a mensagem da rede é a certa; a próxima compra confere a loja do mesmo jeito.
+                val unanswered = check == StoreCheck.NO_ANSWER && outcome.code != PurchaseErrorCode.NETWORK_ERROR
+                val code = if (unanswered && purchasedPlanId != null) {
                     PurchaseErrorCode.PAID_WITHOUT_ACCESS
                 } else {
                     outcome.code
@@ -900,8 +901,8 @@ class PaywallViewModel(
 
     private fun showError(text: String) = setState { copy(paywall = paywall.copy(error = text)) }
 
-    /** [FAILED] = a leitura falhou; [NO_ANSWER] = não terminou no prazo. Nenhuma das duas confirma nada. */
-    private enum class StoreCheck { ACTIVE, INACTIVE, FAILED, NO_ANSWER }
+    /** [NO_ANSWER] = a leitura falhou ou não terminou no prazo: não confirma nem nega. */
+    private enum class StoreCheck { ACTIVE, INACTIVE, NO_ANSWER }
 
     /**
      * A loja, lida AGORA e sem cache, diz que há assinatura ativa? Só a assinatura da loja prova a compra:
@@ -911,7 +912,7 @@ class PaywallViewModel(
         try {
             val reader = entitlementProvider as? StoreSubscriptionReader
             val subscription = if (reader != null) {
-                reader.readSubscriptionFromStore() ?: return@withTimeoutOrNull StoreCheck.FAILED
+                reader.readSubscriptionFromStore() ?: return@withTimeoutOrNull StoreCheck.NO_ANSWER
             } else {
                 entitlementProvider.refreshFromStore()
                 entitlementProvider.subscriptionInfo()
@@ -921,7 +922,7 @@ class PaywallViewModel(
             throw e
         } catch (e: Exception) {
             AppLogger.w(TAG, "releitura da loja falhou (${e::class.simpleName})")
-            StoreCheck.FAILED
+            StoreCheck.NO_ANSWER
         }
     } ?: StoreCheck.NO_ANSWER
 

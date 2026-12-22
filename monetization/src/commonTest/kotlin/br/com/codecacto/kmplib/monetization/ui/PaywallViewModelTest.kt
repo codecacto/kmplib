@@ -762,7 +762,7 @@ class PaywallViewModelTest {
 
     @Test
     fun `releitura que nunca termina destrava em 15 s com a orientacao de esperar`() {
-        val vm = viewModel(object : EntitlementProvider by lostResultStore(PurchaseErrorCode.NETWORK_ERROR) {
+        val vm = viewModel(object : EntitlementProvider by lostResultStore(PurchaseErrorCode.STORE_ERROR) {
             override suspend fun refreshFromStore(): Unit = awaitCancellation()
         })
         vm.buy()
@@ -772,8 +772,7 @@ class PaywallViewModelTest {
         assertFalse(vm.paywall.isPurchasing)
         assertEquals(PaywallMessages().purchaseErrors.paidWithoutAccess, vm.paywall.error)
         assertEquals(MENSAL.packageId, vm.paywall.pendingPurchasePlanId)
-        // O código original decide o alerta: rede do usuário não é incidente.
-        assertTrue(crash.alertTypes.isEmpty())
+        assertEquals(listOf(PaymentAlertKind.CompraFalhou.slug), crash.alertTypes)
     }
 
     @Test
