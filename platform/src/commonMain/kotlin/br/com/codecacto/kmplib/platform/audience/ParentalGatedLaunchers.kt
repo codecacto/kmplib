@@ -3,6 +3,7 @@ package br.com.codecacto.kmplib.platform.audience
 import br.com.codecacto.kmplib.platform.ShareImageOptions
 import br.com.codecacto.kmplib.platform.ShareTarget
 import br.com.codecacto.kmplib.platform.ShareTargetResult
+import br.com.codecacto.kmplib.platform.SharedFilesCleanup
 import br.com.codecacto.kmplib.platform.WhatsAppFileShareResult
 
 import br.com.codecacto.kmplib.core.util.AppLogger
@@ -49,6 +50,9 @@ internal class ParentalGatedShareHandler(private val delegate: ShareHandler) : S
     override fun shareLink(url: String, message: String, title: String) =
         gated { delegate.shareLink(url, message, title) }
     override fun clearSharedFiles(olderThanMillis: Long): Int = delegate.clearSharedFiles(olderThanMillis)
+
+    override fun cleanUpSharedFiles(olderThanMillis: Long): SharedFilesCleanup =
+        delegate.cleanUpSharedFiles(olderThanMillis)
     override fun isInstalled(target: ShareTarget, options: ShareImageOptions): Boolean =
         delegate.isInstalled(target, options)
 

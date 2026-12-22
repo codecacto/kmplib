@@ -137,21 +137,27 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
      * é assíncrono e o receptor lê depois, às vezes com o nosso processo já morto. Por isso a
      * limpeza é por **idade** (e nunca "logo depois de disparar o chooser", que quebraria o share).
      */
-    override fun clearSharedFiles(olderThanMillis: Long): Int {
+    override fun clearSharedFiles(olderThanMillis: Long): Int = cleanUpSharedFiles(olderThanMillis).deleted
+
+    override fun cleanUpSharedFiles(olderThanMillis: Long): SharedFilesCleanup {
         val dir = sharedFilesDir()
-        val arquivos = dir.listFiles() ?: return 0
+        // `listFiles` nulo com a pasta existindo = não deu para ler: não é "não havia nada".
+        val arquivos = dir.listFiles()
+            ?: return SharedFilesCleanup(deleted = 0, remaining = if (dir.exists()) 1 else 0)
         val agora = System.currentTimeMillis()
         var apagados = 0
+        var restantes = 0
         arquivos.forEach { file ->
             if (!file.isFile) return@forEach
             if (!shouldPurgeSharedFile(file.lastModified(), agora, olderThanMillis)) return@forEach
             if (file.delete()) {
                 apagados++
             } else {
+                restantes++
                 AppLogger.w(TAG, "não foi possível apagar um arquivo compartilhado")
             }
         }
-        return apagados
+        return SharedFilesCleanup(apagados, restantes)
     }
 
     override fun isInstalled(target: ShareTarget, options: ShareImageOptions): Boolean = when (target) {

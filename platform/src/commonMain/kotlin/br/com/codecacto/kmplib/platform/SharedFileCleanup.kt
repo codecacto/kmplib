@@ -43,6 +43,18 @@ import br.com.codecacto.kmplib.core.text.takeSafe
  */
 const val DEFAULT_SHARED_FILE_TTL_MILLIS: Long = 60L * 60L * 1000L
 
+/**
+ * Resultado de [ShareHandler.cleanUpSharedFiles].
+ *
+ * @property deleted quantos arquivos foram apagados.
+ * @property remaining quantos **deviam** ter saído e o sistema não apagou (a pasta que existe e não
+ *   pôde ser lida conta como 1). Arquivo mais novo que a idade pedida não entra: ficou por regra.
+ */
+data class SharedFilesCleanup(val deleted: Int, val remaining: Int) {
+    /** `true` quando não sobrou nada do que foi pedido para apagar. */
+    val isComplete: Boolean get() = remaining == 0
+}
+
 /** Nome do diretório dedicado onde os arquivos de compartilhamento são gravados. */
 const val SHARED_FILES_DIRECTORY: String = "shared_files"
 

@@ -3,6 +3,7 @@ package br.com.codecacto.kmplib.platform.audience
 import br.com.codecacto.kmplib.platform.AppReviewManager
 import br.com.codecacto.kmplib.platform.FakeReviewStore
 import br.com.codecacto.kmplib.platform.ShareHandler
+import br.com.codecacto.kmplib.platform.SharedFilesCleanup
 import br.com.codecacto.kmplib.platform.UrlLauncher
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
@@ -197,6 +198,7 @@ class ParentalGateTest {
         assertEquals(listOf("link"), fake.calls)
         // Limpeza não é saída.
         assertEquals(7, handler.clearSharedFiles(0))
+        assertEquals(SharedFilesCleanup(7, 2), handler.cleanUpSharedFiles(0))
         fake.fail = true
         handler.shareText("t")
         ParentalGate.resolve(ParentalGate.pending.value!!, true) // não lança
@@ -237,5 +239,6 @@ class ParentalGateTest {
         override fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String) { calls += "file" }
         override fun shareLink(url: String, message: String, title: String) { calls += "link" }
         override fun clearSharedFiles(olderThanMillis: Long): Int = 7
+        override fun cleanUpSharedFiles(olderThanMillis: Long) = SharedFilesCleanup(deleted = 7, remaining = 2)
     }
 }

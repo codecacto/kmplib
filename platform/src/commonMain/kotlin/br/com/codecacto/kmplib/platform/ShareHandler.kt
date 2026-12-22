@@ -95,6 +95,20 @@ interface ShareHandler {
     fun clearSharedFiles(olderThanMillis: Long = DEFAULT_SHARED_FILE_TTL_MILLIS): Int = 0
 
     /**
+     * O mesmo que [clearSharedFiles], dizendo também **o que sobrou** — para a tela de "apagar dados",
+     * que não pode afirmar que apagou quando o sistema recusou.
+     *
+     * ```kotlin
+     * val limpeza = getShareHandler().cleanUpSharedFiles(olderThanMillis = 0L)
+     * if (!limpeza.isComplete) mostrarFalha()
+     * ```
+     *
+     * Default (handler escrito à mão): chama [clearSharedFiles] e supõe que nada sobrou.
+     */
+    fun cleanUpSharedFiles(olderThanMillis: Long = DEFAULT_SHARED_FILE_TTL_MILLIS): SharedFilesCleanup =
+        SharedFilesCleanup(deleted = clearSharedFiles(olderThanMillis), remaining = 0)
+
+    /**
      * O destino de envio direto está disponível neste aparelho? (2.354.0)
      *
      * `false` quando o app não está instalado, quando a plataforma não oferece o destino de forma

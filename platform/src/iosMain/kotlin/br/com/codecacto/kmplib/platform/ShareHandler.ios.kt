@@ -88,7 +88,10 @@ class IosShareHandler : ShareHandler {
             val dir = sharedFilesDirectory()
             ensureDirectory(dir)
             val tempPath = "$dir/${sanitizeSharedFileName(fileName)}"
-            nsData.writeToFile(tempPath, atomically = true)
+            // Disco cheio ou pasta sem permissão: sem isto a folha abria com um arquivo inexistente.
+            if (!nsData.writeToFile(tempPath, atomically = true)) {
+                throw IllegalStateException("não foi possível gravar o arquivo para compartilhar")
+            }
 
             val fileUrl = NSURL.fileURLWithPath(tempPath)
             val activityController = UIActivityViewController(
@@ -148,23 +151,28 @@ class IosShareHandler : ShareHandler {
         return WhatsAppFileShareResult.OpenedShareSheet(reason)
     }
 
+    override fun clearSharedFiles(olderThanMillis: Long): Int = cleanUpSharedFiles(olderThanMillis).deleted
+
     @OptIn(ExperimentalForeignApi::class)
-    override fun clearSharedFiles(olderThanMillis: Long): Int {
+    override fun cleanUpSharedFiles(olderThanMillis: Long): SharedFilesCleanup {
         val dir = sharedFilesDirectory()
         val fileManager = NSFileManager.defaultManager
-        val nomes = fileManager.contentsOfDirectoryAtPath(dir, null) ?: return 0
+        val nomes = fileManager.contentsOfDirectoryAtPath(dir, null)
+            ?: return SharedFilesCleanup(deleted = 0, remaining = if (fileManager.fileExistsAtPath(dir)) 1 else 0)
         val agora = (NSDate().timeIntervalSince1970 * 1000.0).toLong()
         var apagados = 0
+        var restantes = 0
         nomes.filterIsInstance<String>().forEach { nome ->
             val path = "$dir/$nome"
             if (!shouldPurgeSharedFile(lastModifiedMillis(path), agora, olderThanMillis)) return@forEach
             if (fileManager.removeItemAtPath(path, null)) {
                 apagados++
             } else {
+                restantes++
                 AppLogger.w(TAG, "não foi possível apagar um arquivo compartilhado")
             }
         }
-        return apagados
+        return SharedFilesCleanup(apagados, restantes)
     }
 
     override fun isInstalled(target: ShareTarget, options: ShareImageOptions): Boolean =
