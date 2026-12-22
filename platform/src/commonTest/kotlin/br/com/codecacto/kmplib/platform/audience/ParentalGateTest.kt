@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.platform.audience
 
+import br.com.codecacto.kmplib.core.time.MonotonicTimeSource
 import br.com.codecacto.kmplib.platform.AppReviewManager
 import br.com.codecacto.kmplib.platform.FakeReviewStore
 import br.com.codecacto.kmplib.platform.ShareHandler
@@ -37,6 +38,35 @@ class ParentalGateTest {
     private fun kids() {
         KmpLibAudience.configure(AppAudience.KIDS)
         ParentalGate.attachHost(host)
+    }
+
+    @Test
+    fun passagemRecenteValeSoParaQuemAceitaEPorPoucoTempo() = runTest {
+        kids()
+        var now = 1_000L
+        ParentalGate.clock = MonotonicTimeSource { now * 1_000_000L }
+
+        // Sem passagem anterior, pergunta.
+        val first = async { ParentalGate.awaitPassOrRecent() }
+        yield()
+        ParentalGate.resolve(assertNotNull(ParentalGate.pending.value), passed = true)
+        assertTrue(first.await())
+
+        now += ParentalGate.RECENT_PASS_MS - 1
+        assertTrue(ParentalGate.awaitPassOrRecent())
+        assertNull(ParentalGate.pending.value)
+
+        // A compra pergunta sempre.
+        val purchase = async { ParentalGate.awaitPass() }
+        yield()
+        ParentalGate.resolve(assertNotNull(ParentalGate.pending.value), passed = false)
+        assertFalse(purchase.await())
+
+        now += 1
+        val later = async { ParentalGate.awaitPassOrRecent() }
+        yield()
+        ParentalGate.resolve(assertNotNull(ParentalGate.pending.value), passed = false)
+        assertFalse(later.await())
     }
 
     @Test

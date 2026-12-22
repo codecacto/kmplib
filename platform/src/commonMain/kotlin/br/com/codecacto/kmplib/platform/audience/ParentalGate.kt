@@ -1,5 +1,8 @@
 package br.com.codecacto.kmplib.platform.audience
 
+import br.com.codecacto.kmplib.core.time.MonotonicClock
+import br.com.codecacto.kmplib.core.time.MonotonicTimeSource
+import br.com.codecacto.kmplib.core.time.millisSince
 import br.com.codecacto.kmplib.core.util.AppLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -52,6 +55,16 @@ object ParentalGate {
 
     @Volatile
     private var nextId = 1L
+
+    /** Por quanto tempo [awaitPassOrRecent] aceita a última passagem. */
+    const val RECENT_PASS_MS: Long = 120_000L
+
+    /** Relógio que não anda para trás com o ajuste da hora. Trocado só em teste. */
+    internal var clock: MonotonicTimeSource = MonotonicClock
+
+    /** Quando o adulto passou pela última vez, só em memória. */
+    @Volatile
+    private var lastPassAt: Long? = null
 
     /** O portão está ligado (app infantil)? */
     val isRequired: Boolean
@@ -121,9 +134,22 @@ object ParentalGate {
         }
     }
 
+    /**
+     * Como [awaitPass], mas quem passou há menos de [RECENT_PASS_MS] não responde de novo (2.403.0): a tela
+     * que já exigiu o portão não o repete no toque seguinte. A passagem vale só em memória e **nunca** para
+     * compra, que usa [awaitPass].
+     */
+    suspend fun awaitPassOrRecent(): Boolean {
+        val passedAt = lastPassAt
+        val elapsed = if (passedAt == null) null else clock.millisSince(passedAt)
+        if (elapsed != null && elapsed < RECENT_PASS_MS) return true
+        return awaitPass()
+    }
+
     /** Resposta do host: [passed] = o adulto acertou o desafio. Ignora pedido que não é o aberto. */
     fun resolve(request: ParentalGateRequest, passed: Boolean) {
         if (_pending.compareAndSet(request, null)) {
+            if (passed) lastPassAt = clock.elapsedMillis()
             request.onResult(passed)
         }
     }
@@ -142,6 +168,8 @@ object ParentalGate {
         _hosts.update { it - token }
         primaryHostFlow.value = _hosts.value.firstOrNull()
         if (_hosts.value.isEmpty()) {
+            // Sem a raiz do app na tela, a passagem recente também não vale mais.
+            lastPassAt = null
             _pending.value?.let { resolve(it, passed = false) }
         }
     }
@@ -151,5 +179,7 @@ object ParentalGate {
         _pending.value = null
         _hosts.value = emptyList()
         primaryHostFlow.value = null
+        lastPassAt = null
+        clock = MonotonicClock
     }
 }
