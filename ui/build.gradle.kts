@@ -221,5 +221,15 @@ kotlin {
             // Correção de orientação no seletor de imagem.
             implementation(libs.androidx.exifinterface)
         }
+
+        // Janelas de verdade (folha, diálogo) no teste do AppLockGate — só em teste.
+        androidUnitTest.dependencies {
+            implementation(libs.robolectric)
+        }
     }
+}
+
+android {
+    // O Robolectric lê o manifesto e os recursos da lib (a tela de bloqueio é uma Activity dela).
+    testOptions.unitTests.isIncludeAndroidResources = true
 }

@@ -4,6 +4,11 @@ import br.com.codecacto.kmplib.generated.resources.Res
 import br.com.codecacto.kmplib.generated.resources.kmplib_unlock
 import br.com.codecacto.kmplib.ui.locale.kmpStringResource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -17,6 +22,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.currentCompositionLocalContext
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -24,12 +32,14 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.currentStateAsState
 import br.com.codecacto.kmplib.platform.BiometricAuth
+import br.com.codecacto.kmplib.platform.DeviceLockState
 import br.com.codecacto.kmplib.platform.getBiometricAuth
 import br.com.codecacto.kmplib.platform.privacy.HideFromRecents
 import br.com.codecacto.kmplib.ui.components.AppButton
@@ -67,28 +77,49 @@ data class AppLockTexts(
  * ```
  *
  * O que ele faz, e por que assim:
- * - **Nasce trancado.** Processo novo = ninguém provou quem é. Rotação **não** tranca (ver
- *   [AppLockSession]).
+ * - **Nasce trancado**, e o app só é composto depois do primeiro destrancar. Processo novo = ninguém
+ *   provou quem é. Rotação **não** tranca (ver [AppLockSession]).
+ * - **Trancado, cobre TODAS as janelas do app** — folha, diálogo, menu, teclado, seletor de arquivo do
+ *   iPhone, folha de compartilhar —, as que estavam abertas e as que abrirem depois. A cobertura é uma
+ *   janela própria acima das outras (ver [AppLockShield]): no Android, uma `Activity` da lib, que o app
+ *   **não** precisa declarar; no iPhone, uma `UIWindow`.
+ * - **O conteúdo continua composto por baixo.** Quem destranca volta para onde estava, com a folha aberta
+ *   e o texto que escrevia. (No desktop, que não tem essa janela, o conteúdo sai da tela e só o que é
+ *   `rememberSaveable` volta.)
  * - **Esconde da multitarefa junto** ([hideFromRecents], ligado por default quando o portão está
- *   ligado): trancar sem esconder deixa a foto da última tela visível no seletor de apps, que é
- *   metade do que se queria proteger.
- * - **O conteúdo continua composto por baixo da cobertura**, opaca e que engole todo toque. Tirar
- *   o conteúdo da composição perderia a pilha de navegação: a pessoa destravaria e cairia na tela
- *   inicial, como se o app tivesse esquecido onde ela estava.
- * - **Pede a digital sozinho** ao aparecer, e o botão fica para quem cancelou ou errou.
- * - **Aparelho sem biometria E sem trava de tela abre.** Não há o que conferir ali, e manter a
- *   cobertura só entregaria um app que não abre mais. A proteção da multitarefa continua valendo.
+ *   ligado): trancar sem esconder deixa a foto da última tela visível no seletor de apps.
+ * - **Pede a digital sozinho** uma vez ao trancar, e o botão fica para quem cancelou ou errou.
+ * - **Só abre sozinho no aparelho que o sistema diz não ter trava** ([DeviceLockState.NOT_SECURED]). Na
+ *   dúvida ([DeviceLockState.UNKNOWN]) continua trancado, com o botão para tentar de novo.
  * - Ligar o modo no meio do uso **não tranca na hora** — quem acabou de ligar está com o app na
  *   mão; a trava passa a valer na próxima volta do segundo plano.
  *
+ * ⚠️ **`enabled = false` destranca.** Se a preferência ainda está sendo lida, não chame com `false`
+ * enquanto espera: desenhe um fundo vazio e só componha o portão com o valor na mão. Senão o app abre
+ * destrancado a cada abertura.
+ *
+ * ⚠️ No Android, o que o SISTEMA ou outro app abriu por cima (o seletor de arquivo, o app que recebeu o
+ * compartilhamento) é tela dele, não do app, e não é coberto; o app aparece trancado ao voltar dela.
+ *
+ * ### Folga ([graceMillis]) e as idas curtas
+ * O padrão é **60 segundos**: por até um minuto fora, o app volta aberto, para quem saiu a copiar um
+ * código do SMS. **Quem pegar o aparelho nesse minuto entra.** App de texto íntimo ou dado sensível passa
+ * `graceMillis = 0`, que tranca em qualquer saída. Com `0`:
+ * - ida e volta do **seletor de arquivo, da câmera, da folha de compartilhar** (quando o app sai da
+ *   frente) pede a digital na volta. O arquivo escolhido **não se perde**: o resultado chega ao app, e a
+ *   tela que ele abrir fica embaixo da cobertura até destrancar;
+ * - o **próprio diálogo de biometria** não tranca de novo — nem no Android antigo, em que a senha do
+ *   aparelho é uma tela cheia do sistema;
+ * - outra tela do próprio app (`Activity` de vídeo, por exemplo) e girar o aparelho **não** contam como saída.
+ *
  * @param enabled o interruptor do modo discreto (normalmente vindo das preferências do usuário).
- *   `false` desenha só o conteúdo.
- * @param graceMillis folga desde que o app foi para segundo plano. Default 60 s — sair para copiar
- *   um código do SMS não deve pedir digital na volta. `0` tranca em qualquer saída.
- * @param hideFromRecents também aplica `FLAG_SECURE`/desfoque (ver
- *   [br.com.codecacto.kmplib.platform.privacy.HideFromRecents]). ⚠️ No Android isso **bloqueia
- *   print e gravação de tela** — efeito desejado num app de dado sensível, mas o usuário precisa
- *   saber pela sua tela de ajustes.
+ *   `false` desenha só o conteúdo (e destranca; ver o aviso acima).
+ * @param graceMillis folga desde que o app saiu da frente. Default 60 s; `0` tranca em qualquer saída.
+ *   Ver "Folga" acima.
+ * @param hideFromRecents também esconde o app da multitarefa (ver [HideFromRecents]).
+ * @param blockScreenshots só com [hideFromRecents], no Android: `true` (padrão, como sempre foi) usa
+ *   `FLAG_SECURE`, que **bloqueia também o print e a gravação de tela**; `false` esconde só a miniatura,
+ *   do Android 13 em diante — **nos anteriores a miniatura continua aparecendo**. Ver [HideFromRecents].
  * @param texts textos (i18n; defaults pt-BR).
  * @param mark o que aparece na tela de bloqueio. Default: um cadeado. Pode receber a logo do app —
  *   **e nada além dela**.
@@ -102,6 +133,7 @@ fun AppLockGate(
     modifier: Modifier = Modifier,
     graceMillis: Long = 60_000L,
     hideFromRecents: Boolean = enabled,
+    blockScreenshots: Boolean = true,
     texts: AppLockTexts = rememberAppLockTexts(),
     mark: @Composable () -> Unit = { DefaultLockMark() },
     onUnlockFailed: (() -> Unit)? = null,
@@ -114,6 +146,7 @@ fun AppLockGate(
         modifier = modifier,
         graceMillis = graceMillis,
         hideFromRecents = hideFromRecents,
+        blockScreenshots = blockScreenshots,
         texts = texts,
         mark = mark,
         onUnlockFailed = onUnlockFailed,
@@ -124,7 +157,6 @@ fun AppLockGate(
 /**
  * Overload com [BiometricAuth] explícito — para o app que já tem um no Koin, e para dublê de teste.
  */
-@OptIn(ExperimentalTime::class)
 @Composable
 fun AppLockGate(
     enabled: Boolean,
@@ -132,19 +164,124 @@ fun AppLockGate(
     modifier: Modifier = Modifier,
     graceMillis: Long = 60_000L,
     hideFromRecents: Boolean = enabled,
+    blockScreenshots: Boolean = true,
     texts: AppLockTexts = rememberAppLockTexts(),
     mark: @Composable () -> Unit = { DefaultLockMark() },
     onUnlockFailed: (() -> Unit)? = null,
     content: @Composable () -> Unit,
 ) {
-    if (hideFromRecents) HideFromRecents()
+    if (hideFromRecents) HideFromRecents(blockScreenshots = blockScreenshots)
+
+    val onFailed by rememberUpdatedState(onUnlockFailed)
+    val cover by rememberUpdatedState<@Composable () -> Unit> {
+        AppLockCover(texts = texts, mark = mark, biometric = biometric, onUnlockFailed = { onFailed?.invoke() })
+    }
+    val screen = AppLockScreen(
+        locals = rememberUpdatedState(currentCompositionLocalContext),
+        fontScale = rememberUpdatedState(LocalDensity.current.fontScale),
+        background = rememberUpdatedState(MaterialTheme.colorScheme.background),
+        content = remember { { cover() } },
+    ).let { first -> remember { first } }
+    val gate = remember { AppLockGateState(screen) }
+    gate.enabled = enabled
+    gate.graceMillis = graceMillis
+    gate.biometric = biometric
+    gate.shield = LocalAppLockShieldOverride.current ?: rememberAppLockShield(gate.events, screen)
+
+    // A tela recriada na volta (o sistema a tinha descartado): decide ANTES de compor o app, senão o
+    // primeiro quadro sairia com o conteúdo.
+    remember { gate.onFirstComposition() }
+
+    // Ligar o modo com o app na mão não tranca — quem acabou de ligar o interruptor está aqui.
+    LaunchedEffect(enabled) { if (!enabled) AppLockSession.unlock() }
+
+    // ON_STOP/ON_START, e não ON_PAUSE/ON_RESUME: o próprio diálogo do sistema, a barra de
+    // notificações puxada e a caixa de permissão pausam a tela sem que o app tenha saído — com
+    // ON_PAUSE o portão se trancaria sozinho no meio do uso, inclusive por cima da biometria.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { gate.onStop() }
+    LifecycleEventEffect(Lifecycle.Event.ON_START) { gate.onReturn() }
 
     val locked = enabled && AppLockSession.isLocked
-    val onFailed by rememberUpdatedState(onUnlockFailed)
+    val showContent = !locked || gate.isCovered
+    SideEffect { if (showContent) gate.contentShown = true }
+    LaunchedEffect(locked, gate.isCovered) { gate.settle(locked) }
+
+    val saved = rememberSaveableStateHolder()
+    Box(modifier.fillMaxSize()) {
+        if (showContent) saved.SaveableStateProvider("app") { content() } else cover()
+    }
+}
+
+/** As decisões do portão, chamadas pelo ciclo de vida da tela e, no Android, pelo das outras do app. */
+internal class AppLockGateState(private val screen: AppLockScreen) {
+    var enabled = false
+    var graceMillis = 0L
+    var biometric: BiometricAuth? = null
+    var shield: AppLockShield? = null
+
+    /** O app já apareceu nesta composição: há o que preservar (e o que cobrir). */
+    var contentShown = false
+
+    /** A cobertura está numa janela acima de todas: o conteúdo pode continuar composto por baixo. */
+    var isCovered by mutableStateOf(false)
+        private set
+
+    val events = AppLockEvents(onLeave = ::onLeave, onReturn = ::onReturn)
+
+    fun onStop() {
+        if (shield?.isLeavingApp != false) onLeave()
+    }
+
+    fun onFirstComposition() {
+        if (enabled) AppLockSession.onForeground(nowMillis(), graceMillis)
+    }
+
+    private fun onLeave() {
+        if (!enabled) return
+        AppLockSession.onBackground(nowMillis())
+        if (contentShown) shield?.arm()
+    }
+
+    /** Síncrono, no próprio evento: antes de o app desenhar o primeiro quadro da volta. */
+    fun onReturn() {
+        if (!enabled) {
+            shield?.clear()
+            return
+        }
+        AppLockSession.onForeground(nowMillis(), graceMillis)
+        if (AppLockSession.isLocked && biometric?.deviceLockState() == DeviceLockState.NOT_SECURED) AppLockSession.unlock()
+        when {
+            !AppLockSession.isLocked -> release()
+            contentShown -> isCovered = shield?.lock(screen) == true
+        }
+    }
+
+    /** Destrancado: tira a cobertura. Trancado sem janela: a cobertura já está no lugar do conteúdo. */
+    fun settle(locked: Boolean) {
+        if (!locked) release() else if (!isCovered) { contentShown = false; shield?.clear() }
+    }
+
+    private fun release() {
+        isCovered = false
+        shield?.clear()
+    }
+
+    @OptIn(ExperimentalTime::class)
+    private fun nowMillis(): Long = Clock.System.now().toEpochMilliseconds()
+}
+
+/** A tela de bloqueio: a marca e o botão. Pede a digital uma vez, quando está de fato na frente. */
+@Composable
+internal fun AppLockCover(
+    texts: AppLockTexts,
+    mark: @Composable () -> Unit,
+    biometric: BiometricAuth,
+    onUnlockFailed: () -> Unit,
+) {
     // Enquanto o diálogo do sistema está aberto, não adianta abrir outro: no Android o segundo
     // `authenticate` derruba o primeiro com ERROR_CANCELED, e o usuário vê o leitor sumir sozinho.
     var prompting by remember { mutableStateOf(false) }
-
+    var asked by remember { mutableStateOf(false) }
     val requestUnlock: () -> Unit = requestUnlock@{
         if (prompting) return@requestUnlock
         prompting = true
@@ -158,80 +295,41 @@ fun AppLockGate(
             },
             onError = {
                 prompting = false
-                onFailed?.invoke()
+                onUnlockFailed()
             },
             onCancel = { prompting = false },
         )
     }
 
-    // Ligar o modo com o app na mão não tranca — quem acabou de ligar o interruptor está aqui.
-    LaunchedEffect(enabled) { if (!enabled) AppLockSession.unlock() }
-
-    // ON_STOP/ON_START, e não ON_PAUSE/ON_RESUME: o próprio diálogo do sistema, a barra de
-    // notificações puxada e a caixa de permissão pausam a tela sem que o app tenha saído — com
-    // ON_PAUSE o portão se trancaria sozinho no meio do uso, inclusive por cima da biometria.
-    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
-        AppLockSession.onBackground(Clock.System.now().toEpochMilliseconds())
-    }
-    LifecycleEventEffect(Lifecycle.Event.ON_START) {
-        if (enabled) AppLockSession.onForeground(Clock.System.now().toEpochMilliseconds(), graceMillis)
-    }
-
-    LaunchedEffect(locked) {
-        if (!locked) return@LaunchedEffect
-        // Aparelho sem biometria e sem trava de tela: não existe o que conferir, e insistir só
-        // deixaria o dono do aparelho para fora do próprio app.
-        if (!biometric.isDeviceSecured()) {
-            AppLockSession.unlock()
-            return@LaunchedEffect
-        }
-        requestUnlock()
-    }
-
-    Box(modifier.fillMaxSize()) {
-        content()
-        if (locked) {
-            AppLockCover(
-                texts = texts,
-                mark = mark,
-                onUnlock = requestUnlock,
-            )
+    val state by LocalLifecycleOwner.current.lifecycle.currentStateAsState()
+    val inFront = state.isAtLeast(Lifecycle.State.RESUMED)
+    LaunchedEffect(inFront) {
+        when {
+            // Sem trava no aparelho não existe o que conferir, e insistir só deixaria o dono para fora.
+            // UNKNOWN não entra aqui: não saber não é não ter.
+            biometric.deviceLockState() == DeviceLockState.NOT_SECURED -> AppLockSession.unlock()
+            inFront && !asked -> {
+                asked = true
+                requestUnlock()
+            }
         }
     }
-}
 
-/**
- * A cobertura: opaca, ocupa tudo e **engole o toque no passe `Initial`**, antes que qualquer coisa
- * embaixo dela possa reagir. Sem isso, o conteúdo continuaria rolando e recebendo cliques debaixo
- * de uma tela que o usuário acha que está trancada.
- */
-@Composable
-private fun AppLockCover(
-    texts: AppLockTexts,
-    mark: @Composable () -> Unit,
-    onUnlock: () -> Unit,
-) {
-    Surface(
-        color = MaterialTheme.colorScheme.background,
-        modifier = Modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                awaitPointerEventScope {
-                    while (true) {
-                        awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                    }
-                }
-            },
-    ) {
+    Surface(color = MaterialTheme.colorScheme.background, modifier = Modifier.fillMaxSize()) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(32.dp),
+            // Rola: com letra grande em tela baixa, o botão é a única saída e não pode ficar cortado.
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .verticalScroll(rememberScrollState())
+                .padding(32.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
         ) {
             mark()
             AppButton(
                 text = texts.unlockButton,
-                onClick = onUnlock,
+                onClick = requestUnlock,
                 modifier = Modifier.padding(top = 32.dp).widthIn(max = 320.dp),
             )
         }

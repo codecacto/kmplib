@@ -41,6 +41,18 @@
             android:exported="false"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode"
             android:theme="@style/KmplibVideoCompactTheme" />
+
+        <!--
+          A tela de bloqueio do `AppLockGate`: precisa ser uma Activity para ficar acima das folhas e dos
+          diálogos do app, que têm janela própria. `behind` = a mesma orientação da tela de baixo.
+        -->
+        <activity
+            android:name="br.com.codecacto.kmplib.ui.security.AppLockActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="behind"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|uiMode|fontScale|density|layoutDirection|locale"
+            android:theme="@style/KmplibAppLockTheme" />
     </application>
 
 </manifest>
