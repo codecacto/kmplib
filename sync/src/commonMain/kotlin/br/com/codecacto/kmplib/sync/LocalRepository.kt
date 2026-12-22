@@ -2,7 +2,9 @@ package br.com.codecacto.kmplib.sync
 
 import br.com.codecacto.kmplib.sync.db.Synced_entity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
@@ -41,6 +43,11 @@ import kotlinx.serialization.json.Json
  *    já com o valor — não acha nada (`NoDefinitionFoundException … and qualifier '…'`, o app fecha
  *    ao abrir). Escreva `named("…")` literal no `single`, ou declare a `val` ANTES do módulo.
  * O par está travado em `LocalRepositoryKoinTest`.
+ *
+ * **Linha ilegível não some calada** (2.403.0): ela sai da lista, mas fica gravada, avisa em
+ * [UnreadableLocalData] e aparece em [unreadableIds]/[observeUnreadableCount]. Cuidado ao regravar a lista
+ * inteira (`clear()` + `putAll`): isso apaga também o que não foi lido.
+ *
  * Leitura é SEMPRE reativa do banco ([observeAll]/[observeById]) — a UI reflete na hora.
  *
  * @param T modelo de domínio (`@Serializable`).
@@ -55,6 +62,8 @@ open class LocalRepository<T : Any>(
     protected val json: Json = defaultSyncJson,
     private val now: () -> String = ::isoNow,
 ) {
+    private val reported = MutableStateFlow(emptySet<String>())
+
     /**
      * Observa (reativo) todos os registros da entidade, mais recentes primeiro.
      *
@@ -63,26 +72,39 @@ open class LocalRepository<T : Any>(
      */
     fun observeAll(): Flow<List<T>> =
         store.observeVisible(entity.name)
-            .map { rows -> rows.mapNotNull { decode(it.payload_json) } }
+            .map { rows -> rows.mapNotNull { decode(it) } }
             .distinctUntilChanged()
 
     /** Observa (reativo) um registro por id local (== clientId). Mesma regra de [observeAll]. */
     fun observeById(localId: String): Flow<T?> =
         store.observeVisibleById(entity.name, localId)
-            .map { row -> row?.let { decode(it.payload_json) } }
+            .map { row -> row?.let { decode(it) } }
             .distinctUntilChanged()
 
     /** Lê (síncrono) todos os registros da entidade. */
     fun getAll(): List<T> =
-        store.getVisible(entity.name).mapNotNull { decode(it.payload_json) }
+        store.getVisible(entity.name).mapNotNull { decode(it) }
 
     /** Lê (síncrono) um registro por id local / clientId / serverId; `null` se não existir. */
     fun get(id: String): T? {
         val row = store.getByLocalId(entity.name, id)
             ?: store.getByClientId(entity.name, id)
             ?: store.getByServerId(entity.name, id)
-        return row?.let { decode(it.payload_json) }
+        return row?.let { decode(it) }
     }
+
+    /**
+     * Ids locais das linhas gravadas que não dá para ler (2.403.0). Vazio = está tudo legível. Serve para a
+     * tela avisar que há registros que não puderam ser abertos, e para não apagar o que ainda dá para salvar.
+     */
+    fun unreadableIds(): List<String> =
+        store.getVisible(entity.name).filter { decode(it) == null }.map { it.local_id }
+
+    /** Quantas linhas estão ilegíveis, reativo (2.403.0). */
+    fun observeUnreadableCount(): Flow<Int> =
+        store.observeVisible(entity.name)
+            .map { rows -> rows.count { decode(it) == null } }
+            .distinctUntilChanged()
 
     /**
      * Insere/atualiza o registro localmente (gravação limpa, sem enfileirar push). O id local é o
@@ -157,6 +179,10 @@ open class LocalRepository<T : Any>(
         )
     }
 
-    private fun decode(payloadJson: String): T? =
-        runCatching { json.decodeFromString(entity.serializer, payloadJson) }.getOrNull()
+    private fun decode(row: Synced_entity): T? =
+        runCatching { json.decodeFromString(entity.serializer, row.payload_json) }.getOrElse {
+            val id = row.local_id
+            if (id !in reported.getAndUpdate { seen -> seen + id }) UnreadableLocalData.report(entity.name)
+            null
+        }
 }

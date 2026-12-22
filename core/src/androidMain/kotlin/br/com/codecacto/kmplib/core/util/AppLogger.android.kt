@@ -15,7 +15,7 @@ actual object AppLogger {
     actual fun e(tag: String, message: String, throwable: Throwable?) {
         if (isEnabled(Level.ERROR)) {
             if (throwable != null) {
-                Log.e(tag, message, throwable)
+                if (BuildInfo.isDebug) Log.e(tag, message, throwable) else Log.e(tag, withoutText(message, throwable))
             } else {
                 Log.e(tag, message)
             }
@@ -31,7 +31,7 @@ actual object AppLogger {
     actual fun w(tag: String, message: String, throwable: Throwable?) {
         if (isEnabled(Level.WARN)) {
             if (throwable != null) {
-                Log.w(tag, message, throwable)
+                if (BuildInfo.isDebug) Log.w(tag, message, throwable) else Log.w(tag, withoutText(message, throwable))
             } else {
                 Log.w(tag, message)
             }
@@ -43,6 +43,12 @@ actual object AppLogger {
     }
 
     actual fun getMinLevel(): Level = minLevel
+
+    private const val MAX_FRAMES = 12
+
+    private fun withoutText(message: String, throwable: Throwable): String =
+        message + " - " + errorTypes(throwable) +
+            throwable.stackTrace.take(MAX_FRAMES).joinToString("") { "\n\tat $it" }
 
     private fun isEnabled(level: Level): Boolean = level.ordinal >= minLevel.ordinal
 }

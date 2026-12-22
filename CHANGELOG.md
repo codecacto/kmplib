@@ -68,6 +68,11 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   `ParentalGate.registerWrongAnswer()` e lê `lockRemainingMs`. Flow de teste que erra 3 vezes seguidas passa a esperar.
 - **platform, dados apagados:** cancelar tudo com o registro ilegível usa os ids guardados à parte e, se não souber
   quais são, mantém o aviso; `cleanUpSharedFiles` implementado no Desktop e "incompleto" por padrão.
+- **core, `AppLogger`:** em release o `throwable` sai só com o tipo do erro e das causas (Android e desktop, também as
+  linhas de código). O texto da exceção, escrito pela loja ou pelo servidor, fica só em depuração.
+- **sync, `LocalRepository`:** linha ilegível continua fora da lista, mas não some calada: avisa em
+  `UnreadableLocalData.onFound` (entidade e código, uma vez por linha) e aparece em `unreadableIds()` e
+  `observeUnreadableCount()`. Ligue o aviso ao `CrashReporter` na inicialização.
 - **core:** `AppPreferences.removeConfirmed(key)` e `clearConfirmed()` devolvem se a remoção foi gravada; o padrão da interface é `false`.
 - **textos em inglês (`ui` e `familia`):** 13 frases apareciam com uma barra antes do apóstrofo (`couldn\'t`): o
   `compose-resources` não trata esse escape. Corrigidas, com teste que reprova a volta em qualquer módulo.

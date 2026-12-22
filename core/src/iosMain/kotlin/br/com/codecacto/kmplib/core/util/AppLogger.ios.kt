@@ -15,8 +15,7 @@ actual object AppLogger {
 
     actual fun e(tag: String, message: String, throwable: Throwable?) {
         if (isEnabled(Level.ERROR)) {
-            val errorMessage = throwable?.message?.let { " - $it" } ?: ""
-            log("[$tag] ERROR: $message$errorMessage")
+            log("[$tag] ERROR: $message${detail(throwable)}")
         }
     }
 
@@ -28,9 +27,14 @@ actual object AppLogger {
 
     actual fun w(tag: String, message: String, throwable: Throwable?) {
         if (isEnabled(Level.WARN)) {
-            val warningMessage = throwable?.message?.let { " - $it" } ?: ""
-            log("[$tag] WARN: $message$warningMessage")
+            log("[$tag] WARN: $message${detail(throwable)}")
         }
+    }
+
+    private fun detail(throwable: Throwable?): String = when {
+        throwable == null -> ""
+        BuildInfo.isDebug -> " - ${throwable.message ?: errorTypes(throwable)}"
+        else -> " - ${errorTypes(throwable)}"
     }
 
     actual fun setMinLevel(level: Level) {

@@ -20,6 +20,10 @@
       `AppPreferences`, para o processo morto logo depois de abrir a folha não perder a marca; maior data já vista na
       `DailyQuotaStore`, para data que volta e avança não devolver a cota; resumo (hash) do id da conta na dúvida, para
       ela não valer para outra pessoa do aparelho depois de reabrir o app; `purchase(productId)` pela trava, ou removido.
+- [ ] Linha ilegível no `SyncableRepository` e no `RestEntityMirror` ainda some calada: levar o `UnreadableLocalData`
+      do `LocalRepository` (2.403.0).
+- [ ] Trocar `${e.message}` por tipo ou código nas chamadas de `AppLogger` fora do `monetization` (platform, media, camera, pdf,
+      ads, central, auth, core/rest): o `AppLogger` só tira o texto do `throwable`, não o que já vem na mensagem.
 - [ ] `whatsAppPhoneNumber` supõe DDI 55 em número sem DDI; aceitar a região.
 - [ ] Campo de escolha com busca e campo de data no desenho do `familia`; ícones de ofício em `FamilyIcons`.
 - [ ] `pdf`: paginação automática sobre o `pdf.canvas`; bytes de fonte; PDF de várias páginas de imagem.
@@ -714,7 +718,7 @@ Estudo: `docs/estudos/igrejas-e-perfis-instagram-2026-11-11/familia-12-apps/00-L
       e compra feita em outro aparelho. Hoje a atualização depende de compra/restauração/identify/sync. Cuidado
       ao ligar: o delegate também recebe `onPurchasePromoProduct` (compra promovida da App Store) e precisa
       chamar `startPurchase` para não travar essa compra — exige validação no Mac.
-- [ ] **Validar no Mac a compra promovida da App Store com o delegate da 2.250.0** (StoreKit config no simulador:
+- [ ] **Validar no Mac a compra promovida da App Store com o delegate da 2.250.0 e a trava da 2.403.0** (StoreKit config no simulador:
       `xcrun simctl openurl booted "itms-services://?action=purchaseIntent&bundleId=<bundle>&productIdentifier=<produto>"`
       → a folha de compra abre e, concluída, `premiumStatus` vira `Premium`).
 - [ ] **Migrar consumidores com gate premium** para `premiumStatus` quando forem tocados (Super 8 primeiro:

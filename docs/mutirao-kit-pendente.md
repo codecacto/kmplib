@@ -50,6 +50,11 @@ Versão **2.403.0** no cabeçalho, e acrescentar no início da linha de cada mó
   até sobrescrever).
 - **mask:** 2.403.0: `InternationalPhoneOutputTransformation(defaultRegion)`.
 - **widget:** 2.403.0: `Widgets.scheduleDailyRefresh(enabled, extraTimes)`.
+- **ui:** 2.403.0: `AttachmentPickerLauncher.launch(requestId)` e `PickedAttachment.requestId` (um seletor para vários
+  registros; não guarde "o item tocado" na tela).
+- **sync:** 2.403.0: `UnreadableLocalData.onFound`, `LocalRepository.unreadableIds()`/`observeUnreadableCount()`.
+- **central/feedback:** 2.403.0: `emailOnly` (ligado no modo infantil); sem política declarada, segue o idioma da tela. App
+  GLOBAL continua declarando `FeedbackContactPolicy.forStoreReach("GLOBAL")`.
 - **central/developer:** 2.403.0: `DeveloperInfoService.fetchAppsOrNull()`.
 - **familia:** 2.403.0: `FamilySheet`/`FamilyDialog(footer)`, `FamilySettingsScreen(notificationsBlocked)`,
   `rememberFamilyNotificationsBlocked()`, `FamilyShareSheet(onCopied)`, `FamilySharePayload.shareText`,

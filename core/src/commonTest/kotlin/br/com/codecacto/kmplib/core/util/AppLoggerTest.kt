@@ -54,6 +54,14 @@ class AppLoggerTest {
         assertTrue(Level.WARN.ordinal > Level.INFO.ordinal)
     }
 
+    // ====== texto do erro ======
+
+    @Test
+    fun `tipos da cadeia saem sem nenhuma mensagem`() {
+        val erro = IllegalStateException("conta 123", IllegalArgumentException("maria@exemplo"))
+        assertEquals("IllegalStateException <- IllegalArgumentException", errorTypes(erro))
+    }
+
     // ====== setMinLevel / getMinLevel ======
 
     @Test

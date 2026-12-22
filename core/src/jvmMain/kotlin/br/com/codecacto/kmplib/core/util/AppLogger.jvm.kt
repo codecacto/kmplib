@@ -25,6 +25,12 @@ actual object AppLogger {
 
     actual fun getMinLevel(): Level = minLevel
 
+    private const val MAX_FRAMES = 12
+
+    private fun withoutText(message: String, throwable: Throwable): String =
+        message + " - " + errorTypes(throwable) +
+            throwable.stackTrace.take(MAX_FRAMES).joinToString("") { "\n\tat $it" }
+
     private fun log(level: Level, tag: String, message: String, throwable: Throwable?) {
         if (level.ordinal < minLevel.ordinal) return
         val jul = when (level) {
@@ -33,6 +39,11 @@ actual object AppLogger {
             Level.WARN -> JulLevel.WARNING
             Level.ERROR -> JulLevel.SEVERE
         }
-        Logger.getLogger("kmplib.$tag").log(jul, message, throwable)
+        val logger = Logger.getLogger("kmplib.$tag")
+        if (throwable == null || BuildInfo.isDebug) {
+            logger.log(jul, message, throwable)
+        } else {
+            logger.log(jul, withoutText(message, throwable))
+        }
     }
 }

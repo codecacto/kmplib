@@ -4,6 +4,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.KSerializer
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -22,6 +24,18 @@ private object NoteEntity : SyncableEntity<Note> {
 }
 
 class LocalRepositoryTest {
+
+    private val alertas = mutableListOf<Pair<String, String>>()
+
+    @BeforeTest
+    fun ligaOAviso() {
+        UnreadableLocalData.onFound = { entity, code -> alertas += entity to code }
+    }
+
+    @AfterTest
+    fun desligaOAviso() {
+        UnreadableLocalData.onFound = null
+    }
 
     private fun repo(store: SyncStore = FakeSyncStore()) =
         LocalRepository(NoteEntity, store, now = { "2026-06-27T00:00:00Z" })
@@ -76,7 +90,7 @@ class LocalRepositoryTest {
     }
 
     @Test
-    fun `payload corrompido nao quebra a leitura`() = runTest {
+    fun `payload corrompido nao quebra a leitura nem some calado`() = runTest {
         val store = FakeSyncStore()
         store.upsert(
             br.com.codecacto.kmplib.sync.db.Synced_entity(
@@ -103,5 +117,24 @@ class LocalRepositoryTest {
         val repo = repo(store)
         assertNull(repo.get("x"))
         assertTrue(repo.getAll().isEmpty())
+        assertEquals(listOf("note" to UnreadableLocalData.CODE), alertas, "uma vez, sem id nem conteúdo")
+
+        repo.put(Note("b", "legível"))
+        assertEquals(listOf("b"), repo.getAll().map { it.id })
+        assertEquals(listOf("x"), repo.unreadableIds())
+        assertEquals(1, repo.observeUnreadableCount().first())
+
+        repo.put(Note("x", "regravada"))
+        assertTrue(repo.unreadableIds().isEmpty())
+        assertEquals(1, alertas.size)
+    }
+
+    @Test
+    fun `aviso que falha nao derruba a leitura`() = runTest {
+        val store = FakeSyncStore()
+        repo(store).put(Note("a", "A"))
+        store.upsert(store.getByLocalId("note", "a")!!.copy(payload_json = "{"))
+        UnreadableLocalData.onFound = { _, _ -> error("sem relatório") }
+        assertNull(repo(store).get("a"))
     }
 }
