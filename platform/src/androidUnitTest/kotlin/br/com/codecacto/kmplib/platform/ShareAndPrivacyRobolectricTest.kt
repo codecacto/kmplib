@@ -30,7 +30,16 @@ import kotlin.test.assertTrue
 @Config(sdk = [34])
 class ShareAndPrivacyRobolectricTest {
 
-    class Tela : FragmentActivity()
+    class Tela : FragmentActivity() {
+        /** O sistema não deixa ler a miniatura: guarda o último valor pedido. */
+        var miniatura = true
+        override fun setRecentsScreenshotEnabled(enabled: Boolean) {
+            super.setRecentsScreenshotEnabled(enabled)
+            miniatura = enabled
+        }
+
+        val printBloqueado get() = window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE != 0
+    }
 
     private val app: Context get() = RuntimeEnvironment.getApplication()
     private val resultados = mutableListOf<ShareFileResult>()
@@ -106,6 +115,44 @@ class ShareAndPrivacyRobolectricTest {
         assertFalse(printBloqueado())
         AndroidPrivacyScreen.setHidden(hidden = true, blockScreenshots = true)
         assertTrue(printBloqueado())
+    }
+
+    @Test
+    fun `a protecao que o app ligou por conta propria continua depois do onResume`() {
+        val tela = Robolectric.buildActivity(Tela::class.java).setup().get()
+        tela.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        tela.setRecentsScreenshotEnabled(false)
+        repeat(2) {
+            kmpLibPlatformOnResume(tela)
+            assertTrue(tela.printBloqueado, "FLAG_SECURE do app")
+            assertFalse(tela.miniatura, "miniatura escondida pelo app")
+            kmpLibPlatformOnPause()
+        }
+    }
+
+    @Test
+    fun `ligar e desligar na lib nao apaga o FLAG_SECURE do app`() {
+        val tela = Robolectric.buildActivity(Tela::class.java).setup().get()
+        tela.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        kmpLibPlatformOnResume(tela)
+        AndroidPrivacyScreen.setHidden(true)
+        AndroidPrivacyScreen.setHidden(false)
+        assertTrue(tela.printBloqueado)
+    }
+
+    @Test
+    fun `a protecao que a lib ligou ela desliga e cada tela tem a sua`() {
+        val uma = Robolectric.buildActivity(Tela::class.java).setup().get()
+        val outra = Robolectric.buildActivity(Tela::class.java).setup().get()
+        kmpLibPlatformOnResume(uma)
+        AndroidPrivacyScreen.setHidden(true)
+        assertTrue(uma.printBloqueado && !uma.miniatura)
+        kmpLibPlatformOnResume(outra)
+        assertTrue(outra.printBloqueado && !outra.miniatura)
+        AndroidPrivacyScreen.setHidden(false)
+        assertTrue(!outra.printBloqueado && outra.miniatura)
+        kmpLibPlatformOnResume(uma) // de volta à primeira, que tinha ficado protegida
+        assertTrue(!uma.printBloqueado && uma.miniatura)
     }
 
     @Test
