@@ -101,6 +101,12 @@ data class AppLockTexts(
  * ⚠️ No Android, o que o SISTEMA ou outro app abriu por cima (o seletor de arquivo, o app que recebeu o
  * compartilhamento) é tela dele, não do app, e não é coberto; o app aparece trancado ao voltar dela.
  *
+ * ⚠️ **O portão existe enquanto a tela que o desenha existe.** No Android, se o sistema recriar o app só com
+ * OUTRA `Activity` dele na frente (um vídeo em tela cheia, por exemplo), sem a principal por baixo, essa
+ * tela aparece sem pedir a digital até a pessoa voltar à principal: ali ninguém ainda disse à lib que o
+ * bloqueio está ligado. App que mostra conteúdo sensível em outra `Activity` marca em memória que a
+ * principal já abriu neste processo e, sem a marca, encerra essa tela no `onCreate` e abre a principal.
+ *
  * ### Folga ([graceMillis]) e as idas curtas
  * O padrão é **60 segundos**: por até um minuto fora, o app volta aberto, para quem saiu a copiar um
  * código do SMS. **Quem pegar o aparelho nesse minuto entra.** App de texto íntimo ou dado sensível passa
@@ -226,7 +232,7 @@ internal class AppLockGateState(private val screen: AppLockScreen) {
     var isCovered by mutableStateOf(false)
         private set
 
-    val events = AppLockEvents(onLeave = ::onLeave, onReturn = ::onReturn)
+    val events = AppLockEvents(onLeave = ::onLeave, onReturn = ::onReturn, onLost = { isCovered = false })
 
     fun onStop() {
         if (shield?.isLeavingApp != false) onLeave()
@@ -282,6 +288,8 @@ internal fun AppLockCover(
     // `authenticate` derruba o primeiro com ERROR_CANCELED, e o usuário vê o leitor sumir sozinho.
     var prompting by remember { mutableStateOf(false) }
     var asked by remember { mutableStateOf(false) }
+    // O sistema pode recusar o diálogo sem avisar ninguém; de volta à frente, o botão tem de responder.
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { prompting = false }
     val requestUnlock: () -> Unit = requestUnlock@{
         if (prompting) return@requestUnlock
         prompting = true

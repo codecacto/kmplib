@@ -12,6 +12,7 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
@@ -29,6 +30,17 @@ import kotlin.test.assertTrue
 /** As decisões do portão com a janela da cobertura no lugar de um dublê (o que é comum às plataformas). */
 @OptIn(ExperimentalTestApi::class)
 class AppLockGateShieldTest {
+
+    /** O sistema que recusa abrir o diálogo e não avisa ninguém. */
+    private class Mudo : BiometricAuth {
+        var pedidos = 0
+        override fun isAvailable() = true
+        override fun getBiometricType() = BiometricType.FINGERPRINT
+        override fun deviceLockState() = DeviceLockState.SECURED
+        override fun authenticate(
+            title: String, subtitle: String, onSuccess: () -> Unit, onError: (String) -> Unit, onCancel: () -> Unit,
+        ) { pedidos++ }
+    }
 
     private class Digital(var trava: DeviceLockState = DeviceLockState.SECURED, var responde: Boolean = true) : BiometricAuth {
         var pedidos = 0
@@ -54,6 +66,7 @@ class AppLockGateShieldTest {
     private class Tela : LifecycleOwner {
         override val lifecycle = LifecycleRegistry.createUnsafe(this)
         fun sair() { lifecycle.currentState = Lifecycle.State.CREATED }
+        fun pausar() { lifecycle.currentState = Lifecycle.State.STARTED }
         fun voltar() { lifecycle.currentState = Lifecycle.State.RESUMED }
         init { voltar() }
     }
@@ -152,6 +165,24 @@ class AppLockGateShieldTest {
         tela.voltar(); waitForIdle()
         assertFalse(AppLockSession.isLocked)
         assertEquals("tira", janela.passos.last())
+    }
+
+    @Test
+    fun `autenticador que nao responde nao prende o botao depois de voltar a frente`() = runComposeUiTest {
+        val mudo = Mudo()
+        setContent {
+            MaterialTheme {
+                CompositionLocalProvider(LocalAppLockShieldOverride provides janela, LocalLifecycleOwner provides tela) {
+                    AppLockGate(enabled = true, biometric = mudo, texts = AppLockTexts()) { Text("app") }
+                }
+            }
+        }
+        waitForIdle()
+        onNodeWithText("Desbloquear").performClick(); waitForIdle()
+        assertEquals(1, mudo.pedidos, "com o diálogo aberto não se abre outro")
+        tela.pausar(); tela.voltar(); waitForIdle()
+        onNodeWithText("Desbloquear").performClick(); waitForIdle()
+        assertEquals(2, mudo.pedidos)
     }
 
     @Test

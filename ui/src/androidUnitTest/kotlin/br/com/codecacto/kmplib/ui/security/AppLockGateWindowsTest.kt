@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Intent
 import android.os.Looper
 import android.view.View
+import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Box
@@ -102,11 +103,11 @@ class AppLockGateWindowsTest {
         return controller
     }
 
-    private fun esperar() {
+    private fun esperar(millis: Long = 800) {
         // O Compose avisa as mudanças de estado por uma corrotina do processo, presa ao looper do 1º teste.
         repeat(2) {
             Snapshot.sendApplyNotifications()
-            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(400))
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(millis / 2))
         }
     }
 
@@ -120,6 +121,19 @@ class AppLockGateWindowsTest {
 
     private fun aberta(): Intent? = shadowOf(RuntimeEnvironment.getApplication()).nextStartedActivity
     private fun janelas(): List<View> = WindowInspector.getGlobalWindowViews()
+
+    /** A cobertura: janela cujo conteúdo é uma View lisa (o Compose é sempre um ViewGroup). */
+    private fun ehCobertura(janela: View): Boolean {
+        val dentro = janela.findViewById<ViewGroup>(android.R.id.content)?.getChildAt(0)
+        return dentro != null && dentro !is ViewGroup
+    }
+
+    private fun acimaDaCobertura(): List<View> {
+        val todas = janelas()
+        val cobertura = todas.indexOfLast(::ehCobertura)
+        assertTrue(cobertura >= 0, "a cobertura está de pé")
+        return todas.drop(cobertura + 1)
+    }
 
     private val telaDeBloqueio = "br.com.codecacto.kmplib.ui.security.AppLockActivity"
 
@@ -173,6 +187,83 @@ class AppLockGateWindowsTest {
         assertNull(aberta())
     }
 
+    @Test
+    fun `janela que abre depois da cobertura nao aparece acima dela`() {
+        val c = abrir()
+        digital.responde = false
+        c.pause().stop()
+        esperar()
+        dialogo = true // abre com o app parado: a janela nasce depois da cobertura
+        esperar()
+        c.start()
+        assertTrue(acimaDaCobertura().isNotEmpty(), "o diálogo é mais novo que a cobertura")
+        assertTrue(acimaDaCobertura().none { it.visibility == View.VISIBLE }, "na volta, antes do primeiro quadro")
+        folha = true // e esta, com o app já trancado
+        c.resume()
+        esperar()
+        assertTrue(acimaDaCobertura().size >= 2)
+        assertTrue(acimaDaCobertura().none { it.visibility == View.VISIBLE }, "aberta já trancado")
+
+        AppLockSession.unlock()
+        esperar()
+        assertTrue(janelas().none(::ehCobertura))
+        assertTrue(janelas().all { it.visibility == View.VISIBLE }, "destrancado, tudo volta")
+    }
+
+    @Test
+    fun `se a tela de bloqueio nao chega ela e pedida de novo e depois a cobertura vem para dentro da tela`() {
+        val c = abrir()
+        sairEVoltar(c)
+        assertEquals(telaDeBloqueio, aberta()?.component?.className)
+        val montado = rascunho
+        esperar(3_000)
+        assertEquals(telaDeBloqueio, aberta()?.component?.className, "pede de novo")
+        esperar(3_000)
+        assertTrue(janelas().none(::ehCobertura), "a cobertura lisa, sem botão, não pode ficar")
+        assertTrue(AppLockSession.isLocked)
+        assertNull(aberta(), "não insiste para sempre")
+
+        AppLockSession.unlock()
+        esperar()
+        assertTrue(rascunho != montado, "trancado sem janela, o conteúdo saiu da tela")
+    }
+
+    @Test
+    fun `tela de bloqueio encerrada antes da hora e pedida de novo`() {
+        val c = abrir()
+        sairEVoltar(c)
+        aberta()
+        c.pause()
+        val bloqueio = abrirBloqueio()
+        bloqueio.pause()
+        bloqueio.get().finish()
+        c.resume()
+        bloqueio.stop().destroy()
+        esperar(3_000)
+        assertTrue(AppLockSession.isLocked)
+        assertEquals(telaDeBloqueio, aberta()?.component?.className)
+    }
+
+    @Test
+    fun `a tela do portao trazida para a frente de outra tela do app nao fica coberta`() {
+        val c = abrir()
+        digital.responde = false
+        c.pause()
+        val video = tela(Tela::class.java).setup()
+        c.stop()
+        esperar()
+        video.pause()
+        c.restart().resume() // REORDER_TO_FRONT: a outra para sem encerrar, com esta já na frente
+        video.stop()
+        esperar()
+        assertFalse(AppLockSession.isLocked)
+        assertTrue(janelas().none(::ehCobertura))
+        c.pause().stop() // e sair do app de verdade continua trancando
+        c.restart().resume()
+        esperar()
+        assertTrue(AppLockSession.isLocked)
+    }
+
     // ---- a tela de bloqueio em si
 
     private fun abrirBloqueio(): ActivityController<AppLockActivity> =
@@ -214,8 +305,7 @@ class AppLockGateWindowsTest {
         esperar()
         c.pause().stop()
         esperar()
-        val topo = janelas().last()
-        assertEquals("android.view.View", (topo.findViewById<android.view.ViewGroup>(android.R.id.content)).getChildAt(0).javaClass.name)
+        assertTrue(ehCobertura(janelas().last()))
     }
 
     @Test

@@ -57,8 +57,11 @@ internal class AppLockScreen(
     }
 }
 
-/** Saídas e voltas que o ciclo de vida da tela do portão não vê (outra `Activity` do app na frente). */
-internal class AppLockEvents(val onLeave: () -> Unit, val onReturn: () -> Unit)
+/**
+ * O que o ciclo de vida da tela do portão não vê: saídas e voltas com outra `Activity` do app na frente, e
+ * a tela de bloqueio que não chegou ([onLost]: a cobertura passa para dentro da tela, com o botão).
+ */
+internal class AppLockEvents(val onLeave: () -> Unit, val onReturn: () -> Unit, val onLost: () -> Unit)
 
 /** `null` = a plataforma não tem janela acima das outras (desktop): trancado, o conteúdo sai da tela. */
 @Composable
