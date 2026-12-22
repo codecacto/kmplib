@@ -18,6 +18,7 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_in_progress
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_ineligible
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_cancelled
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_unknown
+import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_paid_without_access
 
 /**
  * Falha do fluxo de compra com **motivo tipado**, para os pontos em que a lib devolve `Result`
@@ -54,6 +55,7 @@ val PurchaseErrorCode.isPaymentIncident: Boolean
         PurchaseErrorCode.PRODUCT_NOT_FOUND,
         PurchaseErrorCode.STORE_ERROR,
         PurchaseErrorCode.UNKNOWN,
+        PurchaseErrorCode.PAID_WITHOUT_ACCESS,
         -> true
 
         PurchaseErrorCode.NETWORK_ERROR,
@@ -75,7 +77,7 @@ val PurchaseErrorCode.isPaymentIncident: Boolean
  * ([PurchaseErrorCode.NETWORK_ERROR]), a loja/RevenueCat respondeu errado depois de processar
  * ([PurchaseErrorCode.STORE_ERROR]: `UnexpectedBackendResponseError`, `CustomerInfoError`…) ou um código
  * não classificado ([PurchaseErrorCode.UNKNOWN]). A pessoa pode JÁ TER SIDO COBRADA: antes de mostrar
- * o erro, releia a loja (`EntitlementProvider.refresh()` + `isPremium`/`subscriptionInfo()`) e, se a
+ * o erro, releia a loja (`EntitlementProvider.refreshFromStore()` + `isPremium`/`subscriptionInfo()`) e, se a
  * assinatura estiver ativa, trate como sucesso. O `PaywallViewModel` já faz isso.
  *
  * `false` = a loja disse NÃO de forma explícita (cartão recusado, compra não permitida, conta de
@@ -87,6 +89,7 @@ val PurchaseErrorCode.mayHaveCompletedAtStore: Boolean
         PurchaseErrorCode.NETWORK_ERROR,
         PurchaseErrorCode.STORE_ERROR,
         PurchaseErrorCode.UNKNOWN,
+        PurchaseErrorCode.PAID_WITHOUT_ACCESS,
         -> true
 
         PurchaseErrorCode.PRODUCT_NOT_FOUND,
@@ -145,6 +148,10 @@ data class PurchaseErrorTexts(
         "Compra cancelada.",
     val unknown: String =
         "Não foi possível concluir a compra. Tente novamente.",
+    /** A loja concluiu e o acesso não apareceu ([PurchaseErrorCode.PAID_WITHOUT_ACCESS]). */
+    val paidWithoutAccess: String =
+        "Pagamento em processamento. Não compre de novo: em alguns minutos, use \"Restaurar compras\" " +
+            "para liberar o acesso.",
 )
 
 /**
@@ -168,6 +175,7 @@ fun PurchaseErrorCode.userMessage(texts: PurchaseErrorTexts = PurchaseErrorTexts
         PurchaseErrorCode.INELIGIBLE -> texts.ineligible
         PurchaseErrorCode.USER_CANCELLED -> texts.userCancelled
         PurchaseErrorCode.UNKNOWN -> texts.unknown
+        PurchaseErrorCode.PAID_WITHOUT_ACCESS -> texts.paidWithoutAccess
     }
 
 /**
@@ -190,6 +198,7 @@ suspend fun loadPurchaseErrorTexts(): PurchaseErrorTexts =
             ineligible = kmpGetString(Res.string.kmplib_purchase_ineligible),
             userCancelled = kmpGetString(Res.string.kmplib_purchase_cancelled),
             unknown = kmpGetString(Res.string.kmplib_purchase_unknown),
+            paidWithoutAccess = kmpGetString(Res.string.kmplib_purchase_paid_without_access),
         )
     } catch (e: CancellationException) {
         throw e
@@ -213,4 +222,5 @@ fun rememberPurchaseErrorTexts(): PurchaseErrorTexts = PurchaseErrorTexts(
     ineligible = kmpStringResource(Res.string.kmplib_purchase_ineligible),
     userCancelled = kmpStringResource(Res.string.kmplib_purchase_cancelled),
     unknown = kmpStringResource(Res.string.kmplib_purchase_unknown),
+    paidWithoutAccess = kmpStringResource(Res.string.kmplib_purchase_paid_without_access),
 )

@@ -598,6 +598,41 @@ class PaywallViewModelTest {
     }
 
     @Test
+    fun `a releitura depois da falha ignora o cache da loja`() {
+        val real = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        // O refresh normal devolve o cache de antes da compra; só a releitura forçada vê a cobrança.
+        val store = object : EntitlementProvider by real {
+            override suspend fun refresh() = Unit
+            override suspend fun refreshFromStore() = real.chargeAtStore(viaFlow = false)
+        }
+        val vm = PaywallViewModel(
+            entitlementProvider = store,
+            config = PaywallConfig(termsUrl = "https://exemplo.test/t", privacyUrl = "https://exemplo.test/p"),
+            paymentAlerts = PaymentAlertReporter(crash, projeto = "teste", umaVezPorSessao = false),
+            loadMessages = { PaywallMessages() },
+            identityGate = { StoreIdentityStatus.UNMANAGED },
+        )
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+        assertTrue(vm.paywall.isPremium)
+        assertNull(vm.paywall.error)
+    }
+
+    @Test
+    fun `compra concluida sem acesso nao diz ativado, aponta restaurar e alerta`() {
+        val store = lostResultStore(PurchaseErrorCode.PAID_WITHOUT_ACCESS)
+        var activated = 0
+        val vm = viewModel(store, onActivated = { activated++ })
+        vm.onAction(PaywallHostAction.Load)
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+
+        assertFalse(vm.paywall.isPremium)
+        assertEquals(0, activated)
+        assertEquals(PaywallMessages().purchaseErrors.paidWithoutAccess, vm.paywall.error)
+        assertEquals(MENSAL.packageId, vm.paywall.pendingPurchasePlanId)
+        assertEquals(listOf(PaymentAlertKind.CompraFalhou.slug), crash.alertTypes)
+    }
+
+    @Test
     fun `cancelamento nao rele a loja`() {
         val store = FakeStore(
             offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)),
@@ -614,7 +649,7 @@ class PaywallViewModelTest {
     @Test
     fun `releitura da loja que lanca excecao mantem o erro de sempre`() {
         val store = object : EntitlementProvider by lostResultStore(PurchaseErrorCode.NETWORK_ERROR) {
-            override suspend fun refresh() = throw IllegalStateException("sem rede")
+            override suspend fun refreshFromStore() = throw IllegalStateException("sem rede")
         }
         val vm = PaywallViewModel(
             entitlementProvider = store,

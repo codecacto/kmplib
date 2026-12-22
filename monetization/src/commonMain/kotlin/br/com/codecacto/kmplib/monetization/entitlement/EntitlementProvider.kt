@@ -12,6 +12,7 @@ import br.com.codecacto.kmplib.monetization.purchase.RestoreResult
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionChange
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
 import br.com.codecacto.kmplib.monetization.purchase.hasStoreApiKey
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -44,6 +45,16 @@ interface EntitlementProvider {
 
     /** Re-sincroniza o estado com a loja (chamar no launch/ao retomar). */
     suspend fun refresh()
+
+    /**
+     * Relê a loja **sem cache** — para depois de uma compra ou restauração duvidosa, quando a leitura
+     * de [refresh] (que aceita cache) tende a devolver o estado de antes da compra. Custa uma ida à
+     * rede: não use na abertura nem ao retomar o app.
+     *
+     * Default: [refresh], para o provider escrito à mão (dublê, recorte) seguir compilando. Provider
+     * próprio que envolve outro deve delegar a este também.
+     */
+    suspend fun refreshFromStore() = refresh()
 
     /**
      * Pacotes de assinatura da camada uniforme (Offering configurado → Packages). Stub/sem
@@ -183,6 +194,16 @@ class PurchaseManagerEntitlementProvider : EntitlementProvider {
             .onFailure { AppLogger.w(TAG, "Falha ao sincronizar assinatura: ${it.message}") }
     }
 
+    override suspend fun refreshFromStore() {
+        try {
+            PurchaseManager.repository?.refreshSubscriptionState()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLogger.w(TAG, "Falha ao reler a loja sem cache (${e::class.simpleName})")
+        }
+    }
+
     override suspend fun offerings(): List<PurchasePackage> = loadOfferings().pacotes
 
     /**
@@ -219,20 +240,46 @@ class PurchaseManagerEntitlementProvider : EntitlementProvider {
 
     override suspend fun purchasePackage(packageId: String, withoutFreeTrial: Boolean): PurchaseOutcome {
         val repo = PurchaseManager.repository ?: return PurchaseOutcome.Indisponivel
-        return when (val r = repo.purchasePackage(packageId, withoutFreeTrial)) {
-            is PurchaseResult.Success -> PurchaseOutcome.Ativado
-            is PurchaseResult.Cancelled -> PurchaseOutcome.Cancelado
-            is PurchaseResult.Error -> PurchaseOutcome.Falha(r.message, r.code)
+        return outcomeOf(repo.purchasePackage(packageId, withoutFreeTrial))
+    }
+
+    /**
+     * Compra concluída só vira [PurchaseOutcome.Ativado] com a assinatura ATIVA. O `CustomerInfo` que
+     * volta com a compra pode vir sem o entitlement (backend atrasado, produto fora do entitlement):
+     * nesse caso relê a loja sem cache e, ainda inativa, devolve
+     * [PurchaseErrorCode.PAID_WITHOUT_ACCESS]. Só assinatura passa por aqui — item avulso e consumível
+     * têm o caminho deles (`purchaseItem`/`purchaseConsumableItem`), onde não há entitlement.
+     */
+    private suspend fun outcomeOf(result: PurchaseResult): PurchaseOutcome = when (result) {
+        is PurchaseResult.Success ->
+            if (result.subscriptionInfo.isActive || activeAfterRereading()) {
+                PurchaseOutcome.Ativado
+            } else {
+                AppLogger.w(TAG, "compra concluída sem assinatura ativa, mesmo relendo a loja")
+                PurchaseOutcome.Falha(
+                    "compra concluída sem assinatura ativa",
+                    PurchaseErrorCode.PAID_WITHOUT_ACCESS,
+                )
+            }
+        is PurchaseResult.Cancelled -> PurchaseOutcome.Cancelado
+        is PurchaseResult.Error -> PurchaseOutcome.Falha(result.message, result.code)
+    }
+
+    private suspend fun activeAfterRereading(): Boolean {
+        refreshFromStore()
+        return try {
+            PurchaseManager.repository?.getSubscriptionInfo()?.isActive == true
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLogger.w(TAG, "Falha ao ler a assinatura depois da compra (${e::class.simpleName})")
+            false
         }
     }
 
     override suspend fun changeSubscription(packageId: String, change: SubscriptionChange): PurchaseOutcome {
         val repo = PurchaseManager.repository ?: return PurchaseOutcome.Indisponivel
-        return when (val r = repo.changeSubscription(packageId, change)) {
-            is PurchaseResult.Success -> PurchaseOutcome.Ativado
-            is PurchaseResult.Cancelled -> PurchaseOutcome.Cancelado
-            is PurchaseResult.Error -> PurchaseOutcome.Falha(r.message, r.code)
-        }
+        return outcomeOf(repo.changeSubscription(packageId, change))
     }
 
     override suspend fun restore(): PurchaseOutcome {

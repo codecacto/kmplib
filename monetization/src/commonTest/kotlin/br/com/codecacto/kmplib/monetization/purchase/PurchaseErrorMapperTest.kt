@@ -198,6 +198,7 @@ class PurchaseErrorMapperTest {
             PurchaseErrorCode.PRODUCT_NOT_FOUND,
             PurchaseErrorCode.STORE_ERROR,
             PurchaseErrorCode.UNKNOWN,
+            PurchaseErrorCode.PAID_WITHOUT_ACCESS,
         ).forEach { assertTrue(it.isPaymentIncident, "$it deveria alertar") }
 
         listOf(

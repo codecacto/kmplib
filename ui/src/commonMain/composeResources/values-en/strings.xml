@@ -246,6 +246,7 @@
     <string name="kmplib_purchase_ineligible">Your account is not eligible for this offer.</string>
     <string name="kmplib_purchase_cancelled">Purchase cancelled.</string>
     <string name="kmplib_purchase_unknown">Could not complete the purchase. Try again.</string>
+    <string name="kmplib_purchase_paid_without_access">Payment being processed. Do not buy again: in a few minutes, use "Restore purchases" to unlock access.</string>
     <!-- Leitor de PDF (pdf/viewer). %1$d de %2$d = página. -->
     <string name="kmplib_pdf_loading">Opening the document…</string>
     <string name="kmplib_pdf_retry">Try again</string>

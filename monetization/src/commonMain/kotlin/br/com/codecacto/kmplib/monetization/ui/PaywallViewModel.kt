@@ -734,7 +734,8 @@ class PaywallViewModel(
                 if (outcome.code.isPaymentIncident) {
                     paymentAlerts.report(failureKind, detalhe = "code=${outcome.code}")
                 }
-                val pending = outcome.code == PurchaseErrorCode.PAYMENT_PENDING
+                val pending = outcome.code == PurchaseErrorCode.PAYMENT_PENDING ||
+                    outcome.code == PurchaseErrorCode.PAID_WITHOUT_ACCESS
                 setState {
                     copy(
                         paywall = paywall.copy(
@@ -748,11 +749,11 @@ class PaywallViewModel(
     }
 
     /**
-     * A loja, lida AGORA, diz que há assinatura ativa? Força o `refresh` (sem cache) e confere o
-     * `isPremium` e a assinatura. Falha de leitura = `false`: vale o erro de sempre.
+     * A loja, lida AGORA, diz que há assinatura ativa? Relê sem cache
+     * ([EntitlementProvider.refreshFromStore]) e confere o `isPremium` e a assinatura. Falha de leitura = `false`: vale o erro de sempre.
      */
     private suspend fun storeShowsActiveSubscription(): Boolean = try {
-        entitlementProvider.refresh()
+        entitlementProvider.refreshFromStore()
         entitlementProvider.isPremium.value || entitlementProvider.subscriptionInfo()?.isActive == true
     } catch (e: CancellationException) {
         throw e

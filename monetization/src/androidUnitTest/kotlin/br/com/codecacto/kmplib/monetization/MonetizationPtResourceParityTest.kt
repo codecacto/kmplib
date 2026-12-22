@@ -35,6 +35,7 @@ class MonetizationPtResourceParityTest {
         assertEquals(d.ineligible, pt["kmplib_purchase_ineligible"])
         assertEquals(d.userCancelled, pt["kmplib_purchase_cancelled"])
         assertEquals(d.unknown, pt["kmplib_purchase_unknown"])
+        assertEquals(d.paidWithoutAccess, pt["kmplib_purchase_paid_without_access"])
     }
 
     @Test

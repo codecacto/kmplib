@@ -282,4 +282,14 @@ enum class PurchaseErrorCode {
      * antes um cancelamento seria indistinguivel de uma falha real.
      */
     USER_CANCELLED,
+
+    /**
+     * **A loja concluiu a compra, mas o acesso não apareceu** nem depois de reler sem cache. A pessoa
+     * pode ter sido cobrada: a tela diz que está em processamento e aponta "Restaurar compras", e NUNCA
+     * "assinatura ativada". **Incidente** — a causa mais comum é o produto fora do entitlement na
+     * RevenueCat, e aí ninguém que compra recebe.
+     *
+     * O nome tem menos de 24 caracteres de propósito: acima disso o `PaymentAlertReporter` o oculta.
+     */
+    PAID_WITHOUT_ACCESS,
 }
