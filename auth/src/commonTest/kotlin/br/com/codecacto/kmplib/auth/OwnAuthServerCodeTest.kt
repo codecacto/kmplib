@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.auth
 
+import br.com.codecacto.kmplib.core.locale.FactoryLocales
+import br.com.codecacto.kmplib.core.locale.KmpLibLocales
 import br.com.codecacto.kmplib.firebase.auth.AuthException
 import io.ktor.http.HttpStatusCode
 import kotlinx.coroutines.test.runTest
