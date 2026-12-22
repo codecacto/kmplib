@@ -5,7 +5,7 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
-## 2.404.0 — bloqueio do app acima de todas as janelas, fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
+## 2.404.0 — bloqueio do app acima de todas as janelas, fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (2026-12-22)
 
 > Conferência de segurança: conforme na 2ª rodada (22/12), nas duas partes.
 >
