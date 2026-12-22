@@ -14,6 +14,13 @@ todos os pontos se sair outra versão. Este arquivo sai quando os textos forem a
 Conferir o nome do módulo de `mask` e `central`. Depois: revisão de segurança do diff de `monetization/`, bump em
 `gradle.properties`, pisos, catálogo, mapa e casca-mobile.
 
+**Validar no Mac (só com aparelho ou simulador):**
+
+- compra promovida da App Store: trava, portão de pais e resultado, com o app aberto e com o app fechado;
+- compra promovida: que `category` a RevenueCat devolve para assinatura e para item avulso (`UNKNOWN` conta como
+  assinatura; ver `docs/backlog.md`);
+- troca e saída de conta com assinante (Android e iOS): premium da conta anterior some, sem anúncio piscar.
+
 ## 2. `docs/pisos.yaml` (no topo da lista)
 
 ```yaml
@@ -29,6 +36,10 @@ Conferir o nome do módulo de `mask` e `central`. Depois: revisão de segurança
   - versao: 2.403.0
     motivo: "paywall podia travar em 'comprando' e abrir segunda cobrança com a primeira em dúvida"
     simbolos: [PaywallHost, PaywallViewModel, FamilyPremiumScreen]
+
+  - versao: 2.403.0
+    motivo: "na troca ou saída de conta, resposta atrasada da loja podia mostrar o premium da conta anterior"
+    simbolos: [bindIdentity, bindStoreSubject, syncIdentity]
 
   - versao: 2.403.0
     motivo: "kit da família: boas-vindas, folhas e diálogos cortavam os botões com letra grande; Outros apps ficava em branco sem internet"
@@ -127,6 +138,9 @@ existirem (registro gravado antes da 2.403.0), o estado continua `UNREADABLE`: c
   Combinado, MinhaBoleia, MinhaVistoria, PontoDeOuro, ProSolari e Vitalis. Todos mostram. Na **MinhaVistoria** o erro
   fica no fim da rolagem e o botão no rodapé fixo: em tela baixa a mensagem pode ficar fora da vista. Ao tocar nela,
   use o `PreviousPurchaseQuestionHost` ou suba o erro para junto do botão.
+- **Conta:** com `bindIdentity`/`bindStoreSubject`, `premiumStatus` volta a `Unknown` na troca e na saída, até a loja
+  responder pela conta certa; `isPremium` e `shouldShowAds` ficam `false` nessa espera. Decida por `premiumStatus` ou
+  `awaitPremiumResolved()`. Dublê ou repositório próprio só participa se sobrescrever `subscriptionReading`.
 - **Compra promovida da App Store:** mesma trava; com dúvida ou folha aberta, é descartada.
 - **Prazos:** 15 s em cada leitura e na identidade, 20 s para confirmar a compra, 60 s na restauração (contados depois do
   portão de pais), nenhum na folha de compra.
@@ -161,6 +175,7 @@ when (guard.check()) {                                               // no toque
     ) { provider.purchasePackage(plano.id) }?.let(::mostrar)         // null = não abriu
     PurchaseGuardCheck.ALREADY_ACTIVE -> liberar()
     PurchaseGuardCheck.NO_ANSWER -> erro(textos.storeUnanswered)
+    PurchaseGuardCheck.UNREADABLE -> erro(textos.purchaseRecordUnreadable)
     PurchaseGuardCheck.CONFIRM_PREVIOUS -> perguntar(vista = guard.state.value.doubt)  // PreviousPurchaseDialog
     PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> Unit  // o state já mostra
 }

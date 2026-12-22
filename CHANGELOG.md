@@ -80,7 +80,7 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
 - **log sem texto de exceção:** falha de chamada, perfil após o login, notificação ilegível, registro de downloads e ciclo
   de sync registram só o tipo; a falha de transporte do `DomainApiClient` corta a query das URLs.
 - **portão de pais:** três respostas erradas ligam uma espera de 30 s, com o tempo restante na tela e o teclado
-  desligado; fechar e abrir o portão não a encurta, e cancelar não conta como erro. Portão desenhado pelo app chama
+  desligado; fechar e abrir o portão não a encurta (encerrar o app, sim), e cancelar não conta como erro. Portão desenhado pelo app chama
   `ParentalGate.registerWrongAnswer()` e lê `lockRemainingMs`. Flow de teste que erra 3 vezes seguidas passa a esperar.
 - **platform, dados apagados:** cancelar tudo com o registro ilegível usa os ids guardados à parte e, se não souber
   quais são, mantém o aviso; `cleanUpSharedFiles` implementado no Desktop e "incompleto" por padrão.
@@ -104,6 +104,9 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
     (`FeedbackContactPolicy.forLanguage()`), WhatsApp em pt-BR e e-mail nos outros. App só pt-BR com
     `KmpLibLocales.configure` chamado **antes** de iniciar os serviços não muda. **O idioma não substitui o alcance:** app
     GLOBAL aberto em pt-BR ainda exige WhatsApp até declarar `FeedbackContactPolicy.forStoreReach("GLOBAL")`.
+- **central, contato no app infantil (mudança de comportamento):** `ContactScreen` pede só e-mail, assunto e mensagem; nome e
+  WhatsApp não aparecem nem são enviados, mesmo preenchidos pelo app. O servidor exige `name`: vai "Não informado".
+  `ContactScreen(emailOnly = …)` força nos dois sentidos.
 - **central:** `DeveloperInfoService.fetchAppsOrNull()` separa falha (`null`) de lista vazia.
 - **widget:** `Widgets.scheduleDailyRefresh(enabled, extraTimes)`.
 - **familia:**

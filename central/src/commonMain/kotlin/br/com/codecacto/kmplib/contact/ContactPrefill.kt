@@ -29,3 +29,16 @@ internal fun contactInitialSubject(initialSubject: String?): String = initialSub
  * em quebra de linha de propósito, para a pessoa continuar escrevendo embaixo. O envio apara.
  */
 internal fun contactInitialMessage(initialMessage: String?): String = initialMessage.orEmpty()
+
+/** O que vai em `name` quando a tela não pede o nome: o servidor o exige, e nada da pessoa é enviado. */
+internal const val CONTACT_NAME_NOT_ASKED: String = "Não informado"
+
+/** Quem escreve, como vai no envio (2.403.0). */
+internal data class ContactPerson(val name: String, val whatsapp: String)
+
+/**
+ * Com [emailOnly] (app infantil, por padrão), nome e WhatsApp não aparecem **e não vão no envio**, mesmo que o
+ * app os tenha entregado preenchidos. [whatsapp] já no formato de envio.
+ */
+internal fun contactPersonToSend(emailOnly: Boolean, name: String, whatsapp: String): ContactPerson =
+    if (emailOnly) ContactPerson(CONTACT_NAME_NOT_ASKED, "") else ContactPerson(name.trim(), whatsapp)

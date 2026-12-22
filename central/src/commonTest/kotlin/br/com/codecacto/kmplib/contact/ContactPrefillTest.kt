@@ -41,4 +41,16 @@ class ContactPrefillTest {
         assertEquals("Cargo: Prefeito\nNúmero: 13\n\n", contactInitialMessage("Cargo: Prefeito\nNúmero: 13\n\n"))
         assertEquals("", contactInitialMessage(null))
     }
+
+    @Test
+    fun `so e-mail nao envia nome nem WhatsApp, mesmo preenchidos pelo app`() {
+        assertEquals(
+            ContactPerson(CONTACT_NAME_NOT_ASKED, ""),
+            contactPersonToSend(emailOnly = true, name = "Ana", whatsapp = "+5565999990000"),
+        )
+        assertEquals(
+            ContactPerson("Ana", "+5565999990000"),
+            contactPersonToSend(emailOnly = false, name = " Ana ", whatsapp = "+5565999990000"),
+        )
+    }
 }

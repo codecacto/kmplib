@@ -37,6 +37,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -52,6 +53,7 @@ import androidx.compose.ui.unit.sp
 import br.com.codecacto.kmplib.contact.ContactService
 import br.com.codecacto.kmplib.contact.contactInitialMessage
 import br.com.codecacto.kmplib.contact.contactInitialSubject
+import br.com.codecacto.kmplib.contact.contactPersonToSend
 import br.com.codecacto.kmplib.contact.contactSubjectOptions
 import br.com.codecacto.kmplib.ui.components.AppDropdownField
 import br.com.codecacto.kmplib.ui.components.PickerOption
@@ -59,6 +61,8 @@ import br.com.codecacto.kmplib.ui.screens.espacoAcimaDoRodape
 import br.com.codecacto.kmplib.validation.EmailValidator
 import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.testTag
+import br.com.codecacto.kmplib.platform.audience.AppAudience
+import br.com.codecacto.kmplib.platform.audience.KmpLibAudience
 import br.com.codecacto.kmplib.platform.automation.TopBarTestTags
 
 /**
@@ -66,7 +70,8 @@ import br.com.codecacto.kmplib.platform.automation.TopBarTestTags
  *
  * Gerencia o próprio estado e envia via [ContactService] (deve estar inicializado). Campos: nome
  * (obrigatório), e-mail (obrigatório), WhatsApp (opcional, mascarado), assunto (opcional) e mensagem
- * (obrigatória). Best-effort: falha de envio mostra snackbar e mantém o formulário.
+ * (obrigatória). No app infantil, só e-mail, assunto e mensagem: nome e WhatsApp não aparecem nem são
+ * enviados (2.403.0; ver `emailOnly`). Best-effort: falha de envio mostra snackbar e mantém o formulário.
  *
  * Normalmente aberta a partir da [DeveloperScreen] (botão "Entrar em contato"), mas é pública e pode
  * ser navegada diretamente.
@@ -111,10 +116,14 @@ fun ContactScreen(
     initialSubject: String? = null,
     initialMessage: String? = null,
     subjects: List<String>? = null,
+    /** Só e-mail, sem nome nem WhatsApp (2.403.0). `null` = o modo infantil decide. */
+    emailOnly: Boolean? = null,
     onSent: (() -> Unit)? = null,
 ) {
     @Suppress("NAME_SHADOWING")
     val texts: ContactTexts = texts ?: rememberContactTexts(phoneFormat)
+    val audience by KmpLibAudience.current.collectAsState()
+    val onlyEmail = emailOnly ?: (audience == AppAudience.KIDS)
     // Texto/ícone sobre `primaryColor` (cabeçalho e botão): branco ou escuro pelo contraste AA
     // (2.333.0) — era `Color.White` fixo, invisível com primária clara.
     val onPrimaryColor = readableContentColorFor(primaryColor)
@@ -236,22 +245,24 @@ fun ContactScreen(
                         .padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
-                    // Nome (obrigatório)
-                    OutlinedTextField(
-                        value = name,
-                        onValueChange = { name = it; nameError = null },
-                        label = { Text(texts.nameLabel) },
-                        placeholder = { Text(texts.namePlaceholder) },
-                        isError = nameError != null,
-                        supportingText = nameError?.let { error ->
-                            { Text(error, color = MaterialTheme.colorScheme.error) }
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true,
-                        keyboardOptions = appKeyboardOptions(keyboardType = KeyboardType.Text),
-                        enabled = !isLoading
-                    )
+                    if (!onlyEmail) {
+                        // Nome (obrigatório)
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { name = it; nameError = null },
+                            label = { Text(texts.nameLabel) },
+                            placeholder = { Text(texts.namePlaceholder) },
+                            isError = nameError != null,
+                            supportingText = nameError?.let { error ->
+                                { Text(error, color = MaterialTheme.colorScheme.error) }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true,
+                            keyboardOptions = appKeyboardOptions(keyboardType = KeyboardType.Text),
+                            enabled = !isLoading
+                        )
+                    }
 
                     // E-mail (obrigatório)
                     OutlinedTextField(
@@ -270,23 +281,25 @@ fun ContactScreen(
                         enabled = !isLoading
                     )
 
-                    // WhatsApp (opcional, mascarado)
-                    OutlinedTextField(
-                        value = whatsapp,
-                        onValueChange = { whatsapp = phoneFormat.filter(it); whatsappError = null },
-                        label = { Text(texts.whatsappLabel) },
-                        placeholder = { Text(texts.whatsappPlaceholder) },
-                        isError = whatsappError != null,
-                        supportingText = whatsappError?.let { error ->
-                            { Text(error, color = MaterialTheme.colorScheme.error) }
-                        },
-                        visualTransformation = phoneFormat.visualTransformation,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                        singleLine = true,
-                        keyboardOptions = appKeyboardOptions(keyboardType = KeyboardType.Phone),
-                        enabled = !isLoading
-                    )
+                    if (!onlyEmail) {
+                        // WhatsApp (opcional, mascarado)
+                        OutlinedTextField(
+                            value = whatsapp,
+                            onValueChange = { whatsapp = phoneFormat.filter(it); whatsappError = null },
+                            label = { Text(texts.whatsappLabel) },
+                            placeholder = { Text(texts.whatsappPlaceholder) },
+                            isError = whatsappError != null,
+                            supportingText = whatsappError?.let { error ->
+                                { Text(error, color = MaterialTheme.colorScheme.error) }
+                            },
+                            visualTransformation = phoneFormat.visualTransformation,
+                            modifier = Modifier.fillMaxWidth(),
+                            shape = RoundedCornerShape(12.dp),
+                            singleLine = true,
+                            keyboardOptions = appKeyboardOptions(keyboardType = KeyboardType.Phone),
+                            enabled = !isLoading
+                        )
+                    }
 
                     // Assunto (opcional) — seletor quando o app passa `subjects`, texto livre senão.
                     if (subjectOptions != null) {
@@ -333,25 +346,30 @@ fun ContactScreen(
 
                     Spacer(modifier = Modifier.height(4.dp))
 
-                    val isFormValid = name.trim().isNotEmpty() &&
+                    val isFormValid = (onlyEmail || name.trim().isNotEmpty()) &&
                         EmailValidator.isValid(email.trim()) &&
                         message.trim().isNotEmpty() &&
-                        (whatsapp.isEmpty() || phoneFormat.isCompleteWhatsapp(whatsapp))
+                        (onlyEmail || whatsapp.isEmpty() || phoneFormat.isCompleteWhatsapp(whatsapp))
 
                     Button(
                         onClick = {
-                            if (name.trim().isEmpty()) { nameError = texts.nameError; return@Button }
+                            if (!onlyEmail && name.trim().isEmpty()) { nameError = texts.nameError; return@Button }
                             if (!EmailValidator.isValid(email.trim())) { emailError = texts.emailError; return@Button }
-                            if (whatsapp.isNotEmpty() && !phoneFormat.isCompleteWhatsapp(whatsapp)) { whatsappError = texts.whatsappError; return@Button }
+                            if (!onlyEmail && whatsapp.isNotEmpty() && !phoneFormat.isCompleteWhatsapp(whatsapp)) { whatsappError = texts.whatsappError; return@Button }
                             if (message.trim().isEmpty()) { messageError = texts.messageError; return@Button }
 
+                            val person = contactPersonToSend(
+                                emailOnly = onlyEmail,
+                                name = name,
+                                whatsapp = if (whatsapp.isEmpty()) "" else phoneFormat.toSubmitValue(whatsapp),
+                            )
                             scope.launch {
                                 isLoading = true
                                 ContactService.send(
-                                    name = name.trim(),
+                                    name = person.name,
                                     email = email.trim(),
                                     message = message.trim(),
-                                    whatsapp = if (whatsapp.isEmpty()) "" else phoneFormat.toSubmitValue(whatsapp),
+                                    whatsapp = person.whatsapp,
                                     subject = subject.trim(),
                                 ).onSuccess {
                                     isLoading = false
