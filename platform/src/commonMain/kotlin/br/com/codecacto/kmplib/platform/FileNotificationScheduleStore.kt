@@ -37,6 +37,12 @@ internal interface ScheduleRegistryPreferences {
     /** Alterados que o arquivo não tem, ou tem na versão antiga. */
     var pendingChanged: Set<Int>
 
+    /**
+     * Pendentes de uma execução anterior, achados sem arquivo nenhum: o sistema pode tê-los, e o conteúdo se perdeu.
+     * Também é o que volta numa cópia restaurada, e lá o lembrete se perdeu de fato.
+     */
+    var lost: Set<Int>
+
     /** Sobe a cada "cancelar tudo". Arquivo com número menor já foi descartado, mesmo que não dê para apagá-lo. */
     var generation: Int
 }
@@ -81,7 +87,8 @@ internal interface ScheduleRegistryLock {
  *
  * ### Aparelho restaurado de cópia
  * As marcas voltam na cópia, o arquivo não. Sem arquivo, só valem as pendências deste processo: id velho não
- * cancela, não esconde e não ocupa a vaga de um lembrete novo.
+ * cancela, não esconde e não ocupa a vaga de um lembrete novo. O alterado que ficou sem conteúdo vira [hasUnsaved],
+ * até o app o refazer, cancelar ou encerrar o aviso.
  */
 internal class FileNotificationScheduleStore(
     private val file: ScheduleRegistryFile,
@@ -106,7 +113,7 @@ internal class FileNotificationScheduleStore(
     fun save(notification: ScheduledNotification): Boolean = lock.withLock {
         val id = notification.id
         val before = read()
-        when {
+        val saved = when {
             before != null && before[id] == notification && id !in memory.changed -> true
             before != null && persist(before + (id to notification)) -> {
                 settle()
@@ -121,11 +128,14 @@ internal class FileNotificationScheduleStore(
                 false
             }
         }
+        if (saved) preferences.lost -= id
+        saved
     }
 
     /** [remove] que diz se gravou. `false` = ficou pendente. */
     fun delete(id: Int): Boolean = lock.withLock {
         val before = read()
+        preferences.lost -= id
         when {
             // Alterado e ainda por gravar, o arquivo pode ter a versão antiga: não basta não estar em `before`.
             before != null && id !in before && id !in cancelledIds() && id !in preferences.pendingChanged -> true
@@ -152,6 +162,7 @@ internal class FileNotificationScheduleStore(
         memory.cancelled.clear()
         preferences.pendingChanged = emptySet()
         preferences.pendingCancelled = emptySet()
+        preferences.lost = emptySet()
         preferences.unreadable = false
         discardFile()
     }
@@ -167,15 +178,25 @@ internal class FileNotificationScheduleStore(
      * As categorias já no sistema ficam, e as de [actionSets] se somam a elas: com o arquivo trancado, ou com
      * lembrete que só o sistema conhece, [actionSets] não sabe de todos os botões.
      */
-    val keepsRegisteredCategories: Boolean get() = lock.withLock { isLocked || onlyInSystem.isNotEmpty() }
+    val keepsRegisteredCategories: Boolean get() = lock.withLock { isLocked || hasUnsaved }
 
     /** Lembretes que só o sistema conhece: foram alterados sem gravar, e o app fechou depois. */
     val onlyInSystem: Set<Int>
         get() = lock.withLock { preferences.pendingChanged - memory.changed.keys - memory.cancelled }
 
+    /** Há lembrete que toca e que o arquivo não tem: [all] pode não estar completa depois de reabrir o app. */
+    val hasUnsaved: Boolean
+        get() = lock.withLock {
+            read()
+            memory.changed.isNotEmpty() || onlyInSystem.isNotEmpty() || preferences.lost.isNotEmpty()
+        }
+
     override val wasUnreadable: Boolean get() = lock.withLock { preferences.unreadable }
 
-    override fun acknowledgeUnreadable() = lock.withLock<Unit> { preferences.unreadable = false }
+    override fun acknowledgeUnreadable() = lock.withLock<Unit> {
+        preferences.unreadable = false
+        preferences.lost = emptySet()
+    }
 
     override fun armedIds(): Set<Int>? = lock.withLock {
         read()?.keys?.toSet()?.takeUnless { preferences.unreadable || onlyInSystem.isNotEmpty() }
@@ -262,7 +283,10 @@ internal class FileNotificationScheduleStore(
     /** Sem arquivo, só vale a pendência que este processo criou; o resto veio de uma cópia restaurada. */
     private fun forgetRestoredMarks() {
         val changed = preferences.pendingChanged
-        if (!memory.changed.keys.containsAll(changed)) preferences.pendingChanged = changed intersect memory.changed.keys
+        if (!memory.changed.keys.containsAll(changed)) {
+            preferences.lost += changed - memory.changed.keys
+            preferences.pendingChanged = changed intersect memory.changed.keys
+        }
         val cancelled = preferences.pendingCancelled
         if (!memory.cancelled.containsAll(cancelled)) preferences.pendingCancelled = cancelled intersect memory.cancelled
     }

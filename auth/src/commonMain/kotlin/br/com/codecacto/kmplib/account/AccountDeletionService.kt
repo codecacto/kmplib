@@ -10,6 +10,8 @@ import br.com.codecacto.kmplib.platform.clearKmpLibTemporaryFiles
 import br.com.codecacto.kmplib.sync.rest.DomainApiClient
 import br.com.codecacto.kmplib.sync.rest.DomainResult
 import br.com.codecacto.kmplib.ui.components.clearPrivatePhotoMemoryCache
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -180,25 +182,32 @@ class AccountDeletionService(
                 },
             )
         }
-        val saiu = try {
-            auth.signOut()
-            true
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            AppLogger.w(TAG, "Exclusão programada; signOut local falhou", e)
-            false
+        return finishOnDevice {
+            val saiu = try {
+                auth.signOut()
+                true
+            } catch (e: Throwable) {
+                AppLogger.w(TAG, "Exclusão programada; signOut local falhou", e)
+                false
+            }
+            if (saiu) {
+                deletionState.clear()
+            } else {
+                // A conta já está bloqueada no servidor e a sessão ficou: o portão cobre a área logada
+                // (Restaurar/Sair) em vez de a tela seguir como se nada tivesse acontecido.
+                deletionState.report(status.copy(pending = true))
+            }
+            purgeLocalData(contaLocal)
+            Result.success(AccountDeletionScheduled(status = status, signedOut = saiu))
         }
-        if (saiu) {
-            deletionState.clear()
-        } else {
-            // A conta já está bloqueada no servidor e a sessão ficou: o portão cobre a área logada
-            // (Restaurar/Sair) em vez de a tela seguir como se nada tivesse acontecido.
-            deletionState.report(status.copy(pending = true))
-        }
-        purgeLocalData(contaLocal)
-        return Result.success(AccountDeletionScheduled(status = status, signedOut = saiu))
     }
+
+    /**
+     * O que vem depois do aceite do servidor vai até o fim mesmo com a tela fechada (2.404.0): sair da sessão
+     * costuma desmontar a tela que pediu, e cancelar ali deixaria no aparelho os dados da conta excluída. Aqui
+     * dentro, `CancellationException` só pode vir do que foi chamado: conta como falha dele.
+     */
+    private suspend fun <R> finishOnDevice(block: suspend () -> R): R = withContext(NonCancellable) { block() }
 
     /**
      * Exclui **todos os dados** do usuário (wipe server-side) e, por último, a **conta** de
@@ -259,6 +268,11 @@ class AccountDeletionService(
             }
         }
 
+        return finishOnDevice { encerrarConta(contaLocal) }
+    }
+
+    /** Passos 2 e 3 de [excluir], com os dados do servidor já apagados. */
+    private suspend fun encerrarConta(contaLocal: String?): Result<AccountDeletionResult> {
         // 2. Conta de autenticação por ÚLTIMO — dados pessoais já removidos neste ponto.
         //    Em own-auth a credencial saiu junto no passo 1: resta encerrar a sessão local, e o
         //    resultado é COMPLETO (nada ficou pendente).
@@ -266,8 +280,6 @@ class AccountDeletionService(
             // Falhar aqui não desfaz a exclusão nem pula o passo 3: a credencial já não existe no servidor.
             try {
                 auth.signOut()
-            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-                throw e
             } catch (e: Throwable) {
                 AppLogger.w(TAG, "Conta excluída; signOut local falhou", e)
             }
@@ -275,8 +287,6 @@ class AccountDeletionService(
         } else {
             val falha = try {
                 auth.deleteAccount().exceptionOrNull()
-            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-                throw e
             } catch (e: Throwable) {
                 e
             }
@@ -327,8 +337,6 @@ class AccountDeletionService(
             if (!relatorio.isComplete) {
                 AppLogger.e(TAG, "Exclusão de conta: limpeza local incompleta (${relatorio.failures} etapa(s))")
             }
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
         } catch (e: Throwable) {
             AppLogger.e(TAG, "Exclusão de conta: limpeza local falhou", e)
         }

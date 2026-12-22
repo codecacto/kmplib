@@ -150,6 +150,12 @@ enum class ScheduleRegistryState {
      * não recrie nem avise; pergunte de novo quando o app voltar ao primeiro plano.
      */
     LOCKED,
+
+    /**
+     * Há lembrete agendado que não pôde ser gravado (iPhone sem espaço) — 2.404.0. Ele toca; a lista está completa até
+     * o app fechar, e depois pode não o ter. Agende de novo a partir dos dados do app, com os mesmos ids.
+     */
+    NOT_SAVED,
 }
 
 /**

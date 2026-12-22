@@ -37,14 +37,16 @@ class FileNotificationScheduleStoreTest {
         override var pendingCancelled: Set<Int> = emptySet(),
         override var pendingChanged: Set<Int> = emptySet(),
         override var generation: Int = 0,
+        override var lost: Set<Int> = emptySet(),
     ) : ScheduleRegistryPreferences {
-        fun copia() = FakePreferences(legacyItems, unreadable, pendingCancelled, pendingChanged, generation)
+        fun copia() = FakePreferences(legacyItems, unreadable, pendingCancelled, pendingChanged, generation, lost)
         fun restaurar(de: FakePreferences) {
             legacyItems = de.legacyItems
             unreadable = de.unreadable
             pendingCancelled = de.pendingCancelled
             pendingChanged = de.pendingChanged
             generation = de.generation
+            lost = de.lost
         }
     }
 
@@ -410,6 +412,42 @@ class FileNotificationScheduleStoreTest {
         assertEquals(setOf(1, 3, 5), store().ids())
         assertEquals(setOf(1, 3, 5), sistema.keys)
         assertTrue(prefs.pendingCancelled.isEmpty() && prefs.pendingChanged.isEmpty())
+    }
+
+    @Test
+    fun `enquanto nao da para gravar o app sabe que o registro esta incompleto mesmo reaberto`() {
+        val adiar = listOf(NotificationAction(id = "adiar", title = "Adiar"))
+        assertFalse(store().hasUnsaved)
+        file.full = true
+        agendar(item(1).copy(actions = adiar))
+        assertTrue(store().hasUnsaved)
+
+        reabrirApp()
+        refresh()
+        assertEquals(setOf(1), sistema.keys)
+        assertTrue(store().hasUnsaved, "o lembrete toca e nao esta na lista")
+        assertTrue(store().keepsRegisteredCategories, "os botoes dele ficam")
+
+        assertFalse(agendar(item(2)))
+        assertEquals(setOf(2), store().ids())
+        file.full = false
+        assertTrue(agendar(item(1)))
+        assertFalse(store().hasUnsaved)
+        reabrirApp()
+        assertEquals(setOf(1, 2), store().ids())
+    }
+
+    @Test
+    fun `aviso de lembrete perdido sai ao refazer ou cancelar ou reconhecer`() {
+        prefs.restaurar(FakePreferences(pendingChanged = setOf(1, 2, 3)))
+        assertTrue(store().hasUnsaved)
+        assertTrue(agendar(item(1)))
+        assertTrue(cancelar(2))
+        reabrirApp()
+        assertTrue(store().hasUnsaved, "falta o 3")
+        store().acknowledgeUnreadable()
+        assertFalse(store().hasUnsaved)
+        assertEquals(setOf(1), store().ids())
     }
 
     @Test

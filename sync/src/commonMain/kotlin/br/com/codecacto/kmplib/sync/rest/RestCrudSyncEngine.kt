@@ -132,9 +132,18 @@ class RestCrudSyncEngine(
         // Participantes do mesmo servidor dividem a espera: um ciclo no fim dela, não um por participante.
         participants.mapNotNull { it.rateLimitPause }.distinct().forEach { pausa ->
             scope.launch {
+                var esperando = false
                 pausa.collectLatest { espera ->
-                    if (espera == null) return@collectLatest
-                    delay(espera.waitMillis)
+                    if (espera == null) {
+                        // Um pedido da tela aceito depois do prazo encerrou a espera antes de o despertar tocar.
+                        if (esperando) scope.launch { syncNow() }
+                        esperando = false
+                        return@collectLatest
+                    }
+                    esperando = true
+                    // Com o aparelho dormindo, o `delay` e o relógio da espera não andam juntos: confere o que falta.
+                    while (espera.remainingMillis() > 0L) delay(espera.remainingMillis())
+                    esperando = false
                     scope.launch { syncNow() }
                 }
             }

@@ -3,6 +3,7 @@ package br.com.codecacto.kmplib.sync.rest
 import br.com.codecacto.kmplib.core.storage.BlobStore
 import br.com.codecacto.kmplib.core.storage.createBlobStore
 import br.com.codecacto.kmplib.core.util.AppLogger
+import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
 import br.com.codecacto.kmplib.core.util.currentTimeMillis
 import br.com.codecacto.kmplib.sync.SyncOpType
 import br.com.codecacto.kmplib.sync.SyncStore
@@ -142,10 +143,14 @@ class RestUploadOutbox(
      * [block] sob a trava de gravação, só se o dono do espelho ainda for o de quem chamou (2.404.0): a conta é lida
      * **antes** de esperar a trava, senão a foto de quem saiu cairia na fila de quem entrou. Mudou ⇒ [ownerChanged].
      */
-    private suspend fun <R> writeAsOwner(ownerChanged: R, block: suspend (titular: String) -> R): R {
+    private suspend fun <R> writeAsOwner(ownerChanged: suspend () -> R, block: suspend (titular: String) -> R): R {
         val titular = store.accountScope.value
-        return writeMutex.withLock { if (store.accountScope.value == titular) block(titular) else ownerChanged }
+        return writeMutex.withLock { if (store.accountScope.value == titular) block(titular) else ownerChanged() }
     }
+
+    @OptIn(KmpLibCoreInternalApi::class)
+    private suspend fun contaMudou(): UploadEnqueueResult =
+        UploadEnqueueResult.Rejected(UploadRejectReason.StorageFailed, api.textsForScreen().sessionExpired)
 
     // -- Leitura / estado para a UI ----------------------------------------
 
@@ -254,7 +259,7 @@ class RestUploadOutbox(
         id: String = idFactory(),
         formFields: Map<String, String> = emptyMap(),
         wifiOnly: Boolean = false,
-    ): UploadEnqueueResult = writeAsOwner(ACCOUNT_CHANGED) { titular ->
+    ): UploadEnqueueResult = writeAsOwner(::contaMudou) { titular ->
         val invalido = validate(parts, path, ownerHandle, id, formFields)
         if (invalido != null) return@writeAsOwner invalido
 
@@ -283,7 +288,7 @@ class RestUploadOutbox(
         // A conta mudou durante a gravação: a linha entraria na fila de outra pessoa.
         if (store.accountScope.value != titular) {
             gravadas.forEach { blobs.delete(it.blobId) }
-            return@writeAsOwner ACCOUNT_CHANGED
+            return@writeAsOwner contaMudou()
         }
 
         val upload = PendingUpload(
@@ -341,7 +346,7 @@ class RestUploadOutbox(
      * Retry **explícito** de um upload recusado: volta à fila drenável e **zera o recuo** (o usuário
      * pediu agora). Devolve `false` se não havia upload recusado com esse id.
      */
-    suspend fun requeue(uploadId: String): Boolean = writeAsOwner(false) {
+    suspend fun requeue(uploadId: String): Boolean = writeAsOwner({ false }) {
         val linha = mirror.rowFor(uploadId) ?: return@writeAsOwner false
         if (linha.failed == 0L) return@writeAsOwner false
         mirror.clearFailure(uploadId)
@@ -353,7 +358,7 @@ class RestUploadOutbox(
      * Liga/desliga o "só no Wi-Fi" de um upload que ainda está na fila (2.328.0) — a pessoa trocou a
      * política, ou tocou em "enviar agora pelos dados". `false` se o upload não está na fila.
      */
-    suspend fun setWifiOnly(uploadId: String, wifiOnly: Boolean): Boolean = writeAsOwner(false) {
+    suspend fun setWifiOnly(uploadId: String, wifiOnly: Boolean): Boolean = writeAsOwner({ false }) {
         val linha = mirror.rowFor(uploadId) ?: return@writeAsOwner false
         val upload = mirror.decode(linha.payload_json) ?: return@writeAsOwner false
         if (upload.wifiOnly != wifiOnly) mirror.patchIfPresent(upload.copy(wifiOnly = wifiOnly))
@@ -367,7 +372,7 @@ class RestUploadOutbox(
      * Descarta um upload (o usuário desistiu): apaga a linha **e** o binário. Vale tanto para
      * recusado quanto para pendente — é a única forma de a foto sair do disco sem subir.
      */
-    suspend fun discard(uploadId: String): Boolean = writeAsOwner(false) {
+    suspend fun discard(uploadId: String): Boolean = writeAsOwner({ false }) {
         val linha = mirror.rowFor(uploadId) ?: return@writeAsOwner false
         val upload = mirror.decode(linha.payload_json)
         mirror.removeHard(uploadId)
@@ -496,7 +501,7 @@ class RestUploadOutbox(
             AppLogger.w(TAG, "Fila de upload não enviada: espelho sem dono (setAccountScope).")
             return UploadDrainSummary(deferred = mirror.drainableRows().size, paused = true)
         }
-        if (rateLimit.isPaused(titular, nowMillis())) return UploadDrainSummary(deferred = mirror.drainableRows().size, paused = true)
+        if (rateLimit.isPaused(titular)) return UploadDrainSummary(deferred = mirror.drainableRows().size, paused = true)
         val envio = api.forOwner(titular)
         val agora = nowMillis()
         var enviados = 0
@@ -568,7 +573,7 @@ class RestUploadOutbox(
                     }
                     when (resposta) {
                         is DomainResult.Success -> {
-                            rateLimit.onAccepted(titular, nowMillis())
+                            rateLimit.onAccepted(titular)
                             concluir(upload, resposta.data)
                             enviados++
                         }
@@ -577,7 +582,7 @@ class RestUploadOutbox(
                             recusados++
                         }
                         is DomainResult.Error -> if (resposta.isAccountChanged || resposta.isRateLimited) {
-                            if (resposta.isRateLimited) rateLimit.onRateLimited(titular, resposta, nowMillis())
+                            if (resposta.isRateLimited) rateLimit.onRateLimited(titular, resposta)
                             return UploadDrainSummary(enviados, aguardando, adiados, recusados, paused = true, waitingUnmetered = aguardandoWifi)
                         } else when (classifyRestFailure(resposta.code)) {
                             RestFailureClass.Offline -> {
@@ -609,7 +614,7 @@ class RestUploadOutbox(
         tentativasAnteriores: Int,
         upload: PendingUpload,
         erro: DomainResult.Error,
-    ): Boolean = writeAsOwner(false) {
+    ): Boolean = writeAsOwner({ false }) {
         // Relida sob a trava do descarte (2.404.0): a pessoa pode ter descartado a foto durante o envio — regravar a
         // linha a traria de volta — ou trocado o "só no Wi-Fi", que não pode ser desfeito daqui.
         val atual = mirror.rowFor(upload.id)?.let { mirror.decode(it.payload_json) } ?: return@writeAsOwner false
@@ -742,10 +747,6 @@ class RestUploadOutbox(
          */
         const val MISSING_OWNER_CODE: Int = -5
 
-        private val ACCOUNT_CHANGED = UploadEnqueueResult.Rejected(
-            UploadRejectReason.StorageFailed,
-            OfflineFirstRestRepository.ACCOUNT_CHANGED_MESSAGE,
-        )
         const val MISSING_OWNER_MESSAGE: String = "O registro dono deste arquivo não existe mais."
 
         /** Sentinela: o binário sumiu do disco (apagado por fora). Não há o que enviar. */

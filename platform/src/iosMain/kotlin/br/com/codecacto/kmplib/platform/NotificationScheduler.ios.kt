@@ -331,6 +331,7 @@ class IosNotificationScheduler : NotificationScheduler {
         return when {
             store.wasUnreadable -> ScheduleRegistryState.UNREADABLE
             store.isLocked -> ScheduleRegistryState.LOCKED
+            store.hasUnsaved -> ScheduleRegistryState.NOT_SAVED
             else -> ScheduleRegistryState.OK
         }
     }

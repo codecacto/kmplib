@@ -87,6 +87,10 @@ internal class IosScheduleRegistryPreferences(
         get() = ids(KEY_CHANGED)
         set(value) = setIds(KEY_CHANGED, value)
 
+    override var lost: Set<Int>
+        get() = ids(KEY_LOST)
+        set(value) = setIds(KEY_LOST, value)
+
     override var generation: Int
         get() = defaults.integerForKey(KEY_GENERATION).toInt()
         set(value) = defaults.setInteger(value.toLong(), KEY_GENERATION)
@@ -106,6 +110,7 @@ internal class IosScheduleRegistryPreferences(
         const val KEY_UNREADABLE = "kmplib_scheduled_notifications_unreadable"
         const val KEY_CANCELLED = "kmplib_scheduled_notifications_cancelled_ids"
         const val KEY_CHANGED = "kmplib_scheduled_notifications_changed_ids"
+        const val KEY_LOST = "kmplib_scheduled_notifications_lost_ids"
         const val KEY_GENERATION = "kmplib_scheduled_notifications_generation"
     }
 }

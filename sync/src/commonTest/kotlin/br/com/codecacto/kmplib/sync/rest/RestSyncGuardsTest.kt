@@ -83,6 +83,7 @@ class RestSyncGuardsTest {
         },
         tokens,
         "https://api.example.com",
+        texts = DomainApiTexts(sessionExpired = "Session expired.", rateLimited = "Too many requests."),
         sessionAccount = if (confereConta) DomainSessionAccount { it } else null,
     )
 
@@ -91,9 +92,11 @@ class RestSyncGuardsTest {
         modo: RestWriteMode = RestWriteMode.OnlineFirst,
         agora: () -> Long = { 0L },
     ) = OfflineFirstRestRepository(api, MoedaCrud, store, "/v1/moedas", writeMode = modo, nowMillis = agora)
+        .also { RateLimitGate.of(api, store).clock = agora }
 
     private fun fila(api: DomainApiClient, agora: () -> Long = { 0L }) =
         RestUploadOutbox(api, store, blobs, nowMillis = agora, isMetered = { false })
+            .also { RateLimitGate.of(api, store).clock = agora }
 
     private suspend fun RestUploadOutbox.foto(id: String) = assertIs<UploadEnqueueResult.Queued>(
         enqueue(byteArrayOf(1, 2, 3), "$id.jpg", "image/jpeg", "/v1/fotos", id = id),
@@ -228,23 +231,27 @@ class RestSyncGuardsTest {
     @Test
     fun `a pausa de uma conta nao segura a outra nem prende quando o relogio volta`() {
         var agora = 1_000_000L
-        val portao = RateLimitGate()
-        portao.onRateLimited("A", DomainResult.Error(429, "x"), agora)
-        assertTrue(portao.isPaused("A", agora))
-        assertFalse(portao.isPaused("B", agora))
+        val portao = RateLimitGate { agora }
+        portao.onRateLimited("A", DomainResult.Error(429, "x"))
+        assertTrue(portao.isPaused("A"))
+        assertFalse(portao.isPaused("B"))
         agora = 0L
-        assertFalse(portao.isPaused("A", agora))
+        assertFalse(portao.isPaused("A"))
     }
 
     @Test
     fun `pedidos em voo que levam 429 juntos nao dobram a espera e o aceite atrasado nao a encerra`() {
-        val portao = RateLimitGate()
-        portao.onRateLimited("A", DomainResult.Error(429, "x"), 0L)
-        portao.onRateLimited("A", DomainResult.Error(429, "x"), 1_000L)
+        var agora = 0L
+        val portao = RateLimitGate { agora }
+        portao.onRateLimited("A", DomainResult.Error(429, "x"))
+        agora = 1_000L
+        portao.onRateLimited("A", DomainResult.Error(429, "x"))
         assertEquals(1, assertNotNull(portao.pause.value).consecutive)
-        portao.onAccepted("A", 2_000L)
-        assertTrue(portao.isPaused("A", 2_000L))
-        portao.onAccepted("A", 61_000L)
+        agora = 2_000L
+        portao.onAccepted("A")
+        assertTrue(portao.isPaused("A"))
+        agora = 61_000L
+        portao.onAccepted("A")
         assertNull(portao.pause.value)
     }
 
@@ -426,6 +433,7 @@ class RestSyncGuardsTest {
     fun `edicao que esperava a vez nao sai em nome de quem entrou`() = runTest {
         val (r, _) = trocaDeContaNaEspera(RestWriteMode.OnlineFirst) { update(Moeda("a2", "dois novo")) }
         assertTrue(assertIs<DomainResult.Error>(r).isAccountChanged)
+        assertEquals("Session expired.", r.message, "no idioma da tela")
     }
 
     @Test
@@ -631,6 +639,49 @@ class RestSyncGuardsTest {
         assertEquals(listOf("A GET /v1/moedas", "A POST /v1/fotos", "A GET /v1/moedas"), pedidos, "um ciclo, nao um por participante")
     }
 
+    /** Motor ligado, uma foto na fila e a 1ª tentativa já recusada com 60 s de espera. */
+    private suspend fun TestScope.filaEmEspera(relogio: () -> Long): Pair<RestUploadOutbox, OfflineFirstRestRepository<Moeda>> {
+        entrar("A")
+        var recusas = 1
+        val api = api { req ->
+            if (req.url.encodedPath == "/v1/fotos" && recusas-- > 0) devagar("60")
+            else if (req.method == HttpMethod.Get) respond("{}", HttpStatusCode.OK, json) else criada(req)
+        }
+        val fila = fila(api, relogio)
+        val repo = repo(api, agora = relogio)
+        fila.foto("f1")
+        RestCrudSyncEngine(listOf(fila), ConnectivityObserver(), backgroundScope, store = store).start()
+        runCurrent()
+        assertEquals(listOf("A POST /v1/fotos"), pedidos)
+        return fila to repo
+    }
+
+    @Test
+    fun `espera encerrada por outro pedido aceito ainda solta a fila`() = runTest {
+        // Com o aparelho dormindo, o relógio anda e o despertar da corrotina não.
+        var dormiu = 0L
+        val (fila, repo) = filaEmEspera { currentTime + dormiu }
+        dormiu = 61_000L
+        repo.refreshPage()
+        assertNull(fila.rateLimitPause.value, "o pedido da tela encerrou a espera")
+        runCurrent()
+        assertTrue(fila.pending().isEmpty(), "$pedidos")
+        advanceTimeBy(120_000L)
+        assertEquals(3, pedidos.size, "um ciclo so: $pedidos")
+    }
+
+    @Test
+    fun `acordar antes da hora espera o que falta e solta a fila`() = runTest {
+        var atraso = 0L
+        val (fila, _) = filaEmEspera { currentTime - atraso }
+        atraso = 10_000L
+        advanceTimeBy(60_001L)
+        assertEquals(1, pedidos.size, "ainda dentro da espera")
+        advanceTimeBy(10_000L)
+        runCurrent()
+        assertTrue(fila.pending().isEmpty(), "$pedidos")
+    }
+
     @Test
     fun `escrita da tela durante a espera guarda na fila sem ir a rede`() = runTest {
         entrar("A")
@@ -710,6 +761,26 @@ class RestSyncGuardsTest {
             repo.mirror.removeHard("local-9")
             repo.drainOutbox()
             assertNull(repo.mirror.rowFor("local-9"))
+        }
+    }
+
+    @Test
+    fun `edicao que esperava a vez nao recria registro que saiu do aparelho`() = runTest {
+        for (status in listOf(HttpStatusCode.TooManyRequests, HttpStatusCode.BadGateway)) {
+            entrar("conta-${status.value}")
+            val solta = CompletableDeferred<Unit>()
+            val repo = repo(api { solta.await(); respond("", status) })
+            repo.mirror.putClean(Moeda("a1", "um"))
+            repo.mirror.putClean(Moeda("a2", "dois"))
+            val primeira = async { repo.update(Moeda("a1", "um novo")) }
+            runCurrent()
+            val segunda = async { repo.update(Moeda("a2", "dois novo")) }
+            runCurrent()
+            repo.mirror.removeHard("a2")
+            solta.complete(Unit)
+            primeira.await()
+            assertIs<DomainResult.Error>(segunda.await(), "nada foi guardado: nao e sucesso (${status.value})")
+            assertNull(repo.mirror.rowFor("a2"), "status ${status.value}")
         }
     }
 

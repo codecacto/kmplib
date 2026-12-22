@@ -291,11 +291,16 @@ interface NotificationScheduler {
      *
      * [ScheduleRegistryState.LOCKED] (iOS, 2.404.0) passa sozinho: a lista está incompleta só até o primeiro
      * desbloqueio do aparelho.
+     *
+     * [ScheduleRegistryState.NOT_SAVED] (iOS, 2.404.0): agende de novo os lembretes do app, com os mesmos ids. Sai
+     * quando todos forem gravados ou cancelados, ou com [acknowledgeUnreadableRegistry]. Enquanto o aparelho não tiver
+     * espaço, volta.
      */
     fun scheduleRegistryState(): ScheduleRegistryState = ScheduleRegistryState.OK
 
     /**
-     * Encerra o estado [ScheduleRegistryState.UNREADABLE], e só isso: **não cancela nada**. Antes de chamar,
+     * Encerra os estados [ScheduleRegistryState.UNREADABLE] e [ScheduleRegistryState.NOT_SAVED] que vieram de uma
+     * execução anterior, e só isso: **não cancela nada**. Antes de chamar,
      * cancele os ids que o app conhece ([cancelNotifications]); os disparos antigos seguem armados no sistema e,
      * depois daqui, a lib não avisa mais deles. [cancelAllNotifications] também encerra, quando consegue
      * cancelar tudo.

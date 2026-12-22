@@ -14,8 +14,8 @@ defeito: corrige numa versão nova. Este arquivo sai quando a lista fechar.
 
 ## 2.404.0: o que falta provar
 
-- [ ] Segunda conferência de segurança, sobre as correções da primeira: conta lida antes da trava, "sem credencial"
-      separado de "outra conta", espera do 429 dividida, exclusão de conta, pasta dos lembretes.
+- [x] Segunda conferência de segurança (22/12, conforme). Os cinco ajustes que ela pediu entraram depois, com teste.
+- [ ] iPhone sem espaço: criar lembrete, reabrir o app e conferir que `scheduleRegistryState()` responde `NOT_SAVED`.
 - [ ] Dois aparelhos ou duas contas de teste, num app com fila: sair de A e entrar em B com envio em curso; nada de A em B.
 - [ ] No Mac: `IosNotificationScheduleStoreTest` (migração e pasta fora do backup, com arquivo de verdade).
 - [ ] iPhone com lembretes agendados na 2.403.0: atualizar por cima e conferir que nenhum sumiu e que os de repetição tocam.

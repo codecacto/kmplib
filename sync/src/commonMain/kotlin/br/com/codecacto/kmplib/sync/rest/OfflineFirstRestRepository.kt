@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.sync.rest
 
 import br.com.codecacto.kmplib.core.util.AppLogger
+import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
 import br.com.codecacto.kmplib.core.util.currentTimeMillis
 import br.com.codecacto.kmplib.sync.SyncOpType
 import br.com.codecacto.kmplib.sync.SyncStore
@@ -414,10 +415,10 @@ open class OfflineFirstRestRepository<T : Any>(
 
     private suspend fun createOnlineFirst(model: T): DomainResult<T> {
         val titular = accountNow()
-        if (rateLimit.isPaused(titular, nowMillis())) return DomainResult.Success(guardarCriacao(model))
+        if (rateLimit.isPaused(titular)) return DomainResult.Success(guardarCriacao(model))
         return when (val r = api.forOwner(titular).postJson(collection, descriptor.encodeBody(model))) {
             is DomainResult.Success -> {
-                rateLimit.onAccepted(titular, nowMillis())
+                rateLimit.onAccepted(titular)
                 val saved = decodeOrNull(r.data) ?: return DomainResult.Error(INVALID_RESPONSE_CODE, INVALID_RESPONSE_MESSAGE)
                 // O servidor já aceitou; só não se grava no espelho de quem entrou no meio do caminho.
                 if (aindaTitular(titular)) mirror.putClean(saved)
@@ -444,7 +445,7 @@ open class OfflineFirstRestRepository<T : Any>(
 
     /** Falha retentável de uma escrita direta: o 429 pausa a fila; o que não saiu não conta; o resto conta tentativa. */
     private fun contarFalha(id: String, titular: String, erro: DomainResult.Error) = when {
-        erro.isRateLimited -> rateLimit.onRateLimited(titular, erro, nowMillis())
+        erro.isRateLimited -> rateLimit.onRateLimited(titular, erro)
         erro.isOffline || erro.isNoCredential -> Unit
         else -> mirror.bumpAttempt(id, erro.message)
     }
@@ -469,7 +470,7 @@ open class OfflineFirstRestRepository<T : Any>(
             when {
                 !aindaTitular(titular) || filaSemDono(titular) -> SendOutcome.OwnerChanged
                 // Servidor pediu para esperar: a escrita já está na fila e sobe com ela.
-                rateLimit.isPaused(titular, nowMillis()) -> SendOutcome.RateLimited
+                rateLimit.isPaused(titular) -> SendOutcome.RateLimited
                 else -> sendRow(handle, SendContext(titular, emptyMap()))
             }
         }
@@ -497,7 +498,9 @@ open class OfflineFirstRestRepository<T : Any>(
             mirror.putDirty(alvo, SyncOpType.UPDATE) // resolveOutboxOp preserva o CREATE pendente
             return DomainResult.Success(alvo)
         }
-        return if (writeMode == RestWriteMode.LocalFirst) updateLocalFirst(alvo, titular) else updateOnlineFirst(alvo, titular)
+        if (writeMode == RestWriteMode.LocalFirst) return updateLocalFirst(alvo, titular)
+        // Também antes da trava: a linha pode sair do aparelho (limpeza) enquanto a edição espera a vez.
+        return updateOnlineFirst(alvo, titular, existia = mirror.rowFor(descriptor.idOf(alvo)) != null)
     }
 
     /**
@@ -511,19 +514,20 @@ open class OfflineFirstRestRepository<T : Any>(
         return if (canonico == handle) model else descriptor.withId(model, canonico)
     }
 
-    private suspend fun updateOnlineFirst(model: T, titular: String): DomainResult<T> = sendLock.withLock {
+    private suspend fun updateOnlineFirst(model: T, titular: String, existia: Boolean): DomainResult<T> = sendLock.withLock {
         if (!aindaTitular(titular)) return@withLock contaMudou()
         val id = descriptor.idOf(model)
-        val existia = mirror.rowFor(id) != null
-        // Grava no aparelho? Não, se a conta mudou ou se a linha saiu do espelho durante o envio (limpeza).
+        // Grava no aparelho? Não, se a conta mudou ou se a linha saiu do espelho na espera ou no envio (limpeza).
         fun cabeGravar() = aindaTitular(titular) && (!existia || mirror.rowFor(id) != null)
-        if (rateLimit.isPaused(titular, nowMillis())) {
+        if (rateLimit.isPaused(titular)) {
+            // Nem enviada nem guardada: dizer que deu certo perderia a edição calado.
+            if (!cabeGravar()) return@withLock DomainResult.Error(429, textos().rateLimited)
             mirror.putDirty(model, SyncOpType.UPDATE)
             return@withLock DomainResult.Success(model)
         }
         when (val r = api.forOwner(titular).putJson(itemPath(id), descriptor.encodeBody(model))) {
             is DomainResult.Success -> {
-                rateLimit.onAccepted(titular, nowMillis())
+                rateLimit.onAccepted(titular)
                 val saved = decodeOrNull(r.data) ?: model
                 if (cabeGravar()) mirror.confirm(saved)
                 DomainResult.Success(saved)
@@ -572,7 +576,7 @@ open class OfflineFirstRestRepository<T : Any>(
         val id = canonicalId(handle)
         val guardaAntes = writeMode == RestWriteMode.LocalFirst
         // Servidor pediu para esperar: a exclusão vai para a fila, nos dois modos.
-        val pausada = rateLimit.isPaused(titular, nowMillis())
+        val pausada = rateLimit.isPaused(titular)
         if (guardaAntes || pausada) mirror.tombstone(id)
         if (pausada || guardaAntes && filaSemDono(titular)) return DomainResult.Success(Unit)
         val r = api.forOwner(titular).delete(itemPath(id))
@@ -581,7 +585,7 @@ open class OfflineFirstRestRepository<T : Any>(
         if (!aindaTitular(titular)) return if (guardaAntes) DomainResult.Success(Unit) else contaMudou()
         return when (r) {
             is DomainResult.Success -> {
-                rateLimit.onAccepted(titular, nowMillis())
+                rateLimit.onAccepted(titular)
                 mirror.removeHard(id)
                 DomainResult.Success(Unit)
             }
@@ -632,13 +636,13 @@ open class OfflineFirstRestRepository<T : Any>(
 
     /** A leitura também conta para o limite do servidor: o 429 dela segura a fila, e o aceite encerra a contagem. */
     private fun anotarLimite(titular: String, r: DomainResult<*>) {
-        if (r is DomainResult.Success) rateLimit.onAccepted(titular, nowMillis())
-        if (r is DomainResult.Error && r.isRateLimited) rateLimit.onRateLimited(titular, r, nowMillis())
+        if (r is DomainResult.Success) rateLimit.onAccepted(titular)
+        if (r is DomainResult.Error && r.isRateLimited) rateLimit.onRateLimited(titular, r)
     }
 
     private suspend fun baixarTudo(leitura: RestListRead): Boolean {
         val titular = accountNow()
-        if (rateLimit.isPaused(titular, nowMillis())) return false
+        if (rateLimit.isPaused(titular)) return false
         // Cada página sai com a credencial do titular, ou não sai: a lista de outra conta nem chega aqui.
         val leitor = api.forOwner(titular)
         val accumulated = LinkedHashMap<String, T>()
@@ -728,7 +732,7 @@ open class OfflineFirstRestRepository<T : Any>(
             AppLogger.w(TAG, "Outbox de '${descriptor.name}' não enviada: espelho sem dono (setAccountScope).")
             return emptyMap()
         }
-        if (rateLimit.isPaused(titular, nowMillis())) return emptyMap()
+        if (rateLimit.isPaused(titular)) return emptyMap()
         val ctx = SendContext(titular, parentRemap)
         var fila = mirror.drainableRows().map { it.local_id }
         // Linha segurada por apontar para um pai ainda não criado ganha outra volta se, nesta mesma
@@ -837,7 +841,7 @@ open class OfflineFirstRestRepository<T : Any>(
                 if (!aindaTitular(ctx.titular)) return SendOutcome.OwnerChanged
                 when (r) {
                     is DomainResult.Success -> {
-                        rateLimit.onAccepted(ctx.titular, nowMillis())
+                        rateLimit.onAccepted(ctx.titular)
                         val saved = decodeOrNull(r.data)
                         if (saved == null) {
                             // Aceito, resposta ilegível: retentar duplicaria o registro no servidor.
@@ -867,7 +871,7 @@ open class OfflineFirstRestRepository<T : Any>(
                 if (!aindaTitular(ctx.titular)) return SendOutcome.OwnerChanged
                 when (r) {
                     is DomainResult.Success -> {
-                        rateLimit.onAccepted(ctx.titular, nowMillis())
+                        rateLimit.onAccepted(ctx.titular)
                         val saved = decodeOrNull(r.data) ?: model
                         mirror.settleSent(row.local_id, enviado, saved, descriptor::withId)
                         SendOutcome.Sent(saved)
@@ -881,7 +885,7 @@ open class OfflineFirstRestRepository<T : Any>(
                 if (!aindaTitular(ctx.titular)) return SendOutcome.OwnerChanged
                 when {
                     r is DomainResult.Success || (r is DomainResult.Error && r.code == 404) -> {
-                        rateLimit.onAccepted(ctx.titular, nowMillis())
+                        rateLimit.onAccepted(ctx.titular)
                         // 404: já não existe lá. Só sai do aparelho se continua excluída aqui.
                         if (mirror.rowFor(row.local_id)?.deleted != 0L) mirror.removeHard(row.local_id)
                         SendOutcome.Sent(null)
@@ -903,7 +907,7 @@ open class OfflineFirstRestRepository<T : Any>(
         if (error.isAccountChanged) {
             SendOutcome.OwnerChanged
         } else if (error.isRateLimited) {
-            rateLimit.onRateLimited(ctx.titular, error, nowMillis())
+            rateLimit.onRateLimited(ctx.titular, error)
             SendOutcome.RateLimited
         } else when (classifyRestFailure(error.code)) {
             RestFailureClass.Offline -> SendOutcome.Offline
@@ -966,7 +970,10 @@ open class OfflineFirstRestRepository<T : Any>(
     /** Com a conta conferida, fila sem dono declarado não tem em nome de quem sair (2.404.0). */
     private fun filaSemDono(titular: String): Boolean = api.queueLacksOwner(titular)
 
-    private fun contaMudou() = DomainResult.Error(ACCOUNT_CHANGED_CODE, ACCOUNT_CHANGED_MESSAGE)
+    private suspend fun contaMudou() = DomainResult.Error(ACCOUNT_CHANGED_CODE, textos().sessionExpired)
+
+    @OptIn(KmpLibCoreInternalApi::class)
+    private suspend fun textos(): DomainApiTexts = api.textsForScreen()
 
     companion object {
         private const val TAG = "OfflineFirstRest"
@@ -993,6 +1000,8 @@ open class OfflineFirstRestRepository<T : Any>(
          * escrito — o dado lido pertence a quem saiu, e gravá-lo agora o colocaria na conta errada.
          */
         const val ACCOUNT_CHANGED_CODE: Int = DomainResult.ACCOUNT_CHANGED_CODE
+
+        /** Só para log. O erro que chega à tela leva `DomainApiTexts.sessionExpired`, no idioma dela (2.404.0). */
         const val ACCOUNT_CHANGED_MESSAGE: String = "A conta mudou durante a sincronização."
     }
 }

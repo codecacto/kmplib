@@ -7,11 +7,12 @@
 
 ## 2.404.0 — fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
 
-> O `VERSION_NAME` sobe na publicação. Falta a conferência de segurança (auth, exclusão de conta, dono da fila).
+> O `VERSION_NAME` sobe na publicação. Conferência de segurança: conforme na 2ª rodada (22/12).
 >
 > **Provado** (no servidor, 22/12): 3.653 testes de unidade em core, auth, firebase, platform, sync, ui, familia, ads e backup, 0
 > falhas e 15 pulados (de tela, já pulados antes); os 12 módulos tocados e o umbrella compilam em Android e `iosArm64`, e
-> os testes dos 12 compilam para iPhone. **Não provado:** aparelho, link do framework e troca de conta num app de verdade
+> os testes dos 12 compilam para iPhone. Depois dos ajustes da 2ª conferência, só auth, sync e platform rodaram de novo
+> (1.460 testes, 0 falhas), com core, auth, sync e platform compilando em Android e `iosArm64`. **Não provado:** aparelho, link do framework e troca de conta num app de verdade
 > (`docs/mutirao-kit-pendente.md`).
 
 Aditivo: parâmetro novo tem padrão e entra no fim.
@@ -38,13 +39,18 @@ Aditivo: parâmetro novo tem padrão e entra no fim.
   volta `ACCOUNT_CHANGED_CODE`, e em `LocalFirst` a edição fica na fila de quem a fez. `delete` devolve esse erro, e não
   sucesso, se a conta mudou antes de a exclusão ficar registrada no aparelho, inclusive no 404. Foto guardada, descartada
   ou reenviada durante a troca não cai na fila da outra conta (`Rejected`, com `StorageFailed`).
+  - `update` que esperava a vez não recria registro que saiu do aparelho nessa espera: volta erro, e não sucesso.
+  - A mensagem de conta trocada (`ACCOUNT_CHANGED_CODE` e o `Rejected` da foto) sai no idioma da tela: é a `sessionExpired`
+    dos `DomainApiTexts`. `ACCOUNT_CHANGED_MESSAGE` fica só para log; quem compara a frase passa a usar `isAccountChanged`.
   - Resposta que chega depois da troca de conta não é mais gravada no espelho de quem entrou (criar, editar, excluir).
 - **sync/rest, limite de requisições (429):** a fila de fotos seguia para a próxima e cada uma perdia uma das 8
   tentativas; um lote grande desistia sozinho. No 429 a fila (fotos **e** registros) para sem contar tentativa, espera o
   `Retry-After` (de 5 s a 15 min; sem o cabeçalho, 1 min dobrando) e volta sozinha com o `RestCrudSyncEngine` iniciado
   por `start()`. O 5xx continua contando como antes. A espera é **uma por servidor e conta**, para fotos, registros e o
   download da lista: enquanto dura, `create`/`update`/`delete` guardam na fila sem ir à rede, nos dois modos, e
-  `refresh()` devolve `false` sem sair (o motor mostra "Sincronização parcial"). `getById` e `refreshPage` saem. **Participante do app que embrulha o repositório** (Todos a Bordo,
+  `refresh()` devolve `false` sem sair (o motor mostra "Sincronização parcial"). `getById` e `refreshPage` saem. A espera é
+  medida em relógio que não muda com a hora do aparelho, e a fila volta também quando o aparelho dormiu ou um pedido da
+  tela encerrou a espera antes. **Participante do app que embrulha o repositório** (Todos a Bordo,
   MinhaAgenda…) repassa a espera, ou a volta sozinha não acontece: `override val rateLimitPause get() = rest.rateLimitPause`.
 - **sync/rest, foto fantasma:** foto descartada durante o envio que voltava 429/5xx reaparecia como enviada. Quem saiu do
   espelho não volta (fotos e registros). `RestEntityMirror.patchIfPresent`.
@@ -77,7 +83,9 @@ Aditivo: parâmetro novo tem padrão e entra no fim.
   - `fieldErrors` do cadastro e do perfil também saem traduzidos.
 - **auth, exclusão de conta:** mesma regra em `AccountDeletionRequestException`, `DataResetException` e
   `SensitiveCodeException`. Se sair da sessão falhar depois de a conta ser excluída, a limpeza do aparelho roda mesmo
-  assim (antes a exceção escapava e os dados ficavam). No **503** a tela mostra o motivo só de código conhecido (`EMAIL_SEND_FAILED`) ou traduzido
+  assim (antes a exceção escapava e os dados ficavam). Fechar a tela, ou ela sumir porque a sessão caiu, também não
+  interrompe mais: aceita a exclusão pelo servidor, sair e limpar o aparelho vão até o fim, com carência ou sem.
+  No **503** a tela mostra o motivo só de código conhecido (`EMAIL_SEND_FAILED`) ou traduzido
   pelo app, nunca a frase crua do servidor; o resto dos 5xx continua genérico. 503 não garante que nada mudou: o código de
   e-mail pedido antes deixa de valer. `AccountDeletionGateError.serverCode` e `AccountPendingDeletionTexts.codeMessage` para o app
   traduzir os códigos dele. `hasServerMessage` passa a ser `true` também quando a frase é a tradução do código.
@@ -88,6 +96,10 @@ Aditivo: parâmetro novo tem padrão e entra no fim.
   botões do sistema ficam como estão; `scheduleRegistryState()` responde `LOCKED` (novo valor do enum).
   - Cancelar ou alterar sem conseguir gravar (disco cheio, trancado) não é desfeito pelo `refreshScheduledNotifications`:
     a mudança fica pendente até gravar, e no `NSUserDefaults` só vão os ids.
+  - Enquanto houver lembrete que não pôde ser gravado, `scheduleRegistryState()` responde `NOT_SAVED` (novo valor do enum),
+    também depois de reabrir o app, e os botões dele ficam. O app agenda de novo com os mesmos ids; o estado sai quando
+    grava, cancela ou `acknowledgeUnreadableRegistry()`. **Atenção:** `when` exaustivo sobre `ScheduleRegistryState` precisa
+    dos ramos `LOCKED` e `NOT_SAVED`.
   - **Atenção:** `AppPreferences.clear()` não apaga mais os lembretes no iOS. "Apagar meus dados" tem de chamar
     `cancelAllNotifications()`.
   **Consequência:** iPhone restaurado de uma cópia volta sem os lembretes da lib; o app os refaz a partir dos dados dele.

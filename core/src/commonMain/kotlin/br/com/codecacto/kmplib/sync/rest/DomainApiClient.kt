@@ -168,6 +168,10 @@ class DomainApiClient(
         )
     }
 
+    /** [currentTexts] para os outros módulos da lib: a recusa que nem chegou a este cliente sai no mesmo idioma. */
+    @KmpLibCoreInternalApi
+    suspend fun textsForScreen(): DomainApiTexts = currentTexts()
+
     /** Os textos da vez: o do provedor (idioma da tela) ou os fixos. Provedor que falha cai nos fixos. */
     private suspend fun currentTexts(): DomainApiTexts =
         textsProvider?.let { provedor ->
