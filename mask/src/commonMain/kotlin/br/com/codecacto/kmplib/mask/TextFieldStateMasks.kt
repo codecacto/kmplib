@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.mask
 
+import br.com.codecacto.kmplib.validation.InternationalPhone
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldBuffer
@@ -89,9 +90,8 @@ object CepOutputTransformation : OutputTransformation {
 
 /**
  * Telefone internacional no estado (2.359.0): `+` só no começo e algarismos, até 15 (E.164) — a mesma
- * regra do [filterInternationalPhoneInput]. Colar "+351 912 345 678" guarda "+351912345678". Sem par de
- * exibição de propósito: fora do Brasil o formato é livre (o número é mostrado como digitado, só com
- * algarismos). Para decidir entre este e o [PhoneInputTransformation], [PhoneInputFormat.forRegion].
+ * regra do [filterInternationalPhoneInput]. Colar "+351 912 345 678" guarda "+351912345678". Par de
+ * exibição: [InternationalPhoneOutputTransformation]. Para decidir entre este e o [PhoneInputTransformation], [PhoneInputFormat.forRegion].
  */
 object InternationalPhoneInputTransformation : InputTransformation {
     override fun TextFieldBuffer.transformInput() {
@@ -102,6 +102,28 @@ object InternationalPhoneInputTransformation : InputTransformation {
             placeCursorAtEnd()
         }
     }
+}
+
+/**
+ * Exibição do telefone internacional enquanto se digita (`+351 912 345 678`, `+1 415-555-0100`), pelo
+ * plano do DDI — a mesma regra do [InternationalPhoneVisualTransformation]. Só insere separador; o
+ * estado guarda `+` e algarismos ([InternationalPhoneInputTransformation]).
+ *
+ * @param defaultRegion região de quem digita sem `+` (ISO 3166-1); `null` = agrupamento genérico.
+ */
+class InternationalPhoneOutputTransformation(private val defaultRegion: String?) : OutputTransformation {
+    override fun TextFieldBuffer.transformOutput() {
+        var at = 0
+        InternationalPhone.formatAsYouType(asCharSequence().toString(), defaultRegion).forEach { ch ->
+            if (at >= length || charAt(at) != ch) insert(at, ch.toString())
+            at++
+        }
+    }
+
+    override fun equals(other: Any?): Boolean =
+        other is InternationalPhoneOutputTransformation && other.defaultRegion == defaultRegion
+
+    override fun hashCode(): Int = defaultRegion.hashCode()
 }
 
 /**

@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.mask
 
+import br.com.codecacto.kmplib.validation.InternationalPhone
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
@@ -112,6 +113,15 @@ class TextFieldStateMasksTest {
     @Test
     fun phoneOutput_comNaoAlgarismo_naoMexe() {
         assertEquals("abc", exibir("abc", PhoneBrOutputTransformation))
+    }
+
+    @Test
+    fun internationalOutput_igualAMascaraVisual_eNaoPerdeAlgarismo() {
+        listOf("", "+", "+3", "+351", "+351912", "+351912345678", "+14155550100", "4155550100", "+5565999998888").forEach { raw ->
+            val visto = exibir(raw, InternationalPhoneOutputTransformation("US"))
+            assertEquals(InternationalPhone.formatAsYouType(raw, "US"), visto, "entrada $raw")
+            assertEquals(raw, visto.filter { it.isDigit() || it == '+' })
+        }
     }
 
     // --- CEP ---
