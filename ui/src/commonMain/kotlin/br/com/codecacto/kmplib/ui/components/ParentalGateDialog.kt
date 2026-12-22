@@ -1,3 +1,5 @@
+@file:OptIn(br.com.codecacto.kmplib.platform.KmpLibPlatformInternalApi::class)
+
 package br.com.codecacto.kmplib.ui.components
 
 import androidx.compose.foundation.background
@@ -26,9 +28,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -61,9 +65,12 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_parental_gate_number_8
 import br.com.codecacto.kmplib.generated.resources.kmplib_parental_gate_number_9
 import br.com.codecacto.kmplib.generated.resources.kmplib_parental_gate_progress
 import br.com.codecacto.kmplib.generated.resources.kmplib_parental_gate_title
+import br.com.codecacto.kmplib.generated.resources.kmplib_parental_gate_wait
+import br.com.codecacto.kmplib.generated.resources.kmplib_parental_gate_wait_remaining
 import br.com.codecacto.kmplib.platform.audience.ParentalGate
 import br.com.codecacto.kmplib.platform.automation.DialogTestTags
 import br.com.codecacto.kmplib.ui.locale.kmpStringResource
+import kotlinx.coroutines.delay
 import kotlin.random.Random
 
 /** Ids do portão de pais para a automação (Maestro). Desde 2.259.0. */
@@ -73,6 +80,9 @@ object ParentalGateTestTags {
 
     /** O desafio por extenso ("sete, dois, nove"). */
     const val DESAFIO: String = "portao-pais-desafio"
+
+    /** Quanto falta da espera depois de 3 erros (só aparece durante ela). */
+    const val ESPERA: String = "portao-pais-espera"
 
     /** Cancelar — fecha o portão sem sair do app. */
     const val BTN_CANCELAR: String = "portao-pais-btn-cancelar"
@@ -169,6 +179,9 @@ fun rememberParentalGateTexts(): ParentalGateTexts {
  * no app); acertar a sequência inteira devolve `onResult(true)`. Cancelar, voltar ou tocar fora =
  * `false`. Nada é coletado nem guardado.
  *
+ * Três erros ligam uma espera de 30 s ([ParentalGate.lockRemainingMs], 2.403.0): o diálogo abre dizendo
+ * quanto falta, com o teclado desligado, e libera sozinho. Vale também entre um diálogo e outro.
+ *
  * **Quase nunca se chama direto**: em app infantil (`KmpLibAudience.configure(AppAudience.KIDS)`),
  * o [ParentalGateHost] — que o `AppTheme` já instala — mostra este diálogo sempre que uma saída da
  * lib (ou um `ParentalGate.guard { }` do app) pede passagem. Use direto só para desenhar o portão
@@ -185,13 +198,32 @@ fun ParentalGateDialog(
     var entered by remember(challenge) { mutableStateOf(emptyList<Int>()) }
     var finished by remember(challenge) { mutableStateOf(false) }
 
+    var waitMs by remember { mutableLongStateOf(ParentalGate.lockRemainingMs) }
+    val openedWaiting = remember { waitMs > 0L }
+    LaunchedEffect(Unit) {
+        while (waitMs > 0L) {
+            // Até a virada do próximo segundo mostrado.
+            delay((waitMs - 1) % 1_000L + 1)
+            waitMs = ParentalGate.lockRemainingMs
+        }
+    }
+    val waiting = waitMs > 0L
+
     fun tap(digit: Int) {
-        if (finished) return
+        if (finished || ParentalGate.lockRemainingMs > 0L) return
         val next = entered + digit
         entered = next
         when (challenge.check(next)) {
-            ParentalGateCheck.PASSED -> { finished = true; onResult(true) }
-            ParentalGateCheck.FAILED -> { finished = true; onResult(false) }
+            ParentalGateCheck.PASSED -> {
+                finished = true
+                ParentalGate.clearWrongAnswers()
+                onResult(true)
+            }
+            ParentalGateCheck.FAILED -> {
+                finished = true
+                ParentalGate.registerWrongAnswer()
+                onResult(false)
+            }
             ParentalGateCheck.INCOMPLETE -> Unit
         }
     }
@@ -232,29 +264,51 @@ fun ParentalGateDialog(
                         .semantics { heading() },
                 )
                 Text(
-                    text = texts.instruction,
+                    text = if (waiting) kmpStringResource(Res.string.kmplib_parental_gate_wait) else texts.instruction,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
-                    modifier = Modifier.testTag(DialogTestTags.MENSAGEM),
+                    modifier = Modifier
+                        .testTag(DialogTestTags.MENSAGEM)
+                        // Quem abriu durante a espera ouve quando ela termina. A contagem não é anunciada.
+                        .then(
+                            if (openedWaiting) {
+                                Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                            } else {
+                                Modifier
+                            },
+                        ),
                 )
-                Text(
-                    text = texts.spell(challenge),
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.Bold,
-                    textAlign = TextAlign.Center,
-                    modifier = Modifier.testTag(ParentalGateTestTags.DESAFIO),
-                )
-                ProgressDots(
-                    entered = entered.size,
-                    total = challenge.digits.size,
-                    description = kmpStringResource(
-                        Res.string.kmplib_parental_gate_progress,
-                        entered.size,
-                        challenge.digits.size,
-                    ),
-                )
-                Keypad(onDigit = ::tap)
+                if (waiting) {
+                    Text(
+                        text = kmpStringResource(
+                            Res.string.kmplib_parental_gate_wait_remaining,
+                            ((waitMs + 999L) / 1_000L).toInt(),
+                        ),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag(ParentalGateTestTags.ESPERA),
+                    )
+                } else {
+                    Text(
+                        text = texts.spell(challenge),
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.testTag(ParentalGateTestTags.DESAFIO),
+                    )
+                    ProgressDots(
+                        entered = entered.size,
+                        total = challenge.digits.size,
+                        description = kmpStringResource(
+                            Res.string.kmplib_parental_gate_progress,
+                            entered.size,
+                            challenge.digits.size,
+                        ),
+                    )
+                }
+                Keypad(enabled = !waiting, onDigit = ::tap)
                 TextButton(
                     onClick = { if (!finished) { finished = true; onResult(false) } },
                     modifier = Modifier.testTag(ParentalGateTestTags.BTN_CANCELAR),
@@ -293,7 +347,7 @@ private fun ProgressDots(entered: Int, total: Int, description: String) {
 private val KEYPAD_ROWS = listOf(listOf(1, 2, 3), listOf(4, 5, 6), listOf(7, 8, 9), listOf(0))
 
 @Composable
-private fun Keypad(onDigit: (Int) -> Unit) {
+private fun Keypad(enabled: Boolean, onDigit: (Int) -> Unit) {
     Column(
         verticalArrangement = Arrangement.spacedBy(8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -303,6 +357,7 @@ private fun Keypad(onDigit: (Int) -> Unit) {
                 row.forEach { digit ->
                     FilledTonalButton(
                         onClick = { onDigit(digit) },
+                        enabled = enabled,
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier
                             .sizeIn(minWidth = 64.dp, minHeight = 56.dp)

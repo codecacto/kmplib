@@ -307,6 +307,8 @@
     <string name="kmplib_parental_gate_instruction">Esta parte é para adultos. Para continuar, toque nos números nesta ordem:</string>
     <string name="kmplib_parental_gate_cancel">Cancelar</string>
     <string name="kmplib_parental_gate_progress">%1$d de %2$d números tocados</string>
+    <string name="kmplib_parental_gate_wait">Foram muitos erros. Espere um pouco para tentar de novo.</string>
+    <string name="kmplib_parental_gate_wait_remaining">Tente de novo em %1$d s</string>
     <string name="kmplib_parental_gate_number_0">zero</string>
     <string name="kmplib_parental_gate_number_1">um</string>
     <string name="kmplib_parental_gate_number_2">dois</string>

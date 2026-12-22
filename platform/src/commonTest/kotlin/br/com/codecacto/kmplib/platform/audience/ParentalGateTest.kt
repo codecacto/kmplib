@@ -70,6 +70,59 @@ class ParentalGateTest {
     }
 
     @Test
+    fun tresErrosLigamEsperaQueSobreviveAFecharEAbrir() {
+        kids()
+        var now = 1_000L
+        ParentalGate.clock = MonotonicTimeSource { now * 1_000_000L }
+        var passou: Boolean? = null
+        fun abrir(): ParentalGateRequest {
+            ParentalGate.request { passou = it }
+            return assertNotNull(ParentalGate.pending.value)
+        }
+        fun errar() {
+            val pedido = abrir()
+            ParentalGate.registerWrongAnswer()
+            ParentalGate.resolve(pedido, passed = false)
+        }
+
+        errar()
+        errar()
+        assertEquals(0L, ParentalGate.lockRemainingMs)
+        errar()
+        assertEquals(ParentalGate.LOCKOUT_MS, ParentalGate.lockRemainingMs)
+
+        // Fechar, tirar o host da tela e abrir de novo não encurta; errar de novo não estende.
+        now += 10_000L
+        ParentalGate.detachHost(host)
+        ParentalGate.attachHost(host)
+        ParentalGate.registerWrongAnswer()
+        assertEquals(20_000L, ParentalGate.lockRemainingMs)
+        ParentalGate.resolve(abrir(), passed = true)
+        assertEquals(false, passou)
+
+        now += 20_000L
+        assertEquals(0L, ParentalGate.lockRemainingMs)
+        ParentalGate.resolve(abrir(), passed = true)
+        assertEquals(true, passou)
+    }
+
+    @Test
+    fun cancelarNaoContaComoErroEAcertarRecomecaAContagem() {
+        kids()
+        repeat(5) {
+            ParentalGate.request { }
+            ParentalGate.resolve(assertNotNull(ParentalGate.pending.value), passed = false)
+        }
+        assertEquals(0L, ParentalGate.lockRemainingMs)
+
+        repeat(2) { ParentalGate.registerWrongAnswer() }
+        ParentalGate.request { }
+        ParentalGate.resolve(assertNotNull(ParentalGate.pending.value), passed = true)
+        repeat(2) { ParentalGate.registerWrongAnswer() }
+        assertEquals(0L, ParentalGate.lockRemainingMs)
+    }
+
+    @Test
     fun publicoGeralNaoTemPortaoEExecutaNaHora() {
         var ran = 0
         ParentalGate.guard { ran++ }

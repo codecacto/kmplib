@@ -47,6 +47,9 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   mantém a contagem e a fila offline e passa a ser o dia corrente (antes, qualquer data diferente devolvia a cota). App
   que entregava datas fictícias a partir de 1970 para obter esse efeito não precisa mais do contorno; ao trocar para a
   data real, ela avança e a contagem zera uma vez.
+- **portão de pais:** três respostas erradas ligam uma espera de 30 s, com o tempo restante na tela e o teclado
+  desligado; fechar e abrir o portão não a encurta, e cancelar não conta como erro. Portão desenhado pelo app chama
+  `ParentalGate.registerWrongAnswer()` e lê `lockRemainingMs`. Flow de teste que erra 3 vezes seguidas passa a esperar.
 - **platform, dados apagados:** cancelar tudo com o registro ilegível usa os ids guardados à parte e, se não souber
   quais são, mantém o aviso; `cleanUpSharedFiles` implementado no Desktop e "incompleto" por padrão.
 - **core:** `AppPreferences.removeConfirmed(key)` e `clearConfirmed()` devolvem se a remoção foi gravada; o padrão da interface é `false`.

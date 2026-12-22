@@ -4,6 +4,7 @@ import br.com.codecacto.kmplib.core.time.MonotonicClock
 import br.com.codecacto.kmplib.core.time.MonotonicTimeSource
 import br.com.codecacto.kmplib.core.time.millisSince
 import br.com.codecacto.kmplib.core.util.AppLogger
+import br.com.codecacto.kmplib.platform.KmpLibPlatformInternalApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -36,7 +37,9 @@ class ParentalGateRequest internal constructor(
  *   que tocou);
  * - um segundo pedido enquanto o primeiro está aberto é **negado** (a criança martelando o banner
  *   não empilha portões);
- * - **sem host registrado o pedido é NEGADO** — fecha em segurança e avisa no log.
+ * - **sem host registrado o pedido é NEGADO** — fecha em segurança e avisa no log;
+ * - [MAX_WRONG_ANSWERS] respostas erradas ligam uma espera de [LOCKOUT_MS] (2.403.0), que continua
+ *   contando com o portão fechado: fechar e abrir de novo não a encurta. Cancelar não conta como erro.
  *
  * A lib já passa por aqui em todas as saídas dela (ver [KmpLibAudience]). Saída PRÓPRIA do app
  * (um botão que abre o navegador por outro caminho, uma tela "Para os pais"):
@@ -59,12 +62,55 @@ object ParentalGate {
     /** Por quanto tempo [awaitPassOrRecent] aceita a última passagem. */
     const val RECENT_PASS_MS: Long = 120_000L
 
+    /** Quantas respostas erradas ligam a espera (2.403.0). */
+    const val MAX_WRONG_ANSWERS: Int = 3
+
+    /** Quanto dura a espera depois de [MAX_WRONG_ANSWERS] erros (2.403.0). */
+    const val LOCKOUT_MS: Long = 30_000L
+
     /** Relógio que não anda para trás com o ajuste da hora. Trocado só em teste. */
     internal var clock: MonotonicTimeSource = MonotonicClock
 
     /** Quando o adulto passou pela última vez, só em memória. */
     @Volatile
     private var lastPassAt: Long? = null
+
+    /** Erros desde a última passagem ou espera, só em memória. */
+    @Volatile
+    private var wrongAnswers = 0
+
+    /** Quando a espera começou, ou `null` sem espera. */
+    @Volatile
+    private var lockedAt: Long? = null
+
+    /** Quanto falta da espera por erros seguidos, em ms; `0` = pode responder (2.403.0). */
+    val lockRemainingMs: Long
+        get() {
+            val since = lockedAt ?: return 0L
+            val elapsed = clock.millisSince(since) ?: return 0L
+            return (LOCKOUT_MS - elapsed).coerceAtLeast(0L)
+        }
+
+    /**
+     * Conta uma resposta ERRADA (2.403.0); a de número [MAX_WRONG_ANSWERS] liga a espera. O
+     * `ParentalGateDialog` já chama; só um portão desenhado pelo app precisa chamar, antes de [resolve].
+     * Erro durante a espera não a estende.
+     */
+    fun registerWrongAnswer() {
+        if (lockRemainingMs > 0L) return
+        lockedAt = null
+        wrongAnswers += 1
+        if (wrongAnswers >= MAX_WRONG_ANSWERS) {
+            wrongAnswers = 0
+            lockedAt = clock.elapsedMillis()
+        }
+    }
+
+    /** O adulto acertou: a contagem recomeça. Quem usa [resolve] não precisa chamar. */
+    @KmpLibPlatformInternalApi
+    fun clearWrongAnswers() {
+        wrongAnswers = 0
+    }
 
     /** O portão está ligado (app infantil)? */
     val isRequired: Boolean
@@ -146,11 +192,18 @@ object ParentalGate {
         return awaitPass()
     }
 
-    /** Resposta do host: [passed] = o adulto acertou o desafio. Ignora pedido que não é o aberto. */
+    /**
+     * Resposta do host: [passed] = o adulto acertou o desafio. Ignora pedido que não é o aberto; durante
+     * a espera por erros ([lockRemainingMs]) nenhuma resposta passa.
+     */
     fun resolve(request: ParentalGateRequest, passed: Boolean) {
         if (_pending.compareAndSet(request, null)) {
-            if (passed) lastPassAt = clock.elapsedMillis()
-            request.onResult(passed)
+            val accepted = passed && lockRemainingMs == 0L
+            if (accepted) {
+                lastPassAt = clock.elapsedMillis()
+                wrongAnswers = 0
+            }
+            request.onResult(accepted)
         }
     }
 
@@ -180,6 +233,8 @@ object ParentalGate {
         _hosts.value = emptyList()
         primaryHostFlow.value = null
         lastPassAt = null
+        wrongAnswers = 0
+        lockedAt = null
         clock = MonotonicClock
     }
 }

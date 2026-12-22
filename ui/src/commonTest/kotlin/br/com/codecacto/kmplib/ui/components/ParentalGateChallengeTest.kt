@@ -70,6 +70,7 @@ class ParentalGateChallengeTest {
     fun idsDoPortaoSaoEstaveis() {
         assertEquals("portao-pais", ParentalGateTestTags.CONTAINER)
         assertEquals("portao-pais-desafio", ParentalGateTestTags.DESAFIO)
+        assertEquals("portao-pais-espera", ParentalGateTestTags.ESPERA)
         assertEquals("portao-pais-btn-cancelar", ParentalGateTestTags.BTN_CANCELAR)
         assertEquals("portao-pais-digito-0", ParentalGateTestTags.digito(0))
         assertEquals("portao-pais-digito-7", ParentalGateTestTags.digito(7))

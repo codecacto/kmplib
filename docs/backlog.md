@@ -5900,3 +5900,7 @@ e põe frase própria no lugar do "limite atingido". Proposta (aditiva): no ramo
 - [x] `MonetizationManager.enableCentralAccess` (premium = loja OU central; isento/contrato/cortesia/vitalício).
 - [ ] Paywall (`PaywallViewModel`/`PaywallScreen`) ainda não diz "acesso liberado" para quem é isento sem loja —
   mostra os planos. Proposta: estado `grantedByCentral` no `PaywallState` com cartão "Seu acesso está liberado".
+
+## GAP-KM-PORTAO-DESAFIO: o desafio do portão de pais já é resolvido por quem sabe ler (22/dez/2026)
+- [ ] (P2) Criança de 6 a 8 anos lê "sete, dois, nove" e passa. A espera de 30 s após 3 erros (2.403.0) só freia a
+  tentativa ao acaso. Estudar outro desafio conforme a faixa etária do app; o tipo de desafio não mudou nesta versão.

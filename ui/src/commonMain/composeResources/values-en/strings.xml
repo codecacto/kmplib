@@ -297,6 +297,8 @@
     <string name="kmplib_parental_gate_instruction">This part is for adults. To continue, tap the numbers in this order:</string>
     <string name="kmplib_parental_gate_cancel">Cancel</string>
     <string name="kmplib_parental_gate_progress">%1$d of %2$d numbers tapped</string>
+    <string name="kmplib_parental_gate_wait">Too many wrong answers. Wait a moment to try again.</string>
+    <string name="kmplib_parental_gate_wait_remaining">Try again in %1$d s</string>
     <string name="kmplib_parental_gate_number_0">zero</string>
     <string name="kmplib_parental_gate_number_1">one</string>
     <string name="kmplib_parental_gate_number_2">two</string>
