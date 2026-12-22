@@ -686,12 +686,16 @@ class OwnAuthApi internal constructor(
     /**
      * Falha genérica do servidor. Em **5xx** a mensagem do corpo é descartada (2.218.0): numa falha
      * interna ela é o que o servidor deixou escapar — exceção, SQL, nome de tabela, trecho de stack —,
-     * e ia parar na tela. Só 4xx (validação, regra) traz texto escrito para a pessoa ler. A exceção é o
-     * 503 com código próprio (2.404.0, [isExplained503]): "o e-mail não saiu", e nada foi gravado.
+     * e ia parar na tela. Só 4xx (validação, regra) traz texto escrito para a pessoa ler. No **503** (2.404.0)
+     * vale o código conhecido, traduzido pela lib ou pelo app — nunca a frase crua. A frase diz o que falhou, não
+     * que nada mudou no servidor.
      */
     private suspend fun serverFailure(texts: OwnAuthTexts, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException.Server {
-        val explicado = status < 500 || isExplained503(status, envelope?.code)
-        val frase = if (explicado) codeText(texts, envelope?.code) ?: phraseOf(envelope) else null
+        val frase = when {
+            status < 500 -> codeText(texts, envelope?.code) ?: phraseOf(envelope)
+            status == 503 -> codeText(texts, envelope?.code)
+            else -> null
+        }
         return OwnAuthException.Server(frase ?: texts.server(status), status, envelope?.code)
     }
 

@@ -23,16 +23,23 @@ Aditivo: parâmetro novo tem padrão e entra no fim.
   recusa sem código próprio (mínimo da senha, link vencido, e-mail inválido, nome) é traduzido pela frase.
   - Código do seu backend: `OwnAuthConfig(codeMessage = { codigo -> frase ou null })`, lido a cada erro. Vence a da lib.
   - O 409 do cadastro continua `EmailAlreadyInUse`, agora com `isEmailConflict`: `CADASTRO_INDISPONIVEL`,
-    `USERNAME_TAKEN` e `SIGNUP_RACE` não são do e-mail. **Mudança:** pelo `IAuthRepository.register` esses três chegam
+    `USERNAME_TAKEN`, `USERNAME_UNAVAILABLE` e `SIGNUP_RACE` não são do e-mail. **Mudança:** pelo
+    `IAuthRepository.register` esses quatro chegam
     como `AuthException.UnknownError` com a frase certa, e não mais como "e-mail já em uso".
   - `fieldErrors` do cadastro e do perfil também saem traduzidos.
 - **auth, exclusão de conta:** mesma regra em `AccountDeletionRequestException`, `DataResetException` e
-  `SensitiveCodeException`. **503 com código próprio** (`EMAIL_SEND_FAILED`) mostra o motivo; sem código, ou em outro 5xx,
-  continua a frase genérica. `AccountDeletionGateError.serverCode` e `AccountPendingDeletionTexts.codeMessage` para o app
+  `SensitiveCodeException`. No **503** a tela mostra o motivo só de código conhecido (`EMAIL_SEND_FAILED`) ou traduzido
+  pelo app, nunca a frase crua do servidor; o resto dos 5xx continua genérico. 503 não garante que nada mudou: o código de
+  e-mail pedido antes deixa de valer. `AccountDeletionGateError.serverCode` e `AccountPendingDeletionTexts.codeMessage` para o app
   traduzir os códigos dele. `hasServerMessage` passa a ser `true` também quando a frase é a tradução do código.
 - **platform, iOS:** título e hora dos lembretes saem do `NSUserDefaults` e vão para um arquivo fora da cópia de
   segurança. A primeira leitura copia e só depois apaga o antigo; se o arquivo não puder ser gravado, o antigo segue
-  valendo. Arquivo que ainda não abre (aparelho não desbloqueado) não é tratado como vazio nem sobrescrito.
+  valendo. Arquivo que ainda não abre (aparelho não desbloqueado) não é tratado como vazio nem sobrescrito, e a fila e os
+  botões do sistema ficam como estão; `scheduleRegistryState()` responde `LOCKED` (novo valor do enum).
+  - Cancelar ou alterar sem conseguir gravar (disco cheio, trancado) não é desfeito pelo `refreshScheduledNotifications`:
+    a mudança fica pendente até gravar, e no `NSUserDefaults` só vão os ids.
+  - **Atenção:** `AppPreferences.clear()` não apaga mais os lembretes no iOS. "Apagar meus dados" tem de chamar
+    `cancelAllNotifications()`.
   **Consequência:** iPhone restaurado de uma cópia volta sem os lembretes da lib; o app os refaz a partir dos dados dele.
 
 ## 2.403.0 — defeitos do kit achados no mutirão de 51 apps (2026-12-22)

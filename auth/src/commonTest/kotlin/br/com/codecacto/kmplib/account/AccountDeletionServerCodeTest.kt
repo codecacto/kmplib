@@ -6,7 +6,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** 2.404.0 — a recusa da exclusão fala o idioma da tela, e o 503 explicado não vira frase genérica. */
+/** 2.404.0 — a recusa da exclusão fala o idioma da tela, e o 503 de código conhecido não vira frase genérica. */
 class AccountDeletionServerCodeTest {
 
     private fun frase(http: Int, code: String?, servidor: String?, idioma: String = "en") =
@@ -27,24 +27,20 @@ class AccountDeletionServerCodeTest {
     }
 
     @Test
-    fun `503 com codigo diz o que houve e os outros 5xx ficam na frase local`() {
+    fun `503 de codigo conhecido diz o que houve e o resto fica na frase local`() {
         assertEquals("We couldn't send the email right now. Try again in a moment.", frase(503, "EMAIL_SEND_FAILED", "x"))
-        assertEquals("Nada foi gravado.", frase(503, "GATEWAY_FORA", "Nada foi gravado."))
-        assertEquals("local", frase(503, "GATEWAY_FORA", null))
+        assertEquals("local", frase(503, "GATEWAY_FORA", "connection refused"))
         assertEquals("local", frase(503, null, "pool exhausted"))
         assertEquals("local", frase(503, "SERVICE_UNAVAILABLE", "pool exhausted"))
         assertEquals("local", frase(500, "EMAIL_SEND_FAILED", "SQL"))
     }
 
     @Test
-    fun `restaurar com 503 explicado leva a frase e o codigo ao portao`() {
-        val erro = restoreErrorOf(AccountDeletionRequestException(503, "local", "GATEWAY_FORA", "Nada foi gravado."))!!
-        assertEquals("Nada foi gravado.", erro.message)
+    fun `restaurar com 503 leva o codigo ao portao sem a frase crua`() {
+        val erro = restoreErrorOf(AccountDeletionRequestException(503, "local", "GATEWAY_FORA", "connection refused"))!!
+        assertNull(erro.message)
         assertEquals("GATEWAY_FORA", erro.serverCode)
         assertFalse(erro.isOffline)
-
-        val generico = restoreErrorOf(AccountDeletionRequestException(503, "local", null, "pool exhausted"))!!
-        assertNull(generico.message)
     }
 
     @Test
@@ -53,11 +49,11 @@ class AccountDeletionServerCodeTest {
             title = "", remainingDays = { "" }, remainingOneDay = "", remainingNone = "", message = "",
             restore = "", signOut = "", restoreFailed = "padrão", restoreNeedsSignIn = "entre",
         )
-        val doApp = textos.copy(codeMessage = { if (it == "GATEWAY_FORA") "Nothing was saved." else null })
-        val erro = AccountDeletionGateError(message = "Nada foi gravado.", serverCode = "GATEWAY_FORA")
+        val doApp = textos.copy(codeMessage = { if (it == "GATEWAY_FORA") "Payment service is down." else null })
+        val erro = AccountDeletionGateError(message = "do servidor", serverCode = "GATEWAY_FORA")
 
-        assertEquals("Nada foi gravado.", textos.restoreErrorMessage(erro))
-        assertEquals("Nothing was saved.", doApp.restoreErrorMessage(erro))
+        assertEquals("do servidor", textos.restoreErrorMessage(erro))
+        assertEquals("Payment service is down.", doApp.restoreErrorMessage(erro))
         assertEquals("outra", doApp.restoreErrorMessage(AccountDeletionGateError(message = "outra", serverCode = "X")))
         assertEquals("padrão", doApp.restoreErrorMessage(AccountDeletionGateError()))
         assertEquals("entre", doApp.restoreErrorMessage(erro.copy(needsSignIn = true)))
@@ -66,7 +62,7 @@ class AccountDeletionServerCodeTest {
 
     @Test
     fun `zerar dados e pedido do codigo seguem a mesma regra`() {
-        assertEquals("Nada foi gravado.", DataResetException(503, "local", "FORA", "Nada foi gravado.").message)
+        assertEquals("local", DataResetException(503, "local", "FORA", "connection refused").message)
         assertEquals("local", SensitiveCodeException(500, "local", serverCode = "EMAIL_SEND_FAILED", serverMessage = "SQL").message)
         assertTrue(AccountDeletionRequestException(503, "local", "EMAIL_SEND_FAILED").hasServerMessage)
         assertFalse(AccountDeletionRequestException(500, "local", "EMAIL_SEND_FAILED", "SQL").hasServerMessage)

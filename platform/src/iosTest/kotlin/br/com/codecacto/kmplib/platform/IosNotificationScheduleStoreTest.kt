@@ -21,10 +21,13 @@ class IosNotificationScheduleStoreTest {
     private val pasta = NSTemporaryDirectory().trimEnd('/') + "/" + nome
     private val defaults = NSUserDefaults(suiteName = nome)
 
+    private val memory = ScheduleRegistryMemory()
+
     private fun store() = FileNotificationScheduleStore(
         IosScheduleRegistryFile(pasta),
         IosScheduleRegistryPreferences(defaults),
         IosScheduleRegistryLock,
+        memory,
     )
 
     private fun item(id: Int) = ScheduledNotification(
@@ -52,6 +55,20 @@ class IosNotificationScheduleStoreTest {
         val url = NSURL.fileURLWithPath(pasta, isDirectory = true)
         val valores = assertNotNull(url.resourceValuesForKeys(listOf(NSURLIsExcludedFromBackupKey), null))
         assertEquals(true, valores[NSURLIsExcludedFromBackupKey])
+    }
+
+    @Test
+    fun pendencias_ficamSoComOsIds() {
+        val prefs = IosScheduleRegistryPreferences(defaults)
+        prefs.pendingCancelled = setOf(3, 1)
+        prefs.pendingChanged = setOf(2)
+        prefs.pendingDiscard = true
+        val relidas = IosScheduleRegistryPreferences(defaults)
+        assertEquals(setOf(1, 3), relidas.pendingCancelled)
+        assertEquals(setOf(2), relidas.pendingChanged)
+        assertTrue(relidas.pendingDiscard)
+        prefs.pendingCancelled = emptySet()
+        assertNull(defaults.stringForKey(IosScheduleRegistryPreferences.KEY_CANCELLED))
     }
 
     @Test

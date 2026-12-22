@@ -43,6 +43,11 @@ interface AppPreferences {
 
     suspend fun has(key: String): Boolean
     suspend fun remove(key: String)
+
+    /**
+     * Apaga as preferências, e só elas: os lembretes agendados saem com
+     * `NotificationScheduler.cancelAllNotifications()` (no iOS ficavam aqui até a 2.403.0).
+     */
     suspend fun clear()
 
     /**

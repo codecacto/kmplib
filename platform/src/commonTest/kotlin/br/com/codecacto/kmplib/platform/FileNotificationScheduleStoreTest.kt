@@ -11,6 +11,7 @@ class FileNotificationScheduleStoreTest {
     private class FakeFile(var text: String? = null) : ScheduleRegistryFile {
         var full = false
         var locked = false
+        var undeletable = false
         var onWrite: () -> Unit = {}
         override fun read(): ScheduleFileContent = when {
             text == null -> ScheduleFileContent.Missing
@@ -24,6 +25,7 @@ class FileNotificationScheduleStoreTest {
             return true
         }
         override fun delete(): Boolean {
+            if (undeletable) return false
             text = null
             return true
         }
@@ -32,6 +34,9 @@ class FileNotificationScheduleStoreTest {
     private class FakePreferences(
         override var legacyItems: String? = null,
         override var unreadable: Boolean = false,
+        override var pendingCancelled: Set<Int> = emptySet(),
+        override var pendingChanged: Set<Int> = emptySet(),
+        override var pendingDiscard: Boolean = false,
     ) : ScheduleRegistryPreferences
 
     private object SemTrava : ScheduleRegistryLock {
@@ -40,7 +45,31 @@ class FileNotificationScheduleStoreTest {
 
     private val file = FakeFile()
     private val prefs = FakePreferences()
-    private fun store() = FileNotificationScheduleStore(file, prefs, SemTrava)
+    private var memory = ScheduleRegistryMemory()
+    private fun store() = FileNotificationScheduleStore(file, prefs, SemTrava, memory)
+
+    private fun reabrirApp() {
+        memory = ScheduleRegistryMemory()
+    }
+
+    /** O que o iPhone tem agendado, mexido na mesma ordem do `IosNotificationScheduler`. */
+    private val sistema = mutableMapOf<Int, ScheduledNotification>()
+
+    private fun refresh() {
+        val r = store().reconcile(AGORA) ?: return
+        (r.expiredIds + r.deferredIds).forEach { sistema.remove(it) }
+        r.register.forEach { sistema[it.id] = it }
+    }
+
+    private fun agendar(item: ScheduledNotification): Boolean {
+        sistema[item.id] = item
+        return store().save(item)
+    }
+
+    private fun cancelar(id: Int): Boolean {
+        sistema.remove(id)
+        return store().delete(id).also { refresh() }
+    }
 
     private fun item(id: Int, at: Long = id * 1_000L) = ScheduledNotification(
         id = id, title = "Remédio $id", body = "", kind = NotificationScheduleKind.ONE_SHOT, triggerAtMillis = at,
@@ -100,27 +129,182 @@ class FileNotificationScheduleStoreTest {
     }
 
     @Test
-    fun `arquivo trancado nao e vazio e nao e sobrescrito`() {
-        file.text = json(1, 2)
-        file.locked = true
-        val s = store()
-        assertTrue(s.all().isEmpty())
-        assertTrue(s.wasUnreadable)
-        assertNull(s.armedIds())
-        s.put(item(3))
-        s.remove(1)
-        file.locked = false
-        assertEquals(setOf(1, 2), s.ids())
-        assertFalse(s.wasUnreadable)
+    fun `cancelar com disco cheio nao volta no refresh nem ao reabrir`() {
+        assertTrue(agendar(item(1)))
+        assertTrue(agendar(item(2)))
+        file.full = true
+
+        assertFalse(cancelar(1))
+        assertEquals(setOf(2), sistema.keys)
+        assertEquals(setOf(2), store().ids())
+
+        reabrirApp()
+        refresh()
+        assertEquals(setOf(2), sistema.keys)
+        assertEquals(setOf(1), prefs.pendingCancelled, "em disco, só o id")
+
+        file.full = false
+        assertEquals(setOf(2), store().ids())
+        assertTrue(prefs.pendingCancelled.isEmpty())
+        reabrirApp()
+        refresh()
+        assertEquals(setOf(2), sistema.keys)
     }
 
     @Test
-    fun `falha ao gravar por cima mantem o que ja estava guardado`() {
-        file.text = json(1)
+    fun `alterar com disco cheio nao volta ao antigo no refresh nem ao reabrir`() {
+        agendar(item(1))
+        agendar(item(2))
         file.full = true
-        store().put(item(2))
+        val novo = item(1, at = 9_000L)
+
+        assertFalse(agendar(novo))
+        refresh()
+        assertEquals(novo, sistema[1])
+        assertEquals(novo, store().get(1))
+        assertNull(prefs.legacyItems, "título e hora não voltam para a cópia de segurança")
+
+        reabrirApp()
+        refresh()
+        assertEquals(novo, sistema[1], "quem tem a versão certa é o sistema")
+        assertNull(store().get(1))
+        assertEquals(setOf(1), store().onlyInSystem)
+        assertNull(store().armedIds())
+
+        file.full = false
+        refresh()
+        assertEquals(novo, sistema[1])
+        assertEquals(setOf(1), store().onlyInSystem)
+        assertTrue(agendar(novo))
+        assertTrue(store().onlyInSystem.isEmpty())
+        assertEquals(setOf(1, 2), store().ids())
+    }
+
+    @Test
+    fun `cancelar o que so o sistema conhece nao traz a versao antiga`() {
+        agendar(item(1))
+        file.full = true
+        agendar(item(1, at = 9_000L))
+        reabrirApp()
+        assertFalse(cancelar(1))
+        assertTrue(sistema.isEmpty())
+        assertTrue(store().ids().isEmpty())
+        file.full = false
+        refresh()
+        assertTrue(sistema.isEmpty())
+    }
+
+    @Test
+    fun `alteracao pendente entra no arquivo assim que da para gravar`() {
+        agendar(item(1))
+        file.full = true
+        agendar(item(1, at = 9_000L))
+        file.full = false
+        refresh()
+        reabrirApp()
+        assertEquals(item(1, at = 9_000L), store().get(1))
+        assertTrue(prefs.pendingChanged.isEmpty())
+    }
+
+    @Test
+    fun `cancelar e alterar com o arquivo trancado valem depois do desbloqueio`() {
+        listOf(1, 2, 3).forEach { agendar(item(it)) }
+        file.locked = true
+        val novo = item(2, at = 9_000L)
+
+        assertFalse(cancelar(1))
+        assertFalse(agendar(novo))
+        refresh()
+        assertEquals(mapOf(2 to novo, 3 to item(3)), sistema.toMap(), "trancado, o sistema fica como está")
+        assertEquals(listOf(novo), store().all())
+
+        file.locked = false
+        refresh()
+        assertEquals(mapOf(2 to novo, 3 to item(3)), sistema.toMap())
+        assertEquals(setOf(2, 3), store().ids())
+        reabrirApp()
+        assertEquals(novo, store().get(2))
+        assertEquals(setOf(2, 3), store().ids())
+    }
+
+    @Test
+    fun `trancado e fechado antes do desbloqueio nao volta ao antigo`() {
+        listOf(1, 2, 3).forEach { agendar(item(it)) }
+        file.locked = true
+        val novo = item(2, at = 9_000L)
+        cancelar(1)
+        agendar(novo)
+
+        reabrirApp()
+        file.locked = false
+        refresh()
+        assertEquals(mapOf(2 to novo, 3 to item(3)), sistema.toMap())
+    }
+
+    @Test
+    fun `trancado nao e ilegivel nem vazio`() {
+        file.text = json(1, 2)
+        file.locked = true
+        assertTrue(store().isLocked)
+        assertFalse(store().wasUnreadable)
+        assertNull(store().armedIds())
+        assertNull(store().reconcile(AGORA))
+
+        file.locked = false
+        assertFalse(store().isLocked)
+        assertEquals(setOf(1, 2), store().ids())
+    }
+
+    @Test
+    fun `a ultima ordem para o mesmo lembrete e a que vale`() {
+        agendar(item(1))
+        file.full = true
+        cancelar(1)
+        agendar(item(1, at = 9_000L))
         assertEquals(setOf(1), store().ids())
-        assertNull(prefs.legacyItems)
+        cancelar(1)
+        assertTrue(store().ids().isEmpty())
+        reabrirApp()
+        assertTrue(store().ids().isEmpty())
+    }
+
+    @Test
+    fun `cancelar tudo sem poder apagar nao traz nada de volta`() {
+        listOf(1, 2).forEach { agendar(item(it)) }
+        file.full = true
+        file.undeletable = true
+        sistema.clear()
+        store().clear()
+        reabrirApp()
+        refresh()
+        assertTrue(sistema.isEmpty())
+
+        file.full = false
+        assertTrue(store().save(item(3)))
+        reabrirApp()
+        assertEquals(setOf(3), store().ids())
+        assertFalse(prefs.pendingDiscard)
+    }
+
+    @Test
+    fun `cancelar tudo apaga o antigo antes do arquivo`() {
+        file.text = json(1)
+        file.undeletable = true
+        prefs.legacyItems = json(1)
+        var antigo: String? = "não gravou"
+        file.onWrite = { antigo = prefs.legacyItems }
+        store().clear()
+        assertNull(antigo)
+    }
+
+    @Test
+    fun `refresh com disco cheio nao cria pendencia`() {
+        file.text = json(1, 2)
+        file.full = true
+        val r = store().reconcile(1_500L)!!
+        assertEquals(listOf(1), r.expiredIds)
+        assertEquals(listOf(2), r.register.map { it.id })
+        assertTrue(prefs.pendingCancelled.isEmpty() && prefs.pendingChanged.isEmpty())
     }
 
     @Test
@@ -160,5 +344,9 @@ class FileNotificationScheduleStoreTest {
         store().remove(1)
         assertTrue(gravou)
         assertTrue(store().all().isEmpty())
+    }
+
+    private companion object {
+        const val AGORA = 0L
     }
 }

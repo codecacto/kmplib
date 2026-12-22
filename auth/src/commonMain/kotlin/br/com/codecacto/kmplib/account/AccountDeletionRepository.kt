@@ -1,6 +1,5 @@
 package br.com.codecacto.kmplib.account
 
-import br.com.codecacto.kmplib.auth.isExplained503
 import br.com.codecacto.kmplib.auth.ownAuthServerText
 import br.com.codecacto.kmplib.auth.translateServerPhrase
 import br.com.codecacto.kmplib.core.locale.appLanguageTag
@@ -42,8 +41,9 @@ data class AccountDeletionPaths(
  * local ([localMessage], idioma da tela). Traduza os códigos do seu backend pelo [serverCode]
  * (`AccountPendingDeletionTexts.codeMessage` no portão).
  *
- * [httpCode] = `-1` quando não houve resposta (sem conexão). 5xx não mostra a frase do servidor, salvo
- * o 503 com código próprio (2.404.0): nele o servidor diz que nada foi gravado (`EMAIL_SEND_FAILED`).
+ * [httpCode] = `-1` quando não houve resposta (sem conexão). 5xx fica na frase local, salvo
+ * o 503 de código conhecido (2.404.0, `EMAIL_SEND_FAILED`), traduzido, nunca a frase crua. O 503 não garante que
+ * nada mudou: o código de e-mail anterior, por exemplo, deixa de valer.
  *
  * @param message a frase LOCAL (vira [localMessage]); a [message] do objeto é a escolhida para a tela.
  * @property serverCode o código de negócio do envelope (`{"code": …}`), ou `null`.
@@ -68,7 +68,7 @@ class AccountDeletionRequestException(
 
 /**
  * O motivo dado pelo servidor, para a tela; `null` = use a frase local. Vale em recusa 4xx (exceto 401) e
- * no 503 com código próprio. No 429 só o código conhecido conta: a frase crua dele é técnica.
+ * no 503. No 429 e no 503 só o código conhecido conta: a frase crua deles é técnica.
  */
 internal fun accountDeletionServerText(
     httpCode: Int,
@@ -76,10 +76,10 @@ internal fun accountDeletionServerText(
     serverCode: String?,
     languageTag: String = appLanguageTag(),
 ): String? {
-    val explicado = (httpCode in 400..499 && httpCode != 401) || isExplained503(httpCode, serverCode)
+    val explicado = (httpCode in 400..499 && httpCode != 401) || httpCode == 503
     if (!explicado) return null
     ownAuthServerText(serverCode, languageTag)?.let { return it }
-    if (httpCode == 429) return null
+    if (httpCode == 429 || httpCode == 503) return null
     return serverMessage?.trim()?.takeIf { it.isNotEmpty() }?.let { translateServerPhrase(it, languageTag) }
 }
 

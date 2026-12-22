@@ -219,7 +219,7 @@ sealed class OwnAuthException(
                 OwnAuthErrorCodes.USERNAME_TAKEN,
                 OwnAuthErrorCodes.CADASTRO_INDISPONIVEL,
                 OwnAuthErrorCodes.SIGNUP_RACE,
-                "USERNAME_UNAVAILABLE",
+                OwnAuthErrorCodes.USERNAME_UNAVAILABLE,
             )
         }
     }
@@ -331,6 +331,9 @@ object OwnAuthErrorCodes {
     /** E-mail já cadastrado — 409 (2.404.0). */
     const val EMAIL_TAKEN: String = "EMAIL_TAKEN"
 
+    /** Nome de usuário que não pode ser usado — 409 (2.404.0). */
+    const val USERNAME_UNAVAILABLE: String = "USERNAME_UNAVAILABLE"
+
     /** O servidor não conseguiu concluir o cadastro agora; tentar de novo resolve — 409 (2.404.0). */
     const val CADASTRO_INDISPONIVEL: String = "CADASTRO_INDISPONIVEL"
 
@@ -370,7 +373,10 @@ object OwnAuthErrorCodes {
     /** A palavra de confirmação não conferiu — 400 (2.404.0). */
     const val CONFIRMATION_REQUIRED: String = "CONFIRMATION_REQUIRED"
 
-    /** O e-mail não saiu e nada foi gravado — 503 (2.404.0). */
+    /**
+     * O e-mail com o código não saiu — 503 (2.404.0). Não quer dizer que nada mudou: o código pedido antes deixa
+     * de valer. Ofereça pedir outro.
+     */
     const val EMAIL_SEND_FAILED: String = "EMAIL_SEND_FAILED"
 
     /**

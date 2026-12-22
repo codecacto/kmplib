@@ -118,7 +118,7 @@ class IosNotificationScheduler : NotificationScheduler {
     }
 
     private val notificationCenter = UNUserNotificationCenter.currentNotificationCenter()
-    private val store: NotificationScheduleStore = iosNotificationScheduleStore()
+    private val store: FileNotificationScheduleStore = iosNotificationScheduleStore()
 
     init {
         // Adianta a leitura: quando o app perguntar, a resposta desta execução costuma já ter chegado.
@@ -185,10 +185,11 @@ class IosNotificationScheduler : NotificationScheduler {
             isCritical = isCritical,
             actions = NotificationActionRules.distinctActions(actions),
         )
-        store.put(item)
+        // Sem gravar (disco cheio, aparelho ainda trancado), só o sistema lembra dele: vai direto, sem janela.
+        val saved = store.save(item)
         syncCategories()
 
-        if (fitsInWindow(item)) {
+        if (!saved || fitsInWindow(item)) {
             submit(item)
         } else {
             AppLogger.d(TAG, "Notificação id=$id além do teto de pendentes do iOS — fica na fila da lib")
@@ -327,7 +328,11 @@ class IosNotificationScheduler : NotificationScheduler {
 
     override fun scheduleRegistryState(): ScheduleRegistryState {
         store.all() // a leitura é que descobre o registro ilegível
-        return if (store.wasUnreadable) ScheduleRegistryState.UNREADABLE else ScheduleRegistryState.OK
+        return when {
+            store.wasUnreadable -> ScheduleRegistryState.UNREADABLE
+            store.isLocked -> ScheduleRegistryState.LOCKED
+            else -> ScheduleRegistryState.OK
+        }
     }
 
     override fun acknowledgeUnreadableRegistry() {
@@ -363,48 +368,34 @@ class IosNotificationScheduler : NotificationScheduler {
      * Chame na abertura do app (é idempotente e barato).
      */
     override fun refreshScheduledNotifications() {
-        val now = nowMillis()
-        val plan = NotificationRescheduling.plan(stored = store.all(), nowMillis = now)
-        plan.expiredIds.forEach { expired ->
-            store.remove(expired)
-            notificationCenter.removePendingNotificationRequestsWithIdentifiers(
-                IosNotificationRequests.all(expired)
-            )
+        val refresh = store.reconcile(nowMillis())
+        if (refresh == null) {
+            AppLogger.w(TAG, "Registro de notificações trancado — a fila do sistema fica como está")
+            return
         }
-        plan.toSchedule.forEach(store::put)
         syncCategories()
-
-        val window = NotificationRescheduling.selectWindow(store.all(), now)
-        window.register.forEach { item -> submit(item) }
-        if (window.deferred.isNotEmpty()) {
-            notificationCenter.removePendingNotificationRequestsWithIdentifiers(
-                window.deferred.flatMap { IosNotificationRequests.all(it.id) }
-            )
-        }
+        removePending(refresh.expiredIds + refresh.deferredIds)
+        refresh.register.forEach { item -> submit(item) }
         AppLogger.d(
             TAG,
-            "Fila do iOS reconciliada: ${window.register.size} registradas, ${window.deferred.size} aguardando"
+            "Fila do iOS reconciliada: ${refresh.register.size} registradas, ${refresh.deferredIds.size} aguardando"
         )
     }
 
-    /**
-     * `true` se [item] cabe na janela de pendentes registrada no sistema. Se o registro não o guardou (disco
-     * cheio, aparelho ainda trancado), só o sistema pode lembrar dele: vai direto.
-     */
-    private fun fitsInWindow(item: ScheduledNotification): Boolean {
-        val stored = store.all()
-        return stored.none { it.id == item.id } ||
-            NotificationRescheduling.selectWindow(stored, nowMillis()).register.any { it.id == item.id }
-    }
+    /** `true` se [item] cabe na janela de pendentes registrada no sistema. */
+    private fun fitsInWindow(item: ScheduledNotification): Boolean =
+        NotificationRescheduling.selectWindow(store.all(), nowMillis())
+            .register
+            .any { it.id == item.id }
 
-    /** Tira do sistema o que passou do teto (ficam guardados no espelho da lib). */
-    private fun pruneDeferred() {
-        val deferred = NotificationRescheduling.selectWindow(store.all(), nowMillis()).deferred
-        if (deferred.isNotEmpty()) {
-            notificationCenter.removePendingNotificationRequestsWithIdentifiers(
-                deferred.flatMap { IosNotificationRequests.all(it.id) }
-            )
-        }
+    /** Tira do sistema o que passou do teto (fica guardado no espelho da lib). */
+    private fun pruneDeferred() = removePending(store.deferredIds(nowMillis()))
+
+    private fun removePending(ids: List<Int>) {
+        if (ids.isEmpty()) return
+        notificationCenter.removePendingNotificationRequestsWithIdentifiers(
+            ids.flatMap { IosNotificationRequests.all(it) }
+        )
     }
 
     /**
@@ -565,24 +556,32 @@ class IosNotificationScheduler : NotificationScheduler {
      *
      * `setNotificationCategories` **substitui** o conjunto inteiro (não acrescenta), então o registro
      * é sempre montado a partir do espelho da lib — registrar só a categoria do agendamento atual
-     * apagaria os botões de todos os outros lembretes já agendados.
+     * apagaria os botões de todos os outros lembretes já agendados. Pelo mesmo motivo, com o registro
+     * trancado nada muda, e havendo lembrete que só o sistema conhece as categorias dele ficam.
      */
     private fun syncCategories(extra: List<NotificationAction> = emptyList()) {
-        val sets = buildList {
-            store.all().forEach { if (it.actions.isNotEmpty()) add(it.actions) }
-            if (extra.isNotEmpty()) add(extra)
-        }
-        if (sets.isEmpty()) {
-            notificationCenter.setNotificationCategories(emptySet<UNNotificationCategory>())
+        if (store.isLocked) return
+        if (store.onlyInSystem.isEmpty()) {
+            notificationCenter.setNotificationCategories(categoriesInUse(extra))
             return
         }
+        notificationCenter.getNotificationCategoriesWithCompletionHandler { registered ->
+            // Lidas de novo aqui: entre o pedido e a resposta pode ter entrado outro lembrete.
+            val inUse = categoriesInUse(extra)
+            val identifiers = inUse.map { it.identifier }.toSet()
+            val others = registered.orEmpty()
+                .filterIsInstance<UNNotificationCategory>()
+                .filter { it.identifier !in identifiers }
+            notificationCenter.setNotificationCategories(inUse + others)
+        }
+    }
 
-        val categories = sets
+    private fun categoriesInUse(extra: List<NotificationAction>): Set<UNNotificationCategory> =
+        (store.all().map { it.actions } + listOf(extra))
+            .filter { it.isNotEmpty() }
             .associateBy { NotificationActionRules.categoryIdentifier(it) }
             .map { (identifier, actions) -> buildCategory(identifier, actions) }
             .toSet()
-        notificationCenter.setNotificationCategories(categories)
-    }
 
     private fun buildCategory(
         identifier: String,

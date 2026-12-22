@@ -7,6 +7,8 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.usePinned
 import platform.Foundation.NSApplicationSupportDirectory
 import platform.Foundation.NSData
+import platform.Foundation.NSDataWritingAtomic
+import platform.Foundation.NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication
 import platform.Foundation.NSFileManager
 import platform.Foundation.NSNumber
 import platform.Foundation.NSRecursiveLock
@@ -35,13 +37,18 @@ import platform.posix.memcpy
  * Com o espelho, a lib registra no sistema só a janela dos próximos disparos
  * ([NotificationRescheduling.IOS_PENDING_LIMIT]) e reabastece a fila quando o app abre.
  *
- * Aparelho restaurado de cópia volta sem lembretes: o app os refaz a partir dos dados dele.
+ * Aparelho restaurado de cópia volta sem lembretes: o app os refaz a partir dos dados dele. E
+ * `AppPreferences.clear()` não os apaga mais: "apagar meus dados" chama `cancelAllNotifications()`.
  */
-internal fun iosNotificationScheduleStore(): NotificationScheduleStore = FileNotificationScheduleStore(
+internal fun iosNotificationScheduleStore(): FileNotificationScheduleStore = FileNotificationScheduleStore(
     file = IosScheduleRegistryFile(),
     preferences = IosScheduleRegistryPreferences(),
     lock = IosScheduleRegistryLock,
+    memory = iosScheduleRegistryMemory,
 )
+
+/** Do processo, como a trava: a pendência de um agendador vale para o próximo. */
+private val iosScheduleRegistryMemory = ScheduleRegistryMemory()
 
 /** Um para o processo: cada `getNotificationScheduler()` cria um registro novo sobre o mesmo arquivo. */
 internal object IosScheduleRegistryLock : ScheduleRegistryLock {
@@ -57,7 +64,7 @@ internal object IosScheduleRegistryLock : ScheduleRegistryLock {
     }
 }
 
-/** As chaves de sempre no `NSUserDefaults`: os lembretes (só para migrar) e a marca de ilegível. */
+/** As chaves no `NSUserDefaults`: os lembretes antigos (só para migrar), as marcas e os ids pendentes. */
 internal class IosScheduleRegistryPreferences(
     private val defaults: NSUserDefaults = NSUserDefaults.standardUserDefaults,
 ) : ScheduleRegistryPreferences {
@@ -70,13 +77,36 @@ internal class IosScheduleRegistryPreferences(
 
     override var unreadable: Boolean
         get() = defaults.boolForKey(KEY_UNREADABLE)
-        set(value) {
-            if (value) defaults.setBool(true, KEY_UNREADABLE) else defaults.removeObjectForKey(KEY_UNREADABLE)
-        }
+        set(value) = setFlag(KEY_UNREADABLE, value)
+
+    override var pendingCancelled: Set<Int>
+        get() = ids(KEY_CANCELLED)
+        set(value) = setIds(KEY_CANCELLED, value)
+
+    override var pendingChanged: Set<Int>
+        get() = ids(KEY_CHANGED)
+        set(value) = setIds(KEY_CHANGED, value)
+
+    override var pendingDiscard: Boolean
+        get() = defaults.boolForKey(KEY_DISCARD)
+        set(value) = setFlag(KEY_DISCARD, value)
+
+    private fun setFlag(key: String, value: Boolean) {
+        if (value) defaults.setBool(true, key) else defaults.removeObjectForKey(key)
+    }
+
+    private fun ids(key: String): Set<Int> = decodeArmedIds(defaults.stringForKey(key)).orEmpty()
+
+    private fun setIds(key: String, value: Set<Int>) {
+        if (value.isEmpty()) defaults.removeObjectForKey(key) else defaults.setObject(encodeArmedIds(value), key)
+    }
 
     internal companion object {
         const val KEY_ITEMS = "kmplib_scheduled_notifications"
         const val KEY_UNREADABLE = "kmplib_scheduled_notifications_unreadable"
+        const val KEY_CANCELLED = "kmplib_scheduled_notifications_cancelled_ids"
+        const val KEY_CHANGED = "kmplib_scheduled_notifications_changed_ids"
+        const val KEY_DISCARD = "kmplib_scheduled_notifications_discard"
     }
 }
 
@@ -84,7 +114,8 @@ internal class IosScheduleRegistryPreferences(
  * `<Application Support>/kmplib-notifications/schedule.json`. A exclusão do backup é marcada no
  * **diretório**: a gravação atômica troca o arquivo, e a marca posta nele se perderia.
  *
- * A proteção é a padrão do iOS para arquivo de app (abre depois do primeiro desbloqueio).
+ * A proteção vai declarada em cada gravação: abre depois do primeiro desbloqueio, mesmo com a tela apagada, e
+ * não depende do padrão que o app escolheu nos entitlements.
  */
 @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 internal class IosScheduleRegistryFile(private val directory: String? = defaultDirectory()) : ScheduleRegistryFile {
@@ -109,8 +140,12 @@ internal class IosScheduleRegistryFile(private val directory: String? = defaultD
         val bytes = text.encodeToByteArray()
         if (bytes.isEmpty()) return false
         val data = bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
-        // `atomically = true` grava num temporário e renomeia: processo morto no meio não trunca o registro.
-        return data.writeToFile(path, atomically = true)
+        // Atômica: grava num temporário e renomeia, então processo morto no meio não trunca o registro.
+        return data.writeToFile(
+            path = path,
+            options = NSDataWritingAtomic or NSDataWritingFileProtectionCompleteUntilFirstUserAuthentication,
+            error = null,
+        )
     }
 
     override fun delete(): Boolean {

@@ -48,16 +48,6 @@ internal fun translateServerPhrase(phrase: String, languageTag: String): String 
         ?.second?.forTag(language) ?: phrase
 }
 
-/** Códigos de 503 que não dizem nada além do status: a frase deles não vai para a tela. */
-private val genericServerCodes: Set<String> = setOf("SERVICE_UNAVAILABLE", "INTERNAL_ERROR", "INTERNAL", "ERROR")
-
-/**
- * `true` quando [code] num **503** é uma recusa escrita para a pessoa (ex.: `EMAIL_SEND_FAILED`: nada foi
- * gravado). Sem código próprio, ou em qualquer outro 5xx, a mensagem pode ser vazamento interno.
- */
-internal fun isExplained503(httpCode: Int, code: String?): Boolean =
-    httpCode == 503 && !code.isNullOrBlank() && code.trim().uppercase() !in genericServerCodes
-
 private val passwordMinimum = Regex("A senha deve ter ao menos (\\d{1,3}) caracteres\\.?", RegexOption.IGNORE_CASE)
 
 private val signupFailed = ServerText(
@@ -96,6 +86,12 @@ private val serverTextsByCode: Map<String, ServerText> = mapOf(
         en = "This username is already in use",
         es = "Este nombre de usuario ya está en uso",
         ptPt = "Este nome de utilizador já está a ser utilizado",
+    ),
+    OwnAuthErrorCodes.USERNAME_UNAVAILABLE to ServerText(
+        ptBr = "Este nome de usuário não está disponível",
+        en = "This username isn't available",
+        es = "Este nombre de usuario no está disponible",
+        ptPt = "Este nome de utilizador não está disponível",
     ),
     OwnAuthErrorCodes.CADASTRO_INDISPONIVEL to signupFailed,
     // ---- perfil e sessão

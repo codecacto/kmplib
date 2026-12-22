@@ -64,6 +64,9 @@ class OwnAuthServerCodeTest {
         }
         assertEquals(AuthException.EmailAlreadyInUse, peloRepositorio("EMAIL_TAKEN"))
         assertEquals(AuthException.EmailAlreadyInUse, peloRepositorio("CONFLICT"))
+        for (code in listOf("USERNAME_TAKEN", "USERNAME_UNAVAILABLE", "SIGNUP_RACE")) {
+            assertIs<AuthException.UnknownError>(peloRepositorio(code), code)
+        }
         val outro = assertIs<AuthException.UnknownError>(peloRepositorio("CADASTRO_INDISPONIVEL"))
         assertEquals("Couldn't complete the sign-up. Try again.", outro.message)
     }
@@ -182,16 +185,22 @@ class OwnAuthServerCodeTest {
     // ---------------------------------------------------------------- 5xx
 
     @Test
-    fun `503 com codigo proprio explica e sem codigo fica generico`() = runTest {
+    fun `503 so mostra codigo conhecido e nunca a frase crua`() = runTest {
         suspend fun falha(status: HttpStatusCode, body: String) =
             assertIs<OwnAuthException.Server>(api(status, body).requestPasswordReset("a@x.com").exceptionOrNull()).message
 
         val s503 = HttpStatusCode.ServiceUnavailable
         assertEquals("We couldn't send the email right now. Try again in a moment.", falha(s503, corpo("EMAIL_SEND_FAILED", "x")))
-        assertEquals("Fila cheia", falha(s503, corpo("FILA_CHEIA", "Fila cheia")))
+        assertEquals(loadOwnAuthTexts().server(503), falha(s503, corpo("FILA_CHEIA", "Fila cheia")))
         assertEquals(loadOwnAuthTexts().server(503), falha(s503, corpo("SERVICE_UNAVAILABLE", "pool exhausted")))
         assertEquals(loadOwnAuthTexts().server(503), falha(s503, """{"message":"pool exhausted"}"""))
         assertEquals(loadOwnAuthTexts().server(500), falha(HttpStatusCode.InternalServerError, corpo("EMAIL_SEND_FAILED", "SQL")))
+    }
+
+    @Test
+    fun `503 com codigo do app mostra a frase do app`() = runTest {
+        val a = api(HttpStatusCode.ServiceUnavailable, corpo("FILA_CHEIA", "x"), codeMessage = { if (it == "FILA_CHEIA") "Queue is full" else null })
+        assertEquals("Queue is full", a.requestPasswordReset("a@x.com").exceptionOrNull()?.message)
     }
 
     // ---------------------------------------------------------------- a tabela
@@ -199,7 +208,7 @@ class OwnAuthServerCodeTest {
     @Test
     fun `todo codigo padrao tem frase nos quatro idiomas`() {
         val codigos = listOf(
-            "EMAIL_TAKEN", "USERNAME_TAKEN", "CADASTRO_INDISPONIVEL", "SIGNUP_RACE", "NOTHING_TO_UPDATE",
+            "EMAIL_TAKEN", "USERNAME_TAKEN", "USERNAME_UNAVAILABLE", "CADASTRO_INDISPONIVEL", "SIGNUP_RACE", "NOTHING_TO_UPDATE",
             "USERNAME_CHANGE_DISABLED", "PASSWORD_CHANGE_REQUIRED", "ACCOUNT_PROTECTED", "DELEGATED_SESSION_FORBIDDEN",
             "REAUTH_REQUIRED", "EMAIL_ALREADY_REGISTERED", "REGISTRATION_DISABLED", "SOCIAL_IDENTITY_NOT_LINKED",
             "SOCIAL_DIRECT_EXCHANGE_DISABLED", "MFA_REQUIRED", "MFA_INVALID", "MFA_CHALLENGE_INVALID", "MFA_NOT_ENROLLED",

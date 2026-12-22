@@ -144,6 +144,12 @@ enum class ScheduleRegistryState {
      * é a resposta quando a lib não consegue nem abrir o registro (Android sem contexto): não afirma "OK".
      */
     UNREADABLE,
+
+    /**
+     * O registro existe e não abre **agora** (iPhone ligado e ainda não desbloqueado) — 2.404.0. Nada se perdeu:
+     * não recrie nem avise; pergunte de novo quando o app voltar ao primeiro plano.
+     */
+    LOCKED,
 }
 
 /**
