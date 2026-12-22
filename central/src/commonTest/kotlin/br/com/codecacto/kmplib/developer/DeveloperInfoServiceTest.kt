@@ -131,6 +131,13 @@ class DeveloperInfoServiceTest {
         val apps = DeveloperInfoService.fetchApps().getOrThrow()
         assertEquals("5565992311302", contact.whatsapp)
         assertTrue(apps.isEmpty())
+        assertEquals(null, DeveloperInfoService.fetchAppsOrNull(), "falha não é lista vazia")
+    }
+
+    @Test
+    fun `nenhum app publicado e lista vazia, nao falha`() = runTest {
+        init(body = """{ "apps": [] }""")
+        assertEquals(emptyList(), DeveloperInfoService.fetchAppsOrNull())
     }
 
     @Test

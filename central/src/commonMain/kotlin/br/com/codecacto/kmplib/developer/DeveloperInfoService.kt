@@ -78,8 +78,14 @@ object DeveloperInfoService {
     }
 
     /** Busca os apps, ordenados por `order`. Sempre retorna sucesso (lista vazia no erro). */
-    suspend fun fetchApps(): Result<List<DeveloperApp>> {
-        val info = fetchInfo() ?: return Result.success(emptyList())
+    suspend fun fetchApps(): Result<List<DeveloperApp>> = Result.success(fetchAppsOrNull().orEmpty())
+
+    /**
+     * Como [fetchApps], mas `null` quando a leitura **falhou** — para a tela que precisa separar "sem
+     * internet" (tentar de novo) de "nenhum app publicado".
+     */
+    suspend fun fetchAppsOrNull(): List<DeveloperApp>? {
+        val info = fetchInfo() ?: return null
         val apps = info.apps
             .map { dto ->
                 DeveloperApp(
@@ -95,7 +101,7 @@ object DeveloperInfoService {
                 )
             }
             .sortedBy { it.order }
-        return Result.success(apps)
+        return apps
     }
 
     /**
