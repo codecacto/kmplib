@@ -12,4 +12,15 @@ defeito: corrige numa versão nova. Este arquivo sai quando a lista fechar.
 - [ ] Troca e saída de conta com assinante (Android e iOS): o premium da conta anterior some, sem anúncio piscar.
 - [ ] iPhone: a 1ª leitura de `NotificationScheduler.currentPermission()` num processo novo, com a permissão já dada.
 
+## 2.404.0: tudo por provar
+
+Escrita sem nenhuma compilação. Antes de publicar:
+
+- [ ] Compilar Android e `iosArm64` de core, auth, firebase e platform, conferindo que nada saiu `SKIPPED`.
+- [ ] `testDebugUnitTest` de core, auth, firebase e platform; compilar os testes do iPhone.
+- [ ] Revisão de segurança: auth, exclusão de conta e a frase do servidor em 503 com código.
+- [ ] No Mac: `IosNotificationScheduleStoreTest` (migração e pasta fora do backup, com arquivo de verdade).
+- [ ] iPhone com lembretes agendados na 2.403.0: atualizar por cima e conferir que nenhum sumiu e que os de repetição tocam.
+- [ ] App em inglês: login errado, cadastro com e-mail em uso, senha curta e link de senha vencido, sem português na tela.
+
 A migração dos apps com paywall próprio está no catálogo (`kmplib-catalog`, `references/monetization.md`).

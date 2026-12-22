@@ -32,19 +32,23 @@ class CapturedRequest(
 /**
  * Monta um [OwnAuthApi] sobre um MockEngine controlado por [responder] (recebe o path final e o
  * número da tentativa, devolve status + corpo JSON). Captura as requisições em [captured].
+ * [languageTag] fixa o idioma das frases por código (as dos recursos seguem o da máquina).
  */
 fun mockOwnAuthApi(
     captured: MutableList<CapturedRequest> = mutableListOf(),
     baseUrl: String = "https://api.example.com",
     authBasePath: String = "/v1/staff/auth",
+    languageTag: String = "pt-BR",
+    codeMessage: (suspend (String) -> String?)? = null,
     responder: (path: String, attempt: Int) -> Pair<HttpStatusCode, String>,
 ): Pair<OwnAuthApi, MutableList<CapturedRequest>> {
     val config = OwnAuthConfig(
         mockHttpClient(captured, responder),
         baseUrl = baseUrl,
         authBasePath = authBasePath,
+        codeMessage = codeMessage,
     )
-    return OwnAuthApi(config) to captured
+    return OwnAuthApi(config) { languageTag } to captured
 }
 
 /**

@@ -5,6 +5,36 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.404.0 — erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
+
+> **Nada foi compilado nem testado ainda**: o código e os testes estão escritos, sem nenhuma rodada de Gradle. O
+> `VERSION_NAME` sobe na publicação. Falta a revisão de segurança (auth, exclusão de conta).
+
+Aditivo: parâmetro novo tem padrão e entra no fim.
+
+- **core, `AuthException`:** `message` sai no idioma da tela (4 idiomas), resolvida a cada leitura. App que mostra
+  `e.message` não muda nada; `is`, `when` e igualdade continuam. Também: `authExceptionText(erro, idioma)` e
+  `authUnknownErrorText()`. Em pt-BR as frases são as de sempre. As frases fixas do `AuthRepository` do Firebase seguem a
+  mesma regra.
+  **Atenção:** teste de app que compara a frase escrita à mão passa a depender do idioma da máquina; compare o tipo ou
+  `AuthException.X.message`.
+- **auth, código do servidor:** toda `OwnAuthException` tem `serverCode`. Os códigos padrão da `backlib-auth-local`
+  saem traduzidos (`ownAuthServerText`), e a frase do servidor aparece só quando o código é desconhecido. O que a backlib
+  recusa sem código próprio (mínimo da senha, link vencido, e-mail inválido, nome) é traduzido pela frase.
+  - Código do seu backend: `OwnAuthConfig(codeMessage = { codigo -> frase ou null })`, lido a cada erro. Vence a da lib.
+  - O 409 do cadastro continua `EmailAlreadyInUse`, agora com `isEmailConflict`: `CADASTRO_INDISPONIVEL`,
+    `USERNAME_TAKEN` e `SIGNUP_RACE` não são do e-mail. **Mudança:** pelo `IAuthRepository.register` esses três chegam
+    como `AuthException.UnknownError` com a frase certa, e não mais como "e-mail já em uso".
+  - `fieldErrors` do cadastro e do perfil também saem traduzidos.
+- **auth, exclusão de conta:** mesma regra em `AccountDeletionRequestException`, `DataResetException` e
+  `SensitiveCodeException`. **503 com código próprio** (`EMAIL_SEND_FAILED`) mostra o motivo; sem código, ou em outro 5xx,
+  continua a frase genérica. `AccountDeletionGateError.serverCode` e `AccountPendingDeletionTexts.codeMessage` para o app
+  traduzir os códigos dele. `hasServerMessage` passa a ser `true` também quando a frase é a tradução do código.
+- **platform, iOS:** título e hora dos lembretes saem do `NSUserDefaults` e vão para um arquivo fora da cópia de
+  segurança. A primeira leitura copia e só depois apaga o antigo; se o arquivo não puder ser gravado, o antigo segue
+  valendo. Arquivo que ainda não abre (aparelho não desbloqueado) não é tratado como vazio nem sobrescrito.
+  **Consequência:** iPhone restaurado de uma cópia volta sem os lembretes da lib; o app os refaz a partir dos dados dele.
+
 ## 2.403.0 — defeitos do kit achados no mutirão de 51 apps (2026-12-22)
 
 > **Provado** (no servidor, código do commit `4c4cc7b2`): Android e `iosArm64` compilam; os testes do iPhone compilam em

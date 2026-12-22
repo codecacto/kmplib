@@ -72,7 +72,7 @@ internal object IosNotificationRequests {
  * passar disso — sem erro, sem callback de falha. Um cronograma de 26 dias com dose de 12/12h pede
  * 52 disparos só de dose, mais avisos: encosta no teto.
  *
- * A lib resolve com um **espelho persistente** ([IosNotificationScheduleStore]) e uma **janela**:
+ * A lib resolve com um **espelho persistente** ([iosNotificationScheduleStore]) e uma **janela**:
  * registra no sistema os próximos [NotificationRescheduling.IOS_PENDING_LIMIT] disparos e guarda o
  * resto, reabastecendo em [refreshScheduledNotifications] (chame na abertura do app). Lembretes
  * diários usam `repeats = true`, então **um** pedido cobre disparos infinitos e quase não consome
@@ -118,7 +118,7 @@ class IosNotificationScheduler : NotificationScheduler {
     }
 
     private val notificationCenter = UNUserNotificationCenter.currentNotificationCenter()
-    private val store: NotificationScheduleStore = IosNotificationScheduleStore()
+    private val store: NotificationScheduleStore = iosNotificationScheduleStore()
 
     init {
         // Adianta a leitura: quando o app perguntar, a resposta desta execução costuma já ter chegado.
@@ -387,11 +387,15 @@ class IosNotificationScheduler : NotificationScheduler {
         )
     }
 
-    /** `true` se [item] cabe na janela de pendentes registrada no sistema. */
-    private fun fitsInWindow(item: ScheduledNotification): Boolean =
-        NotificationRescheduling.selectWindow(store.all(), nowMillis())
-            .register
-            .any { it.id == item.id }
+    /**
+     * `true` se [item] cabe na janela de pendentes registrada no sistema. Se o registro não o guardou (disco
+     * cheio, aparelho ainda trancado), só o sistema pode lembrar dele: vai direto.
+     */
+    private fun fitsInWindow(item: ScheduledNotification): Boolean {
+        val stored = store.all()
+        return stored.none { it.id == item.id } ||
+            NotificationRescheduling.selectWindow(stored, nowMillis()).register.any { it.id == item.id }
+    }
 
     /** Tira do sistema o que passou do teto (ficam guardados no espelho da lib). */
     private fun pruneDeferred() {

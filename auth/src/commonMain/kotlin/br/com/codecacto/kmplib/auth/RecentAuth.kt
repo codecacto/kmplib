@@ -113,7 +113,7 @@ class SocialReauthRejectedException(val provider: SocialProvider) :
  * coordenador, que o preenche.
  */
 class SocialIdentityNotLinkedException(val provider: SocialProvider?) :
-    Exception("A conta não está ligada a este provedor.") {
+    Exception(ownAuthServerText(CODE) ?: "A conta não está ligada a este provedor.") {
     companion object {
         const val CODE: String = "SOCIAL_IDENTITY_NOT_LINKED"
     }
@@ -125,7 +125,7 @@ class SocialIdentityNotLinkedException(val provider: SocialProvider?) :
  * app tem o modo BACKEND configurado; sem ele, a falha chega à tela.
  */
 class SocialDirectExchangeDisabledException(val provider: SocialProvider?) :
-    Exception("Este provedor só aceita a confirmação pelo navegador.") {
+    Exception(ownAuthServerText(CODE) ?: "Este provedor só aceita a confirmação pelo navegador.") {
     companion object {
         const val CODE: String = "SOCIAL_DIRECT_EXCHANGE_DISABLED"
     }

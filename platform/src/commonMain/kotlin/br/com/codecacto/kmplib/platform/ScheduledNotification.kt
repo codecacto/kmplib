@@ -149,7 +149,7 @@ enum class ScheduleRegistryState {
 /**
  * Registro persistente dos agendamentos feitos pela lib.
  *
- * Implementações reais: `SharedPreferences` no Android e `NSUserDefaults` no iOS (ambas
+ * Implementações reais: `SharedPreferences` no Android e arquivo fora do backup no iOS (ambas
  * **síncronas** de propósito — a leitura acontece dentro de um `BroadcastReceiver` de boot, onde não
  * há escopo de corrotina nem tempo para I/O assíncrono). Para teste/fake, use
  * [InMemoryNotificationScheduleStore].

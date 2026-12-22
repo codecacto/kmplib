@@ -2,6 +2,7 @@ package br.com.codecacto.kmplib.auth
 
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.firebase.auth.AuthException
+import br.com.codecacto.kmplib.firebase.auth.authUnknownErrorText
 import br.com.codecacto.kmplib.firebase.auth.IAuthRepository
 import br.com.codecacto.kmplib.firebase.auth.User
 import kotlinx.coroutines.CancellationException
@@ -456,13 +457,15 @@ class EmailPasswordAuthRepository(
         is OwnAuthException -> when (this) {
             is OwnAuthException.InvalidCredentials, is OwnAuthException.NotAuthenticated ->
                 AuthException.InvalidCredentials
-            is OwnAuthException.EmailAlreadyInUse -> AuthException.EmailAlreadyInUse
+            // 409 que não é do e-mail (usuário, corrida no cadastro) não pode dizer "e-mail em uso".
+            is OwnAuthException.EmailAlreadyInUse ->
+                if (isEmailConflict) AuthException.EmailAlreadyInUse else AuthException.UnknownError(message)
             is OwnAuthException.WeakPassword -> AuthException.WeakPassword
             is OwnAuthException.TooManyRequests -> AuthException.TooManyRequests
             is OwnAuthException.Network -> AuthException.NetworkError
             else -> AuthException.UnknownError(message)
         }
-        else -> AuthException.UnknownError(message ?: "Erro desconhecido")
+        else -> AuthException.UnknownError(message ?: authUnknownErrorText())
     }
 
     companion object {

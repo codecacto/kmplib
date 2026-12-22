@@ -322,13 +322,18 @@ data class AccountPendingDeletionTexts(
     val restoreNeedsSignIn: String = "Entre de novo para restaurar a conta.",
     /** (2.302.0) A reautenticação foi feita com outra conta. */
     val restoreAccountMismatch: String = "Esta não é a conta conectada. Confirme com a conta desta sessão.",
+    /**
+     * (2.404.0) A frase do APP para um código do servidor, já no idioma da tela; `null` = segue a da lib ou
+     * a do servidor. `rememberAccountPendingDeletionTexts().copy(codeMessage = { if (it == "X") frase else null })`
+     */
+    val codeMessage: (String) -> String? = { null },
 ) {
     /** A frase da falha da restauração (2.302.0) — `null` = nada a mostrar. */
     fun restoreErrorMessage(error: AccountDeletionGateError?): String? = when {
         error == null -> null
         error.needsSignIn -> restoreNeedsSignIn
         error.accountMismatch -> restoreAccountMismatch
-        else -> error.message ?: restoreFailed
+        else -> error.serverCode?.let(codeMessage) ?: error.message ?: restoreFailed
     }
 
     /** A linha de prazo para [days] (`null` = o servidor não disse ⇒ sem linha). */
