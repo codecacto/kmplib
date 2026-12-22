@@ -36,9 +36,10 @@ interface RestCrudSyncParticipant {
 
     /**
      * A espera pedida pelo servidor (429), quando há (2.404.0). O [RestCrudSyncEngine] iniciado por `start()` observa
-     * e roda um novo ciclo ao fim dela. `null` = este participante não informa.
+     * e roda um novo ciclo ao fim dela. `null` = este participante não informa. Participante do app que embrulha um
+     * repositório da lib repassa o dele: `override val rateLimitPause get() = rest.rateLimitPause`.
      */
-    val pause: StateFlow<RestSyncPause?>? get() = null
+    val rateLimitPause: StateFlow<RestSyncPause?>? get() = null
 }
 
 /**
@@ -129,7 +130,7 @@ class RestCrudSyncEngine(
         // 429 (2.404.0): a fila parou a pedido do servidor. Volta sozinha ao fim da espera, enquanto o app viver. O
         // ciclo roda em outra corrotina: ele mesmo muda a pausa, e o `collectLatest` o cancelaria no meio.
         participants.forEach { participante ->
-            val pausa = participante.pause ?: return@forEach
+            val pausa = participante.rateLimitPause ?: return@forEach
             scope.launch {
                 pausa.collectLatest { espera ->
                     if (espera == null) return@collectLatest

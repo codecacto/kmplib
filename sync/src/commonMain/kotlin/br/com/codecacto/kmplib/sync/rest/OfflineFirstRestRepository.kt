@@ -217,7 +217,7 @@ open class OfflineFirstRestRepository<T : Any>(
     /** Limite de requisições do servidor (429): para a fila inteira, sem contar tentativa (2.404.0). */
     private val rateLimit = RateLimitGate(nowMillis)
 
-    override val pause: StateFlow<RestSyncPause?> get() = rateLimit.pause
+    override val rateLimitPause: StateFlow<RestSyncPause?> get() = rateLimit.pause
 
     /** Espelho local da entidade — exposto para os endpoints custom do app reconciliarem o cache. */
     val mirror: RestEntityMirror<T> = RestEntityMirror(

@@ -136,7 +136,7 @@ class RestUploadOutbox(
     /** Limite de requisições do servidor (429): para a fila inteira, sem contar tentativa (2.404.0). */
     private val rateLimit = RateLimitGate(nowMillis)
 
-    override val pause: StateFlow<RestSyncPause?> get() = rateLimit.pause
+    override val rateLimitPause: StateFlow<RestSyncPause?> get() = rateLimit.pause
 
     // -- Leitura / estado para a UI ----------------------------------------
 
@@ -466,7 +466,7 @@ class RestUploadOutbox(
      * outbox fica intacta.
      *
      * Param a fila sem contar tentativa nem marcar falha (2.404.0): o **429** — as fotos seguintes levariam o mesmo
-     * não; [pause] diz quanto esperar, e o [RestCrudSyncEngine] volta sozinho — e a **conta da sessão que não é a
+     * não; [rateLimitPause] diz quanto esperar, e o [RestCrudSyncEngine] volta sozinho — e a **conta da sessão que não é a
      * dona da fila** (ver [DomainApiClient.boundTo]).
      */
     suspend fun drainNow(parentRemap: Map<String, String> = emptyMap()): UploadDrainSummary =

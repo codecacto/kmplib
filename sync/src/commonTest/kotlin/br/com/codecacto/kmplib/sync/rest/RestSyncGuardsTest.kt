@@ -19,6 +19,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runCurrent
@@ -63,18 +64,22 @@ class RestSyncGuardsTest {
     private var sessao: String? = null
     private val pedidos = mutableListOf<String>()
 
-    private fun api(
+    /** O servidor roda no relógio do teste: sem isso o MockEngine responde noutra thread e o tempo virtual corre antes. */
+    private fun TestScope.api(
         confereConta: Boolean = true,
         tokens: DomainTokenProvider = DomainTokenProvider { sessao },
         responder: suspend MockRequestHandleScope.(HttpRequestData) -> HttpResponseData,
     ) = DomainApiClient(
-        HttpClient(
-            MockEngine { req ->
-                val conta = req.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")
-                pedidos += "$conta ${req.method.value} ${req.url.encodedPath}"
-                responder(req)
-            },
-        ),
+        HttpClient(MockEngine) {
+            engine {
+                dispatcher = UnconfinedTestDispatcher(testScheduler)
+                addHandler { req ->
+                    val conta = req.headers[HttpHeaders.Authorization]?.removePrefix("Bearer ")
+                    pedidos += "$conta ${req.method.value} ${req.url.encodedPath}"
+                    responder(req)
+                }
+            }
+        },
         tokens,
         "https://api.example.com",
         sessionAccount = if (confereConta) DomainSessionAccount { it } else null,
@@ -147,7 +152,7 @@ class RestSyncGuardsTest {
         assertEquals(20, servidor.aceitos)
         assertTrue(fila.pending().isEmpty())
         assertTrue(servidor.recusados <= 8, "uma recusa por espera, sem laço apertado: ${servidor.recusados}")
-        assertNull(fila.pause.value)
+        assertNull(fila.rateLimitPause.value)
     }
 
     @Test
@@ -182,25 +187,25 @@ class RestSyncGuardsTest {
         fila.foto("a")
 
         assertTrue(fila.drainNow().paused)
-        assertEquals(60_000L, assertNotNull(fila.pause.value).waitMillis)
+        assertEquals(60_000L, assertNotNull(fila.rateLimitPause.value).waitMillis)
         agora += 60_000L
         fila.drainNow()
-        assertEquals(120_000L, assertNotNull(fila.pause.value).waitMillis, "sem o cabeçalho a espera dobra")
+        assertEquals(120_000L, assertNotNull(fila.rateLimitPause.value).waitMillis, "sem o cabeçalho a espera dobra")
 
         agora += 120_000L
         cabecalho = "30"
         fila.drainNow()
-        assertEquals(30_000L, assertNotNull(fila.pause.value).waitMillis)
+        assertEquals(30_000L, assertNotNull(fila.rateLimitPause.value).waitMillis)
 
         agora += 30_000L
         cabecalho = "Fri, 31 Dec 2100 23:59:59 GMT"
         fila.drainNow()
-        assertEquals(RateLimitGate.MAX_WAIT_MILLIS, assertNotNull(fila.pause.value).waitMillis, "a data vale e o teto segura")
+        assertEquals(RateLimitGate.MAX_WAIT_MILLIS, assertNotNull(fila.rateLimitPause.value).waitMillis, "a data vale e o teto segura")
 
         agora += RateLimitGate.MAX_WAIT_MILLIS
         cabecalho = "0"
         fila.drainNow()
-        assertEquals(RateLimitGate.MIN_WAIT_MILLIS, assertNotNull(fila.pause.value).waitMillis, "zero não vira laço apertado")
+        assertEquals(RateLimitGate.MIN_WAIT_MILLIS, assertNotNull(fila.rateLimitPause.value).waitMillis, "zero não vira laço apertado")
         assertEquals(0, assertIs<RestRowState.Pending>(fila.stateOf("a")).attempts)
         assertEquals(5, pedidos.size)
     }
@@ -216,7 +221,7 @@ class RestSyncGuardsTest {
         assertEquals(2, pedidos.size)
         assertEquals(1, assertIs<RestRowState.Pending>(fila.stateOf("a")).attempts)
         assertEquals(1, assertIs<RestRowState.Pending>(fila.stateOf("b")).attempts)
-        assertNull(fila.pause.value)
+        assertNull(fila.rateLimitPause.value)
     }
 
     @Test

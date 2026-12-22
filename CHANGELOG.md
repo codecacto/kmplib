@@ -25,7 +25,8 @@ Aditivo: parâmetro novo tem padrão e entra no fim.
 - **sync/rest, limite de requisições (429):** a fila de fotos seguia para a próxima e cada uma perdia uma das 8
   tentativas; um lote grande desistia sozinho. No 429 a fila (fotos **e** registros) para sem contar tentativa, espera o
   `Retry-After` (de 5 s a 15 min; sem o cabeçalho, 1 min dobrando) e volta sozinha com o `RestCrudSyncEngine` iniciado
-  por `start()`. `RestCrudSyncParticipant.pause` expõe a espera. O 5xx continua contando como antes.
+  por `start()`. O 5xx continua contando como antes. **Participante do app que embrulha o repositório** (Todos a Bordo,
+  MinhaAgenda…) repassa a espera, ou a volta sozinha não acontece: `override val rateLimitPause get() = rest.rateLimitPause`.
 - **sync/rest, foto fantasma:** foto descartada durante o envio que voltava 429/5xx reaparecia como enviada. Quem saiu do
   espelho não volta (fotos e registros). `RestEntityMirror.patchIfPresent`.
 - **sync/rest, item que sumia:** salvar enquanto a lista baixava tirava o item do aparelho até a atualização seguinte. O
