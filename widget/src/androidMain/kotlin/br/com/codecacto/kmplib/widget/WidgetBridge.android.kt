@@ -8,12 +8,14 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import androidx.work.workDataOf
 import br.com.codecacto.kmplib.core.context.AndroidAppContext
 import br.com.codecacto.kmplib.core.util.AppLogger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalTime
 import kotlin.time.Clock
 import java.util.concurrent.TimeUnit
 
@@ -35,6 +37,7 @@ object WidgetDataStores {
 actual object Widgets {
     private const val TAG = "Widgets"
     private const val WORK_NAME = "kmplib.widget.midnight"
+    internal const val EXTRA_TIMES = "extraTimes"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     @Volatile
@@ -59,28 +62,35 @@ actual object Widgets {
         scope.launch { runRefresher(ctx) }
     }
 
-    actual fun scheduleDailyRefresh(enabled: Boolean) {
+    actual fun scheduleDailyRefresh(enabled: Boolean) = scheduleDailyRefresh(enabled, emptyList())
+
+    actual fun scheduleDailyRefresh(enabled: Boolean, extraTimes: List<LocalTime>) {
         val ctx = AndroidAppContext.get() ?: return
         val wm = WorkManager.getInstance(ctx)
         if (!enabled) {
             wm.cancelUniqueWork(WORK_NAME)
             return
         }
-        enqueueNext(ctx)
+        enqueueNext(ctx, extraTimes)
     }
 
-    internal fun enqueueNext(context: Context) {
-        val delay = (nextMidnight().toEpochMilliseconds() - Clock.System.now().toEpochMilliseconds()).coerceAtLeast(60_000)
-        val req = OneTimeWorkRequestBuilder<WidgetMidnightWorker>().setInitialDelay(delay, TimeUnit.MILLISECONDS).build()
+    /** Os horários viajam no próprio trabalho: o processo que o WorkManager acorda não tem o que o app pediu. */
+    internal fun enqueueNext(context: Context, extraTimes: List<LocalTime>) {
+        val delay = (nextWidgetRefresh(extraTimes).toEpochMilliseconds() - Clock.System.now().toEpochMilliseconds()).coerceAtLeast(60_000)
+        val req = OneTimeWorkRequestBuilder<WidgetMidnightWorker>()
+            .setInitialDelay(delay, TimeUnit.MILLISECONDS)
+            .setInputData(workDataOf(EXTRA_TIMES to extraTimes.map { it.toSecondOfDay() }.toIntArray()))
+            .build()
         WorkManager.getInstance(context).enqueueUniqueWork(WORK_NAME, ExistingWorkPolicy.REPLACE, req)
     }
 }
 
-/** Roda o refresher do app à meia-noite e agenda a próxima. */
+/** Roda o refresher do app à meia-noite (e nos horários extras) e agenda a próxima. */
 class WidgetMidnightWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
         Widgets.runRefresher(applicationContext)
-        Widgets.enqueueNext(applicationContext)
+        val extraTimes = inputData.getIntArray(Widgets.EXTRA_TIMES)?.map(LocalTime::fromSecondOfDay).orEmpty()
+        Widgets.enqueueNext(applicationContext, extraTimes)
         return Result.success()
     }
 }

@@ -4,6 +4,7 @@ package br.com.codecacto.kmplib.widget
 
 import br.com.codecacto.kmplib.core.util.AppLogger
 import platform.Foundation.NSUserDefaults
+import kotlinx.datetime.LocalTime
 import kotlin.native.ObjCName
 
 private class AppGroupWidgetDataStore(private val defaults: NSUserDefaults) : WidgetDataStore {
@@ -41,4 +42,7 @@ actual object Widgets {
     }
 
     actual fun scheduleDailyRefresh(enabled: Boolean) = Unit
+
+    // No iOS o horário extra também é da timeline: a extensão devolve uma `TimelineEntry` por horário.
+    actual fun scheduleDailyRefresh(enabled: Boolean, extraTimes: List<LocalTime>) = Unit
 }

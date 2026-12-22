@@ -5,9 +5,12 @@ package br.com.codecacto.kmplib.widget
 import kotlin.time.Clock
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.Instant
+import kotlinx.datetime.LocalTime
 import kotlinx.datetime.TimeZone
+import kotlinx.datetime.atDate
 import kotlinx.datetime.atStartOfDayIn
 import kotlinx.datetime.plus
+import kotlinx.datetime.toInstant
 import kotlinx.datetime.toLocalDateTime
 
 /**
@@ -52,6 +55,13 @@ expect object Widgets {
      * reagendado a cada execução; iOS: sem efeito — é a timeline da extensão).
      */
     fun scheduleDailyRefresh(enabled: Boolean)
+
+    /**
+     * Como [scheduleDailyRefresh], renovando TAMBÉM em cada um dos [extraTimes] (hora local) — ex.: o
+     * versículo da manhã e o da noite. O Android pode atrasar a execução em economia de bateria.
+     * Lista vazia = só a meia-noite. Chame na abertura do app: a última chamada é a que vale.
+     */
+    fun scheduleDailyRefresh(enabled: Boolean, extraTimes: List<LocalTime>)
 }
 
 /** O que o Swift do app implementa para recarregar os widgets (iOS). */
@@ -63,6 +73,19 @@ interface WidgetReloader {
 fun nextMidnight(now: Instant = Clock.System.now(), timeZone: TimeZone = TimeZone.currentSystemDefault(), marginSeconds: Long = 60): Instant {
     val tomorrow = now.toLocalDateTime(timeZone).date.plus(DatePeriod(days = 1))
     return Instant.fromEpochSeconds(tomorrow.atStartOfDayIn(timeZone).epochSeconds + marginSeconds)
+}
+
+/**
+ * O que vier primeiro depois de [now]: a próxima meia-noite ou um dos [extraTimes] de hoje. Puro.
+ * Horário já passado hoje fica para amanhã (a meia-noite chega antes e reagenda).
+ */
+fun nextWidgetRefresh(
+    extraTimes: List<LocalTime>,
+    now: Instant = Clock.System.now(),
+    timeZone: TimeZone = TimeZone.currentSystemDefault(),
+): Instant {
+    val today = now.toLocalDateTime(timeZone).date
+    return (extraTimes.map { it.atDate(today).toInstant(timeZone) }.filter { it > now } + nextMidnight(now, timeZone)).min()
 }
 
 /** Nome das preferências do Android onde o widget lê (o Glance usa o mesmo). */
