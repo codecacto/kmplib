@@ -21,6 +21,7 @@ internal object DesktopBiometricAuth : BiometricAuth {
     override fun isAvailable(): Boolean = false
     override fun getBiometricType(): BiometricType = BiometricType.NONE
     override fun isDeviceSecured(): Boolean = false
+    override fun deviceLockState(): DeviceLockState = DeviceLockState.NOT_SECURED
     override fun authenticate(
         title: String,
         subtitle: String,

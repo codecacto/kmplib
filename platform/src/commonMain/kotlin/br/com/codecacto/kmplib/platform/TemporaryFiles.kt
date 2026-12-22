@@ -50,7 +50,9 @@ const val AUDIO_PLAYBACK_TEMP_DIRECTORY: String = "kmplib_audio_playback"
  * vídeo gravado ([VIDEO_CAPTURE_TEMP_DIRECTORY]) e o comprimido ([VIDEO_PREPARED_TEMP_DIRECTORY]) e,
  * desde a 2.287.0, a nota de voz gravada ([AUDIO_CAPTURE_TEMP_DIRECTORY]) e a baixada para tocar
  * ([AUDIO_PLAYBACK_TEMP_DIRECTORY]) e, desde a 2.327.0, a foto ORIGINAL copiada pelo
- * `rememberOriginalPhotoPicker` (`ORIGINAL_PHOTO_TEMP_DIRECTORY`).
+ * `rememberOriginalPhotoPicker` (`ORIGINAL_PHOTO_TEMP_DIRECTORY`). No iPhone, também a cópia que o
+ * "Salvar em Arquivos" (`rememberFileSaver`) deixa em `kmplib_export` quando o app morre com o seletor
+ * aberto: ela sai em qualquer idade, menos a do salvamento em andamento.
  *
  * ### Por que existe
  * Esses arquivos podem ser dado sensível — receita, laudo, relatório, o vídeo do corpo do aluno. A lib apaga cada um ao fim do
@@ -80,5 +82,8 @@ const val AUDIO_PLAYBACK_TEMP_DIRECTORY: String = "kmplib_audio_playback"
  */
 fun clearKmpLibTemporaryFiles(olderThanMillis: Long = DEFAULT_SHARED_FILE_TTL_MILLIS): Int =
     clearPlatformTemporaryFiles(olderThanMillis)
+
+/** Das pastas de cópia exportada, as que podem sair: todas menos a do salvamento [inProgress]. */
+internal fun exportsToPurge(names: List<String>, inProgress: String?): List<String> = names.filter { it != inProgress }
 
 internal expect fun clearPlatformTemporaryFiles(olderThanMillis: Long): Int

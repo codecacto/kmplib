@@ -2,11 +2,12 @@ package br.com.codecacto.kmplib.platform
 
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.datetime.Instant
-import kotlinx.datetime.TimeZone
-import kotlinx.datetime.toLocalDateTime
+import platform.Foundation.NSCalendar
+import platform.Foundation.NSCalendarIdentifierGregorian
 import platform.Foundation.NSDateComponents
 import platform.Foundation.NSTimeZone
 import platform.Foundation.NSUserDefaults
+import platform.Foundation.timeZoneForSecondsFromGMT
 import platform.Foundation.timeZoneWithName
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionBadge
@@ -425,7 +426,7 @@ class IosNotificationScheduler : NotificationScheduler {
             else -> submitRequest(
                 identifier = IosNotificationRequests.base(item.id),
                 item = item,
-                trigger = calendarTrigger(item.triggerAtMillis),
+                trigger = calendarTrigger(oneShotParts(item.triggerAtMillis, item.data)),
             )
         }
 
@@ -433,7 +434,7 @@ class IosNotificationScheduler : NotificationScheduler {
             submitRequest(
                 identifier = IosNotificationRequests.snooze(item.id),
                 item = item,
-                trigger = calendarTrigger(item.snoozedUntilMillis),
+                trigger = calendarTrigger(oneShotParts(item.snoozedUntilMillis)),
             )
         } else {
             notificationCenter.removePendingNotificationRequestsWithIdentifiers(
@@ -485,17 +486,23 @@ class IosNotificationScheduler : NotificationScheduler {
     /** ISO-8601 (1 = segunda … 7 = domingo) → Apple (1 = domingo … 7 = sábado). */
     private fun appleWeekday(isoWeekday: Int): Int = (isoWeekday.coerceIn(1, 7) % 7) + 1
 
+    /**
+     * Disparo único num INSTANTE (e o adiamento). Os componentes levam UTC e calendário gregoriano: sem fuso,
+     * o iOS os lê na hora do lugar onde o aparelho estiver no dia, e quem viajou recebia o aviso adiantado
+     * ou atrasado. Diário, semanal e os planejados sem fuso ([LOCAL_TIME_KEY]) ficam na hora do lugar.
+     */
     @OptIn(ExperimentalForeignApi::class)
-    private fun calendarTrigger(atMillis: Long): UNCalendarNotificationTrigger {
-        val local = Instant.fromEpochMilliseconds(atMillis)
-            .toLocalDateTime(TimeZone.currentSystemDefault())
+    private fun calendarTrigger(parts: OneShotParts): UNCalendarNotificationTrigger {
+        val at = parts.at
         val components = NSDateComponents().apply {
-            year = local.year.toLong()
-            month = local.monthNumber.toLong()
-            day = local.dayOfMonth.toLong()
-            hour = local.hour.toLong()
-            minute = local.minute.toLong()
-            second = local.second.toLong()
+            calendar = NSCalendar.calendarWithIdentifier(NSCalendarIdentifierGregorian)
+            if (parts.utc) timeZone = NSTimeZone.timeZoneForSecondsFromGMT(0)
+            year = at.year.toLong()
+            month = at.monthNumber.toLong()
+            day = at.dayOfMonth.toLong()
+            hour = at.hour.toLong()
+            minute = at.minute.toLong()
+            second = at.second.toLong()
         }
         return UNCalendarNotificationTrigger.triggerWithDateMatchingComponents(components, repeats = false)
     }

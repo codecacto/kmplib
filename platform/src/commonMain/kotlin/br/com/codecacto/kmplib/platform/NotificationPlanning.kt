@@ -2,6 +2,7 @@
 
 package br.com.codecacto.kmplib.platform
 
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.DatePeriod
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
@@ -87,4 +88,30 @@ object NotificationPlanning {
 
     /** Os ids de uma janela: `idBase`, `idBase + 1`, … — o mesmo `idBase` cancela/reagenda. */
     fun ids(idBase: Int, count: Int): List<Int> = List(count) { idBase + it }
+}
+
+/** Marca o disparo único que vale pela HORA DO LUGAR (diário com texto que muda e mensal, sem fuso pedido). */
+internal const val LOCAL_TIME_KEY = "kmplib.local_time"
+
+/** O que a lib acrescenta aos dados de um disparo planejado: a data e, sem fuso pedido, [LOCAL_TIME_KEY]. */
+internal fun plannedData(date: LocalDate, timeZoneId: String?): Map<String, String> = buildMap {
+    put("kmplib.date", date.toString())
+    if (timeZoneId.isNullOrBlank()) put(LOCAL_TIME_KEY, "1")
+}
+
+/**
+ * Data, hora e fuso dos componentes do gatilho de disparo único do iOS.
+ *
+ * - Agendado por instante: em UTC ([utc] = `true`) — toca naquele instante, esteja o aparelho onde estiver.
+ * - Com [LOCAL_TIME_KEY]: na hora do lugar, sem fuso — "todo dia às 7h" continua às 7h de onde a pessoa está.
+ */
+internal data class OneShotParts(val at: LocalDateTime, val utc: Boolean)
+
+internal fun oneShotParts(
+    atMillis: Long,
+    data: Map<String, String> = emptyMap(),
+    device: TimeZone = TimeZone.currentSystemDefault(),
+): OneShotParts {
+    val utc = LOCAL_TIME_KEY !in data
+    return OneShotParts(Instant.fromEpochMilliseconds(atMillis).toLocalDateTime(if (utc) TimeZone.UTC else device), utc)
 }

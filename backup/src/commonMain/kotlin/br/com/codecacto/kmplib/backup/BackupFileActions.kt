@@ -9,6 +9,8 @@ import kotlinx.coroutines.launch
 import br.com.codecacto.kmplib.platform.FilePickResult
 import br.com.codecacto.kmplib.platform.FileSaveResult
 import br.com.codecacto.kmplib.platform.PickedFile
+import br.com.codecacto.kmplib.platform.ShareFileResult
+import br.com.codecacto.kmplib.platform.ShareHandler
 import br.com.codecacto.kmplib.platform.getShareHandler
 import br.com.codecacto.kmplib.platform.rememberFileSaver
 import br.com.codecacto.kmplib.platform.rememberMultiFilePicker
@@ -16,14 +18,21 @@ import br.com.codecacto.kmplib.platform.rememberMultiFilePicker
 /** As três ações de arquivo da cópia, ligadas aos seletores oficiais de cada plataforma. */
 class BackupFileActions internal constructor(
     private val saveFn: (BackupFile) -> Unit,
-    private val sendFn: (BackupFile) -> Unit,
+    private val sendFn: (BackupFile, (ShareFileResult) -> Unit) -> Unit,
     private val pickFn: () -> Unit,
 ) {
     /** "Salvar arquivo": seletor de destino do sistema (SAF `ACTION_CREATE_DOCUMENT` / `UIDocumentPicker` exportando). */
     fun save(file: BackupFile) = saveFn(file)
 
     /** "Enviar para mim": folha do sistema (e-mail, Drive, WhatsApp). */
-    fun send(file: BackupFile) = sendFn(file)
+    fun send(file: BackupFile) = sendFn(file) {}
+
+    /**
+     * [send] **dizendo como terminou**. Feche a folha "Cópia pronta" e largue os bytes **aqui**, não no
+     * toque: no iPhone, fechar antes derruba a folha de compartilhar. O que cada plataforma sabe
+     * informar está em [ShareFileResult] (no Android, `HANDED_OFF` = a pessoa escolheu um app).
+     */
+    fun send(file: BackupFile, onResult: (ShareFileResult) -> Unit) = sendFn(file, onResult)
 
     /** "Restaurar cópia": seletor de arquivo do sistema; o resultado chega em `onPicked`. */
     fun pick() = pickFn()
@@ -61,10 +70,19 @@ fun rememberBackupFileActions(
     return remember(saver, picker) {
         BackupFileActions(
             saveFn = { f -> saver.save(f.bytes, f.fileName, BackupArchive.MIME_TYPE) },
-            sendFn = { f -> runCatching { getShareHandler().shareFile(f.bytes, f.fileName, BackupArchive.MIME_TYPE) } },
+            sendFn = { f, onResult -> sendBackup(f, onResult) { getShareHandler() } },
             pickFn = { picker() },
         )
     }
+}
+
+/** Sem o contexto da lib o próprio `getShareHandler` lança: também é [ShareFileResult.FAILED]. */
+internal fun sendBackup(file: BackupFile, onResult: (ShareFileResult) -> Unit, shareHandler: () -> ShareHandler) {
+    val handler = runCatching(shareHandler).getOrElse {
+        onResult(ShareFileResult.FAILED)
+        return
+    }
+    handler.shareFileForResult(file.bytes, file.fileName, BackupArchive.MIME_TYPE, onResult = onResult)
 }
 
 /** Teto padrão do arquivo de cópia lido (50 MB — dados + fotos de comprovante). */

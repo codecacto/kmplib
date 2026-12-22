@@ -58,17 +58,21 @@ Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja 
 - Nos quatro últimos, a conferência de conta que sair do provider tem de estar no `identityGate`.
 - Teste de app que comprava com `FakePurchaseRepository` já ativo, sem degraus, passa a ver a assinatura em vez da compra.
 
-## 2.404.0 — fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
+## 2.404.0 — bloqueio do app acima de todas as janelas, fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
 
-> O `VERSION_NAME` sobe na publicação. Conferência de segurança: conforme na 2ª rodada (22/12).
+> Conferência de segurança: conforme na 2ª rodada (22/12), nas duas partes.
 >
-> **Provado** (no servidor, 22/12): 3.653 testes de unidade em core, auth, firebase, platform, sync, ui, familia, ads e backup, 0
-> falhas e 15 pulados (de tela, já pulados antes); os 12 módulos tocados e o umbrella compilam em Android e `iosArm64`, e
-> os testes dos 12 compilam para iPhone. Depois dos ajustes da 2ª conferência, só auth, sync e platform rodaram de novo
-> (1.460 testes, 0 falhas), com core, auth, sync e platform compilando em Android e `iosArm64`. **Não provado:** aparelho, link do framework e troca de conta num app de verdade
+> **Provado** (no servidor, 22/12, as duas partes juntas): a suíte inteira, 6.522 testes de unidade no Android e 3.381 no
+> desktop, 0 falhas e 15 pulados em cada (de tela, já pulados antes); todos os módulos e o umbrella compilam em Android e
+> `iosArm64`, e os testes deles compilam para iPhone. **Não provado:** aparelho, link do framework e troca de conta num app de verdade
 > (`docs/mutirao-kit-pendente.md`).
+>
+> **Bloqueio, envio e limpeza:** Robolectric (Android de verdade, janelas reais) para o bloqueio, o envio, a biometria e o
+> banco em arquivo; portão no desktop. Falta ver em aparelho o iPhone (folha, teclado, VoiceOver, Face ID) e o Android 9.
 
-Aditivo: parâmetro novo tem padrão e entra no fim.
+Aditivo: parâmetro novo tem padrão e entra no fim; método novo de interface tem corpo.
+
+### Sincronização, contas, idioma e lembretes
 
 - **sync/rest, dono da fila (segurança):** o token é lido da sessão atual a cada pedido; se A saía e B entrava com um
   ciclo de A em curso, um item de A podia ser criado na conta de B. Agora cada pedido da fila (itens, fotos, envio pela
@@ -158,6 +162,54 @@ Aditivo: parâmetro novo tem padrão e entra no fim.
   - **Atenção:** `AppPreferences.clear()` não apaga mais os lembretes no iOS. "Apagar meus dados" tem de chamar
     `cancelAllNotifications()`.
   **Consequência:** iPhone restaurado de uma cópia volta sem os lembretes da lib; o app os refaz a partir dos dados dele.
+
+### Bloqueio do app, envio com resultado e limpeza definitiva
+
+- **ui/security, `AppLockGate` — corrige brecha:** folha, diálogo e menu têm janela própria e ficavam **visíveis e
+  utilizáveis com o app trancado**. A cobertura agora é uma janela acima de todas, inclusive das que abrirem depois: no
+  Android a `AppLockActivity` da lib (já no manifesto dela; o app não declara nada), no iPhone uma `UIWindow` acima do
+  nível de alerta (cobre também seletor de arquivo e folha de compartilhar; o teclado é recolhido). O conteúdo continua
+  composto: quem escrevia não perde o texto. Na abertura do app, ele só é composto depois do primeiro destrancar.
+  Trancado, **som, leitura em voz alta e contagem continuam**: se isso revelar algo, pare-os no app ao sair da frente.
+  Diálogo que abre depois da cobertura (resultado do seletor de arquivo, link) fica escondido até destrancar. Se a tela de
+  bloqueio não chegar, a lib pede de novo e, na falta, tranca dentro da própria tela, com o botão. Só nesse caso raro, no
+  Android, as **outras `Activity` do app e da lib são encerradas**: perde-se o que nelas não foi salvo, e quem esperava
+  resultado recebe `RESULT_CANCELED`. A de SDK (compra da loja, login social) continua e entrega o resultado.
+- **platform/privacy, Android — corrige brecha:** `kmpLibPlatformOnResume` apagava o `FLAG_SECURE` que o próprio app tinha
+  ligado, mesmo sem ninguém usar o modo discreto: print e miniatura voltavam no primeiro `onResume`. A lib agora só
+  desliga, tela por tela, o que ela mesma ligou. **Atinge FotuNex e Todos a Bordo.**
+- **`AppLockGate` — o botão "Desbloquear" não respondia ao toque** (a cobertura consumia o evento antes dele).
+- **`AppLockGate(graceMillis = 0)`:** girar o aparelho, abrir outra `Activity` do próprio app e destrancar não trancam de
+  novo; ida ao seletor de arquivo, à câmera e à folha de compartilhar tranca, e o resultado do seletor não se perde. O
+  padrão continua 60 s (KDoc: quem pega o aparelho nesse minuto entra).
+- **platform, `BiometricAuth`:** no Android 9 a senha do aparelho não era reconhecida e o portão **se destrancava
+  sozinho**; a pergunta agora é `KeyguardManager.isDeviceSecure` com o contexto da aplicação, e a combinação de
+  autenticadores alternativa vale para 9 e 10. Novo `deviceLockState()`: `SECURED`/`NOT_SECURED`/`UNKNOWN`; o portão só
+  abre sozinho em `NOT_SECURED`. `isDeviceSecured()` continua. No iPhone a resposta chega na thread principal.
+- **platform/privacy:** `HideFromRecents(blockScreenshots = false)` (e `AppLockGate(blockScreenshots = false)`) esconde só
+  a miniatura e deixa o print livre, do Android 13 em diante. **Antes do 13 não esconde nada**; pergunte a
+  `PrivacyScreen.canHideWithoutBlockingScreenshots`.
+- **platform, `ShareHandler.shareFileForResult`** e **backup, `BackupFileActions.send(file) { resultado -> }`:** dizem como
+  o envio terminou (`ShareFileResult`), para só então fechar a folha e largar os bytes. iPhone: `SENT`/`CANCELLED`/
+  `FAILED`. Android: `HANDED_OFF` quando a pessoa escolhe um app, `UNKNOWN` quando volta sem escolher, `FAILED` se a folha
+  não abriu; o sistema não informa a conclusão.
+- **platform, `ShareHandler`:** falha ao compartilhar texto, link ou imagem registra no log só a classe do erro.
+- **platform, `NotificationScheduler`, iPhone — corrige:** aviso agendado por instante (e o adiamento) tocava pela hora local
+  do novo lugar quando a pessoa viajava. Agora vai em UTC, como já era no Android. Seguem na hora do
+  lugar o diário, o semanal, o `scheduleRollingDaily` e o `scheduleMonthly` sem `timeZoneId`.
+- **platform, iPhone:** `clearKmpLibTemporaryFiles` e a abertura seguinte do `rememberFileSaver` limpam `kmplib_export`,
+  menos o salvamento em andamento. Cancelar dentro de uma opção da folha não apaga mais o arquivo com a folha aberta.
+- **sync:** `DELETE` deixa o texto legível no arquivo do banco. `createSyncDatabase(secureDelete = true)` (padrão `false`)
+  sobrescreve o apagado; `SyncStore.eraseDeletedContent()` faz a limpeza definitiva do "Apagar tudo" (`VACUUM` +
+  `wal_checkpoint(TRUNCATE)`) e devolve se conseguiu; banco próprio: `eraseDeletedDatabaseContent(driver)`.
+- **backup:** `AppBackupManager.inspect` não lança mais com arquivo truncado ou estranho (`CORRUPT`, com
+  `Rejected.reason` para log); `BackupSource.unreadableCount()` → `BackupFile.leftOut` (quantos registros ilegíveis ficaram
+  de fora), gravado no manifesto e lido na restauração por `BackupReadResult.Ready.leftOut`. **O app precisa implementar
+  `unreadableCount()`**: o padrão `null` quer dizer "não informado", e a cópia incompleta segue sem aviso. Arquivos antigos e
+  novos se leem nas duas versões; **sync, `LocalRepository.replaceAll(models)`**: a troca da restauração, numa transação, que não apaga o ilegível.
+- **familia:** `FamilyBackupReadySheet(notice)` mostra o aviso dentro da folha (o da tela fica atrás dela) e
+  `FamilyRestoreConfirmDialog(notice)` aceita o aviso extra.
+- **Só em teste:** Robolectric 4.16 em ui, platform e sync.
 
 ## 2.403.0 — defeitos do kit achados no mutirão de 51 apps (2026-12-22)
 

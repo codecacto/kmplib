@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+
+    <!--
+      Tela de bloqueio do AppLockGate. AppCompat porque o `androidx.biometric` desenha o próprio diálogo
+      nos Androids sem `BiometricPrompt` (até o 8.1), e ele exige esse tema. Sem animação: a tela entra
+      no lugar da cobertura de saída, sem mostrar o app no meio.
+    -->
+    <style name="KmplibAppLockTheme" parent="Theme.AppCompat.DayNight.NoActionBar">
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:windowIsTranslucent">false</item>
+    </style>
+
+</resources>

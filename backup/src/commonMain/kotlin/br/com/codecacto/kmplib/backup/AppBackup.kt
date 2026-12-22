@@ -24,6 +24,11 @@ data class BackupManifest(
     @SerialName("versao_app") val appVersion: String,
     /** Versão do FORMATO do arquivo (não do banco). */
     @SerialName("formato") val format: Int = BackupArchive.FORMAT_VERSION,
+    /**
+     * Quantos registros ficaram DE FORA por estarem ilegíveis. `null` = o app não informou (ou a cópia é
+     * de antes deste campo): **não** é o mesmo que zero. Versão antiga da lib ignora o campo.
+     */
+    @SerialName("registros_de_fora") val leftOut: Int? = null,
 ) {
     /** O instante de [generatedAt], se legível. */
     val generatedInstant: Instant? get() = runCatching { Instant.parse(generatedAt) }.getOrNull()
@@ -91,6 +96,12 @@ object BackupArchive {
  * - [replaceAll]: apaga e grava tudo **numa transação** (SQLDelight `transaction {}`): ou fica tudo
  *   novo, ou nada muda. Lançar exceção aqui = restauração falhou, nada foi alterado.
  *
+ * - [unreadableCount]: quantos registros gravados o app NÃO consegue ler (`LocalRepository.unreadableIds()`).
+ *   Eles não entram na cópia; o número vai no manifesto e chega à pessoa por [BackupFile.leftOut], ao gerar, e
+ *   por [BackupReadResult.Ready.leftOut], ao restaurar em qualquer aparelho. **Implemente**: o padrão `null`
+ *   quer dizer "não informado", e a cópia incompleta passa sem aviso. No [replaceAll], **não os apague**: a
+ *   cópia não os tem (`LocalRepository.replaceAll` já os poupa).
+ *
  * O que a regra do app manda NÃO guardar (ex.: marcas da Confissão) simplesmente não entra no export.
  */
 interface BackupSource {
@@ -100,12 +111,21 @@ interface BackupSource {
 
     suspend fun exportData(): String
     suspend fun exportAttachments(): Map<String, ByteArray> = emptyMap()
+    suspend fun unreadableCount(): Int? = null
     suspend fun migrate(data: String, fromSchema: Int): String = data
     suspend fun replaceAll(data: String, attachments: Map<String, ByteArray>)
 }
 
-/** Uma cópia gerada: o nome proposto e os bytes. */
-class BackupFile(val fileName: String, val bytes: ByteArray, val manifest: BackupManifest)
+/**
+ * Uma cópia gerada: o nome proposto e os bytes.
+ */
+class BackupFile(val fileName: String, val bytes: ByteArray, val manifest: BackupManifest) {
+    /**
+     * Quantos registros ficaram DE FORA por estarem ilegíveis ([BackupSource.unreadableCount]); `null` = o
+     * app não informou. Maior que zero: avise antes de entregar o arquivo como cópia completa.
+     */
+    val leftOut: Int? get() = manifest.leftOut
+}
 
 /** Por que a restauração não aconteceu (nada foi alterado em nenhum dos casos). */
 enum class BackupRestoreError {
@@ -124,8 +144,18 @@ enum class BackupRestoreError {
 
 /** Resultado da leitura prévia (antes de confirmar) e da restauração. */
 sealed interface BackupReadResult {
-    data class Ready(val content: BackupContent) : BackupReadResult
-    data class Rejected(val error: BackupRestoreError) : BackupReadResult
+    data class Ready(val content: BackupContent) : BackupReadResult {
+        /**
+         * Quantos registros ilegíveis ficaram de fora quando a cópia foi feita: diga antes de restaurar.
+         * `null` = a cópia não informa.
+         */
+        val leftOut: Int? get() = content.manifest.leftOut
+    }
+    data class Rejected(val error: BackupRestoreError) : BackupReadResult {
+        /** O motivo técnico, para log (nunca traz conteúdo da cópia); a frase da tela sai de [error]. Fora do `equals`. */
+        var reason: String? = null
+            internal set
+    }
 }
 
 /** Resultado de [AppBackupManager.restore]. */
@@ -149,7 +179,7 @@ class AppBackupManager(
      */
     suspend fun create(): BackupFile {
         val now = clock.now()
-        val manifest = BackupManifest(source.appSlug, source.schemaVersion, now.toString(), source.appVersion)
+        val manifest = BackupManifest(source.appSlug, source.schemaVersion, now.toString(), source.appVersion, leftOut = source.unreadableCount())
         val bytes = BackupArchive.write(BackupContent(manifest, source.exportData(), source.exportAttachments()))
         return BackupFile(BackupArchive.fileName(source.appSlug, now.toLocalDateTime(timeZone()).date), bytes, manifest)
     }
@@ -157,20 +187,27 @@ class AppBackupManager(
     /**
      * Lê e confere [bytes] SEM gravar nada — para o diálogo "Restaurar esta cópia?" mostrar a data. A
      * data local da cópia: `manifest.generatedInstant`.
+     *
+     * Nunca lança: qualquer falha de leitura (arquivo truncado, ZIP estranho) é [BackupRestoreError.CORRUPT].
      */
     fun inspect(bytes: ByteArray): BackupReadResult {
         val content = try {
             BackupArchive.read(bytes)
         } catch (e: CancellationException) {
             throw e
-        } catch (_: Exception) {
+        } catch (e: BackupFormatException) {
+            return corrupt(e.message)
+        } catch (e: Exception) {
             // O arquivo vem de fora: qualquer falha ao ler é "não é uma cópia", nunca um app que fecha.
-            return BackupReadResult.Rejected(BackupRestoreError.CORRUPT)
+            // Só o tipo: a mensagem de um erro de leitura pode citar trecho do arquivo.
+            return corrupt(e::class.simpleName)
         }
         if (content.manifest.app != source.appSlug) return BackupReadResult.Rejected(BackupRestoreError.WRONG_APP)
         if (content.manifest.schema > source.schemaVersion) return BackupReadResult.Rejected(BackupRestoreError.NEWER_SCHEMA)
         return BackupReadResult.Ready(content)
     }
+
+    private fun corrupt(reason: String?) = BackupReadResult.Rejected(BackupRestoreError.CORRUPT).also { it.reason = reason }
 
     /** Restaura [bytes]: confere, migra o esquema antigo e troca tudo (transação do app). */
     suspend fun restore(bytes: ByteArray): BackupRestoreResult {

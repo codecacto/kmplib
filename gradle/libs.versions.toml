@@ -197,6 +197,8 @@ androidx-lifecycle-viewmodel-compose = { module = "org.jetbrains.androidx.lifecy
 # reimplementar observação de ciclo de vida em expect/actual.
 # Google (só Android): ProcessLifecycleOwner — sem par multiplataforma.
 androidx-lifecycle-process = { module = "androidx.lifecycle:lifecycle-process", version = "2.9.4" }
+# Só TESTE (androidUnitTest): Android de verdade na JVM, para provar janelas (AppLockGate) sem emulador.
+robolectric = { module = "org.robolectric:robolectric", version = "4.16" }
 androidx-lifecycle-runtime-compose = { module = "org.jetbrains.androidx.lifecycle:lifecycle-runtime-compose", version.ref = "lifecycle" }
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "credentials" }
 androidx-browser = { module = "androidx.browser:browser", version.ref = "androidxBrowser" }

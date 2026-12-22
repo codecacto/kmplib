@@ -62,6 +62,39 @@ interface ShareHandler {
     fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String = "")
 
     /**
+     * [shareFile] **dizendo como terminou** — para a tela só se fechar, e só largar os bytes, depois.
+     * Fechar no mesmo toque pode derrubar a folha do sistema no iPhone, que é apresentada por cima.
+     *
+     * ```kotlin
+     * share.shareFileForResult(pdf, "relatorio.pdf", "application/pdf") { resultado ->
+     *     if (resultado == ShareFileResult.FAILED) mostrarFalha() else fecharFolha()
+     * }
+     * ```
+     *
+     * **Nunca lança**: a falha chega como [ShareFileResult.FAILED]. [onResult] vem uma vez, na thread
+     * principal. O que cada plataforma sabe informar está em [ShareFileResult]. No Android, se o
+     * sistema matar o app com o destino aberto, [onResult] não chega (não há mais tela para fechar).
+     * No modo infantil, se o adulto não passar pelo portão de pais, chega [ShareFileResult.CANCELLED].
+     *
+     * Default (handler escrito à mão, dublê): chama [shareFile] e responde [ShareFileResult.UNKNOWN].
+     */
+    fun shareFileForResult(
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        title: String = "",
+        onResult: (ShareFileResult) -> Unit,
+    ) {
+        val result = try {
+            shareFile(fileBytes, fileName, mimeType, title)
+            ShareFileResult.UNKNOWN
+        } catch (_: Exception) {
+            ShareFileResult.FAILED
+        }
+        onResult(result)
+    }
+
+    /**
      * Compartilha um **link** com uma mensagem, pelo share sheet nativo (Android `ACTION_SEND` +
      * chooser do sistema; iOS `UIActivityViewController`). Desde 2.195.0.
      *

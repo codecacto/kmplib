@@ -2,6 +2,7 @@ package br.com.codecacto.kmplib.sync
 
 import android.content.Context
 import android.content.pm.ApplicationInfo
+import androidx.sqlite.db.SupportSQLiteDatabase
 import app.cash.sqldelight.driver.android.AndroidSqliteDriver
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.sync.db.SyncDatabase
@@ -42,15 +43,22 @@ object SyncDatabaseHolder {
  *
  * O snippet pronto de `res/xml/data_extraction_rules.xml` está no KDoc do `expect` (commonMain).
  */
-actual fun createSyncDatabase(name: String, excludeFromBackup: Boolean): SyncDatabase {
+actual fun createSyncDatabase(name: String, excludeFromBackup: Boolean, secureDelete: Boolean): SyncDatabase {
     val context = SyncDatabaseHolder.requireContext()
     if (excludeFromBackup) warnIfBackupStillAllowed(context, name)
     val driver = AndroidSqliteDriver(
         schema = SyncDatabase.Schema,
         context = context,
         name = name,
+        callback = object : AndroidSqliteDriver.Callback(SyncDatabase.Schema) {
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                super.onOpen(db)
+                // O PRAGMA devolve o valor aplicado: precisa ser lido, não executado.
+                if (secureDelete) db.query("PRAGMA secure_delete = ON").use { it.moveToFirst() }
+            }
+        },
     )
-    return SyncDatabase(driver)
+    return SyncDatabase(driver).also { SyncDrivers.register(it, driver) }
 }
 
 private const val TAG = "SyncDatabase"

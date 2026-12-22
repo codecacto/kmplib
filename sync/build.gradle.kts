@@ -61,6 +61,13 @@ kotlin {
         // re-emite com gravação em outra entidade — o SQLDelight notifica por TABELA (2.335.2).
         androidUnitTest.dependencies {
             implementation(libs.sqldelight.driver.sqlite)
+            // O driver do Android com SQLite de verdade: secure_delete e a limpeza definitiva do arquivo.
+            implementation(libs.robolectric)
         }
     }
+}
+
+android {
+    // O Robolectric lê o manifesto da lib (FileProvider, Activities).
+    testOptions.unitTests.isIncludeAndroidResources = true
 }

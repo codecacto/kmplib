@@ -40,6 +40,8 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.unit.dp
 import br.com.codecacto.kmplib.familia.components.FamilyAppIcon
 import br.com.codecacto.kmplib.familia.components.FamilyBadge
@@ -294,9 +296,19 @@ fun familyShareOutcome(result: Result<Unit>): FamilyShareOutcome =
 /**
  * Folha **"Cópia pronta"** (02 §10): nome do arquivo + "Salvar arquivo" (seletor de destino do sistema)
  * · "Enviar para mim" (folha do sistema) · "Fechar". Ids `copia-salvar`, `copia-enviar`, `copia-fechar`.
+ *
+ * @param notice aviso DENTRO da folha ("Não foi possível enviar.", "2 registros não entraram na cópia."; id
+ *   `copia-aviso`). Com ela aberta, use isto e não o `FamilyToastState`: a folha tem janela própria, e o aviso
+ *   da tela fica atrás dela. `null` = nada.
  */
 @Composable
-fun FamilyBackupReadySheet(fileName: String, onSave: () -> Unit, onSend: () -> Unit, onClose: () -> Unit) {
+fun FamilyBackupReadySheet(
+    fileName: String,
+    onSave: () -> Unit,
+    onSend: () -> Unit,
+    onClose: () -> Unit,
+    notice: String? = null,
+) {
     val c = FamilyTheme.colors
     FamilySheet(
         onDismiss = onClose,
@@ -314,6 +326,16 @@ fun FamilyBackupReadySheet(fileName: String, onSave: () -> Unit, onSend: () -> U
                 Text(fileName, style = FamilyTheme.type.sm, color = c.mu)
             }
         }
+        if (notice != null) {
+            Row(
+                Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite }.testTag("copia-aviso"),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(FamilyIcons.Alert, null, tint = c.fg, modifier = Modifier.size(22.dp))
+                Text(notice, style = FamilyTheme.type.sm, color = c.fg, modifier = Modifier.weight(1f))
+            }
+        }
     }
 }
 
@@ -321,12 +343,14 @@ fun FamilyBackupReadySheet(fileName: String, onSave: () -> Unit, onSend: () -> U
  * Diálogo **"Restaurar esta cópia?"** (02 §10): "O que está no app agora será trocado pelo que está na
  * cópia de {data}." · Cancelar · Restaurar. A escolha do arquivo é o seletor do SISTEMA, antes deste
  * diálogo (o protótipo só simula a lista). Ids `restaurar-btn-cancelar`, `restaurar-btn-confirmar`.
+ *
+ * @param notice aviso a mais, em parágrafo próprio ("Parte dos registros não será restaurada."). `null` = nada.
  */
 @Composable
-fun FamilyRestoreConfirmDialog(backupDateLabel: String, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+fun FamilyRestoreConfirmDialog(backupDateLabel: String, onConfirm: () -> Unit, onDismiss: () -> Unit, notice: String? = null) {
     FamilyConfirmDialog(
         title = familiaString(Res.string.familia_restore_title),
-        message = familiaString(Res.string.familia_restore_text, backupDateLabel),
+        message = listOfNotNull(familiaString(Res.string.familia_restore_text, backupDateLabel), notice).joinToString("\n\n"),
         confirmLabel = familiaString(Res.string.familia_restore_confirm),
         onConfirm = onConfirm,
         onDismiss = onDismiss,

@@ -389,7 +389,7 @@ interface NotificationScheduler {
         var count = 0
         NotificationPlanning.rollingDaily(now, tz, days, hour, minute).forEachIndexed { i, plan ->
             val content = contentForDay(plan.date) ?: return@forEachIndexed
-            scheduleNotification(idBase + i, content.title, content.body, plan.at, data + ("kmplib.date" to plan.date.toString()), channelId)
+            scheduleNotification(idBase + i, content.title, content.body, plan.at, data + plannedData(plan.date, timeZoneId), channelId)
             count++
         }
         return count
@@ -426,7 +426,7 @@ interface NotificationScheduler {
         var count = 0
         NotificationPlanning.monthly(now, tz, dayOfMonth, hour, minute, months).forEachIndexed { i, plan ->
             val content = contentForMonth(plan.date) ?: return@forEachIndexed
-            scheduleNotification(idBase + i, content.title, content.body, plan.at, data + ("kmplib.date" to plan.date.toString()), channelId)
+            scheduleNotification(idBase + i, content.title, content.body, plan.at, data + plannedData(plan.date, timeZoneId), channelId)
             count++
         }
         return count

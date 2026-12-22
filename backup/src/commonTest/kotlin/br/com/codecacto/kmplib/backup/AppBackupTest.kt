@@ -13,6 +13,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class AppBackupTest {
@@ -183,5 +184,50 @@ class AppBackupTest {
         val file = AppBackupManager(Source(), clock).create()
         val src = Source().apply { failReplace = true }
         assertEquals(BackupRestoreResult.Failed(BackupRestoreError.FAILED), AppBackupManager(src, clock).restore(file.bytes))
+    }
+
+    @Test
+    fun `arquivo cortado em qualquer ponto e recusado com motivo e nunca lanca`() = runTest {
+        val manager = AppBackupManager(Source(), clock) { TimeZone.UTC }
+        val bytes = manager.create().bytes
+        for (n in 0 until bytes.size) {
+            val r = assertIs<BackupReadResult.Rejected>(manager.inspect(bytes.copyOf(n)), "cortado em $n")
+            assertEquals(BackupRestoreError.CORRUPT, r.error)
+            assertTrue(!r.reason.isNullOrBlank())
+        }
+        // Byte trocado em qualquer lugar: aceita ou recusa, mas não derruba o app.
+        for (i in bytes.indices) manager.inspect(bytes.copyOf().also { it[i] = (it[i].toInt() xor 0xFF).toByte() })
+    }
+
+    @Test
+    fun `a copia diz quantos registros ilegiveis ficaram de fora`() = runTest {
+        val com = object : BackupSource by Source() { override suspend fun unreadableCount() = 2 }
+        assertEquals(2, AppBackupManager(com, clock).create().leftOut)
+    }
+
+    @Test
+    fun `quem restaura fica sabendo quantos registros ficaram de fora`() = runTest {
+        val com = object : BackupSource by Source() { override suspend fun unreadableCount() = 2 }
+        val manifesto = ZipStore.read(AppBackupManager(com, clock).create().bytes).getValue("manifesto.json").decodeToString()
+        assertTrue("\"registros_de_fora\":2" in manifesto, manifesto)
+
+        val outroAparelho = AppBackupManager(Source(), clock)
+        val lida = assertIs<BackupReadResult.Ready>(outroAparelho.inspect(AppBackupManager(com, clock).create().bytes))
+        assertEquals(2, lida.leftOut)
+        val nenhum = object : BackupSource by Source() { override suspend fun unreadableCount() = 0 }
+        assertEquals(0, assertIs<BackupReadResult.Ready>(outroAparelho.inspect(AppBackupManager(nenhum, clock).create().bytes)).leftOut)
+        assertNull(outroAparelho.create().leftOut, "não informado não é zero")
+    }
+
+    @Test
+    fun `copia feita antes do campo de registros de fora continua valendo`() = runTest {
+        val antiga = ZipStore.write(
+            listOf(
+                "manifesto.json" to """{"app":"meu-dizimo","esquema":3,"gerado_em":"2026-11-11T15:00:00Z","versao_app":"1.2.0","formato":1}""".encodeToByteArray(),
+                "dados.json" to "{}".encodeToByteArray(),
+            ),
+        )
+        assertNull(assertIs<BackupReadResult.Ready>(AppBackupManager(Source(), clock).inspect(antiga)).leftOut)
+        assertIs<BackupRestoreResult.Restored>(AppBackupManager(Source(), clock).restore(antiga))
     }
 }

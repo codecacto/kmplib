@@ -92,4 +92,24 @@ class HideFromRecentsRequestsTest {
         assertTrue(screen.hidden)
         assertEquals(3, screen.calls)
     }
+
+    private class NiveisPrivacyScreen : PrivacyScreen {
+        override val isSupported = true
+        override val isHidden = false
+        val calls = mutableListOf<Pair<Boolean, Boolean>>()
+        override fun setHidden(hidden: Boolean) = setHidden(hidden, true)
+        override fun setHidden(hidden: Boolean, blockScreenshots: Boolean) { calls += hidden to blockScreenshots }
+    }
+
+    /** App inteiro sem miniatura (print livre) e uma tela que também bloqueia o print. */
+    @Test
+    fun pedidosDiferentesValeOMaisForteEVoltaAoMaisFraco() {
+        val screen = NiveisPrivacyScreen()
+        val requests = HideFromRecentsRequests()
+        requests.acquire(screen, blockScreenshots = false)
+        requests.acquire(screen, blockScreenshots = true)
+        requests.release(screen, blockScreenshots = true)
+        requests.release(screen, blockScreenshots = false)
+        assertEquals(listOf(true to false, true to true, true to false, false to true), screen.calls)
+    }
 }

@@ -23,6 +23,15 @@ defeito: corrige numa versão nova. Este arquivo sai quando a lista fechar.
 - [ ] iPhone reiniciado e ainda trancado: abrir pelo toque num lembrete não apaga os botões nem a fila.
 - [ ] App em inglês: login errado, cadastro com e-mail em uso, senha curta e link de senha vencido, sem português na tela.
 
+### Bloqueio do app, envio e limpeza do banco
+
+- [ ] iPhone: folha, diálogo, teclado, VoiceOver e Face ID com a janela de bloqueio; destrancar devolve o foco à tela.
+- [ ] iPhone: `SyncStore.eraseDeletedContent()` devolve `true` e o texto apagado some do arquivo do banco (`VACUUM` e checkpoint).
+- [ ] iPhone: cancelar dentro de uma opção da folha de compartilhar e depois fechá-la entrega o resultado (`ShareHandler.ios.kt`).
+- [ ] Android 9 e 10: senha do aparelho em tela cheia a partir da `AppLockActivity`, ida e volta, com `graceMillis = 0`.
+- [ ] Android 10 ou mais novo: escolher um arquivo que abre diálogo na volta, trancado; o diálogo não pisca antes da tela de bloqueio
+      e aparece ao destrancar.
+
 ### Adoção da 2.404.0 nos apps
 
 - [ ] Quem usa `registerWithPassword`: conferir `isEmailConflict` antes de marcar o campo de e-mail num

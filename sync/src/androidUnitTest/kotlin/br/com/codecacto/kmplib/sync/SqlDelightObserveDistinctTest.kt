@@ -47,6 +47,10 @@ class SqlDelightObserveDistinctTest {
         override fun updatedAtOf(model: Serie): String? = null
     }
 
+    // O DriverManager é um por processo: se um teste do Robolectric o iniciou antes, no carregador dele, o
+    // driver deste lado ainda não se registrou.
+    init { Class.forName("org.sqlite.JDBC") }
+
     private val driver = JdbcSqliteDriver(JdbcSqliteDriver.IN_MEMORY).also { SyncDatabase.Schema.create(it) }
 
     @AfterTest

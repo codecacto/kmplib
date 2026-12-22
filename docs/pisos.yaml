@@ -53,6 +53,17 @@ pisos:
     motivo: "quem já tinha assinado em outro aparelho podia pagar de novo (a loja não era relida antes da compra), e a compra em dúvida de uma conta podia ser confirmada ou apagada por outra"
     simbolos: [PaywallHost, PaywallViewModel, FamilyPremiumScreen]
 
+  # Hoje atinge Diário de Oração e PontoFirme (os dois usam o portão).
+  - versao: 2.404.0
+    motivo: "app trancado deixava folha e diálogo visíveis e utilizáveis; no Android 9 o bloqueio se abria sozinho; o botão Desbloquear não respondia"
+    simbolos: [AppLockGate]
+
+  # Hoje atinge FotuNex e Todos a Bordo (ligam o FLAG_SECURE por conta própria).
+  - versao: 2.404.0
+    motivo: "a proteção contra print ligada pelo próprio app era apagada na volta à tela (onResume)"
+    padrao: '(addFlags|setFlags)\(.*FLAG_SECURE'
+    rotulo: "FLAG_SECURE ligado pelo app"
+
   - versao: 2.404.0
     motivo: "fila offline: item de uma conta podia subir na conta de quem entrou depois (ligue sessionAccount no DomainApiClient), lote de fotos desistia no 429 e item salvo durante o download sumia"
     simbolos: [RestCrudSyncEngine, RestUploadOutbox, OfflineFirstRestRepository]

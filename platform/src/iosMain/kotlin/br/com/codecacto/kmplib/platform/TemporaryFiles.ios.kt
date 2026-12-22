@@ -28,7 +28,9 @@ internal actual fun clearPlatformTemporaryFiles(olderThanMillis: Long): Int {
     val voz = purgeTemporaryDirectory(AUDIO_CAPTURE_TEMP_DIRECTORY, olderThanMillis)
     val vozBaixada = purgeTemporaryDirectory(AUDIO_PLAYBACK_TEMP_DIRECTORY, olderThanMillis)
     val originais = purgeTemporaryDirectory(ORIGINAL_PHOTO_TEMP_DIRECTORY, olderThanMillis)
-    return compartilhados + gravados + preparados + voz + vozBaixada + originais
+    // "Salvar em Arquivos": tudo o que não é do seletor aberto agora, sem olhar a idade.
+    val exportados = purgeExportedCopies()
+    return compartilhados + gravados + preparados + voz + vozBaixada + originais + exportados
 }
 
 /** Apaga de `NSTemporaryDirectory()/[name]` o que tem idade ≥ [olderThanMillis]. Nunca lança. */

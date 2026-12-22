@@ -18,6 +18,7 @@ import kotlin.concurrent.thread
  * porquê de cada módulo ter o seu.
  */
 fun initKmpLibPlatform(context: Context) {
+    BiometricAuthHolder.init(context)
     ShareHandlerHolder.init(context)
     NotificationSchedulerHolder.init(context)
     TtsControllerHolder.init(context)

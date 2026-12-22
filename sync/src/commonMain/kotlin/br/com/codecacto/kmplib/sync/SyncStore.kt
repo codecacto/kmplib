@@ -196,6 +196,24 @@ interface SyncStore {
 
     /** Apaga TUDO, de TODAS as contas (wipe do aparelho). Para uma conta só, use [deleteAccountData]. */
     fun deleteAll()
+
+    /**
+     * Tira do ARQUIVO do banco o que já foi apagado — o passo final do "Apagar tudo".
+     *
+     * `DELETE` só marca as páginas como livres: o texto continua legível no arquivo (e no `-wal`). Aqui o
+     * banco é reescrito sem elas (`VACUUM`) e o `-wal` é esvaziado (`wal_checkpoint(TRUNCATE)`), fora da
+     * thread da tela. Chame **depois** de [deleteAll] ou [deleteAccountData], com o motor de sync parado
+     * e sem transação aberta.
+     *
+     * @return `true` só quando as duas etapas terminaram; `false` = não prometa à pessoa que saiu tudo
+     *   (banco em uso por outra leitura, disco sem espaço para o `VACUUM`, ou banco que não veio do
+     *   [createSyncDatabase] — nesse caso use [eraseDeletedDatabaseContent] com o driver). Nunca lança.
+     */
+    suspend fun eraseDeletedContent(): Boolean {
+        AppLogger.w("SyncStore", "eraseDeletedContent sem suporte (${this::class.simpleName}).")
+        return false
+    }
+
     fun transaction(body: () -> Unit)
 
     /**
@@ -314,10 +332,19 @@ enum class LegacyRowsPolicy {
  * (Long↔Boolean do espelho). Não contém regra de sync; só persistência local.
  */
 class SqlDelightSyncStore(
-    db: SyncDatabase,
+    private val db: SyncDatabase,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : SyncStore {
     private val q = db.syncEntityQueries
+
+    override suspend fun eraseDeletedContent(): Boolean {
+        val driver = SyncDrivers.driverOf(db)
+        if (driver == null) {
+            AppLogger.w("SyncStore", "eraseDeletedContent: o banco não veio do createSyncDatabase; nada foi feito.")
+            return false
+        }
+        return eraseDeletedDatabaseContent(driver, ioDispatcher)
+    }
 
     private val _accountScope = MutableStateFlow(SyncStore.NO_ACCOUNT)
     override val accountScope: StateFlow<String> = _accountScope.asStateFlow()

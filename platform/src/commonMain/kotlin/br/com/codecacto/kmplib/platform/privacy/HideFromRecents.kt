@@ -27,13 +27,20 @@ import androidx.compose.runtime.remember
  * que a tela de lista, ainda viva atrás dela, tinha pedido.
  *
  * @param enabled `false` não protege nada e não desprotege o que outra tela pediu.
+ * @param blockScreenshots `true` (padrão, o comportamento de sempre) usa `FLAG_SECURE` no Android, que
+ *   também impede print e gravação de tela. `false` esconde **só a miniatura** e deixa o print livre,
+ *   com `Activity.setRecentsScreenshotEnabled(false)`, que existe do **Android 13 (API 33)** em diante.
+ *   **No Android 12L ou mais antigo, `false` não esconde nada**: não há API que separe as duas coisas.
+ *   Para esconder sempre, peça `blockScreenshots = !getPrivacyScreen().canHideWithoutBlockingScreenshots`
+ *   (nos antigos o print fica bloqueado). No iOS não muda nada: o print nunca é bloqueado.
+ *   Com pedidos diferentes ao mesmo tempo vale o mais forte.
  */
 @Composable
-fun HideFromRecents(enabled: Boolean = true) {
+fun HideFromRecents(enabled: Boolean = true, blockScreenshots: Boolean = true) {
     val screen = remember { getPrivacyScreen() }
-    DisposableEffect(screen, enabled) {
-        if (enabled) hideFromRecentsRequests.acquire(screen)
-        onDispose { if (enabled) hideFromRecentsRequests.release(screen) }
+    DisposableEffect(screen, enabled, blockScreenshots) {
+        if (enabled) hideFromRecentsRequests.acquire(screen, blockScreenshots)
+        onDispose { if (enabled) hideFromRecentsRequests.release(screen, blockScreenshots) }
     }
 }
 
@@ -51,19 +58,35 @@ internal val hideFromRecentsRequests = HideFromRecentsRequests()
  */
 internal class HideFromRecentsRequests {
 
-    private var count: Int = 0
+    private var blocking: Int = 0
+    private var thumbnailOnly: Int = 0
+
+    /** O último nível entregue à tela: `null` = descoberta; senão, se o print está bloqueado. */
+    private var applied: Boolean? = null
 
     /** Quantos pedidos estão de pé. Visível para o teste. */
-    val activeRequests: Int get() = count
+    val activeRequests: Int get() = blocking + thumbnailOnly
 
-    fun acquire(screen: PrivacyScreen) {
-        count += 1
-        if (count == 1) screen.setHidden(true)
+    fun acquire(screen: PrivacyScreen, blockScreenshots: Boolean = true) {
+        if (blockScreenshots) blocking += 1 else thumbnailOnly += 1
+        apply(screen)
     }
 
-    fun release(screen: PrivacyScreen) {
-        if (count == 0) return
-        count -= 1
-        if (count == 0) screen.setHidden(false)
+    fun release(screen: PrivacyScreen, blockScreenshots: Boolean = true) {
+        if (blockScreenshots) {
+            if (blocking == 0) return
+            blocking -= 1
+        } else {
+            if (thumbnailOnly == 0) return
+            thumbnailOnly -= 1
+        }
+        apply(screen)
+    }
+
+    private fun apply(screen: PrivacyScreen) {
+        val wanted = if (activeRequests == 0) null else blocking > 0
+        if (wanted == applied) return
+        applied = wanted
+        screen.setHidden(hidden = wanted != null, blockScreenshots = wanted ?: true)
     }
 }
