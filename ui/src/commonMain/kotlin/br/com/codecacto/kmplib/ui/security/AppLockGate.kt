@@ -113,7 +113,8 @@ data class AppLockTexts(
  * espera de resultado recebe `RESULT_CANCELED`. `Activity` de SDK (compra da loja, login social) **não** é
  * encerrada e o resultado dela chega. "Do app" é a que tem os dois primeiros nomes do pacote iguais aos da
  * tela do portão ou do `applicationId`; tela de SDK que mostre conteúdo do app (editor ou recorte de foto)
- * continua à vista nesse caso.
+ * continua à vista nesse caso. **Com pacote `br.com.*` a comparação usa só `br.com`**: a tela de um SDK
+ * brasileiro (`br.com.outraempresa`) também conta como do app e é encerrada, sem entregar o resultado.
  *
  * ### Folga ([graceMillis]) e as idas curtas
  * O padrão é **60 segundos**: por até um minuto fora, o app volta aberto, para quem saiu a copiar um

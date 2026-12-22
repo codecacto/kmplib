@@ -36,8 +36,8 @@ import kotlinx.serialization.json.JsonPrimitive
  * 2. por **ÚLTIMO**, a **conta** de autenticação via [IAuthRepository.deleteAccount] (Firebase Auth).
  *
  * Se o wipe de **dados** falhar (rede/servidor), **aborta sem excluir a conta** — o usuário segue
- * logado e pode repetir. Se o wipe teve êxito mas `deleteAccount()` exigir re-login recente, os dados
- * pessoais já foram removidos (LGPD satisfeita) → [AccountDeletionResult.DataWipedAccountPending]
+ * logado e pode repetir. Se o wipe teve êxito mas `deleteAccount()` exigir re-login recente, falhar ou não
+ * responder em 30 s, os dados pessoais já foram removidos (LGPD satisfeita) → [AccountDeletionResult.DataWipedAccountPending]
  * (resíduo benigno: só o registro de login vazio permanece).
  *
  * @param api cliente do backend de domínio `/v1` (Bearer = Firebase ID token).
@@ -426,8 +426,10 @@ enum class AccountDeletionResult {
     Completed,
 
     /**
-     * **Dados removidos** (LGPD satisfeita), mas a exclusão da conta exigiu re-login recente.
-     * Resta apenas um registro de auth vazio; o usuário o elimina entrando de novo e repetindo.
+     * **Dados removidos** (LGPD satisfeita), mas a conta de login pode ter ficado: o provedor exigiu re-login
+     * recente, falhou ou não respondeu em 30 s (sem resposta, pode até ter excluído). Não diga à pessoa que a
+     * causa foi o login antigo. Resta no máximo um registro de auth vazio; ela o elimina entrando de novo e
+     * repetindo.
      */
     DataWipedAccountPending,
 }

@@ -43,6 +43,8 @@ Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja 
 - **backup:** a cópia com mais de 10.000 arquivos era gravada e nunca mais abria. Agora `AppBackupManager.create()` e
   `BackupArchive.write()` lançam `BackupTooManyFilesException`, sem gravar; divida em cópias de até
   `BackupArchive.MAX_ATTACHMENTS` anexos.
+- **ui, bloqueio no Android:** com a tela de bloqueio recusada pelo sistema e a de um SDK translúcido na frente (compra da
+  loja), sair e voltar pela segunda vez punha sobre ela uma cobertura sem botão. Não põe mais.
 
 **O que cada app remove ao adotar** (até lá funciona, e só lê a loja duas vezes):
 

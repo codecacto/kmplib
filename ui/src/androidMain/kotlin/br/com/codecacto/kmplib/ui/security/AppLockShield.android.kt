@@ -248,6 +248,7 @@ private class AndroidAppLockShield(
     /**
      * Do app = começa como a tela do portão ou como o `applicationId` (os dois primeiros nomes do pacote:
      * `com.empresa`). Na dúvida pende para "do app": encerrar custa menos que mostrar conteúdo trancado.
+     * Em pacote `br.com.empresa` os dois primeiros são só `br.com`: SDK brasileiro também conta como do app.
      */
     private fun isOwn(activity: Activity): Boolean {
         val name = activity.javaClass.name
@@ -280,7 +281,8 @@ private class AndroidAppLockShield(
         // Com a tela do portão já de volta à frente (REORDER_TO_FRONT), ninguém saiu do app.
         if (others.isEmpty() && !activity.isChangingConfigurations && !activity.isFinishing && !isHostStarted) {
             events.onLeave()
-            guard(activity)
+            // Trancado só por dentro, ninguém tiraria a cobertura da tela de um SDK na volta (ver [lockInsideOnly]).
+            if (!insideOnly || !AppLockSession.isLocked || isOwn(activity)) guard(activity)
         }
     }
 

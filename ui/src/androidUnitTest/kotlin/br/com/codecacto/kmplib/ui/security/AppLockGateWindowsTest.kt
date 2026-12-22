@@ -21,6 +21,7 @@ import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.window.Dialog
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
 import br.com.codecacto.kmplib.platform.BiometricAuth
 import br.com.codecacto.kmplib.platform.BiometricType
 import org.junit.runner.RunWith
@@ -330,6 +331,30 @@ class AppLockGateWindowsTest {
         AppLockSession.unlock()
         esperar()
         assertTrue(rascunho != montado, "na volta, a trava estava no lugar do conteúdo")
+    }
+
+    @Test
+    fun `tela translucida de um SDK - sair e voltar duas vezes nao deixa cobertura sem saida`() {
+        val c = abrir()
+        digital.responde = false
+        c.pause() // só pausa: a tela do portão continua à vista por baixo
+        val compra = tela(androidx.activity.ComponentActivity::class.java).setup()
+        esperar()
+        repeat(2) { volta ->
+            compra.pause()
+            c.stop()
+            compra.stop()
+            for (tela in listOf(c.get(), compra.get())) assertEquals(Lifecycle.State.CREATED, tela.lifecycle.currentState, "o app saiu da frente")
+            esperar()
+            // `start()` as deixaria paradas para o sistema, e a volta seguinte não as pararia.
+            c.restart()
+            compra.restart().resume()
+            esperar(3_000)
+            esperar(3_000)
+            assertTrue(AppLockSession.isLocked)
+            assertFalse(compra.get().isFinishing, "volta ${volta + 1}: encerrar perderia o resultado da compra")
+            assertTrue(janelas().none(::ehCobertura), "volta ${volta + 1}: cobertura sem botão prende a pessoa")
+        }
     }
 
     @Test
