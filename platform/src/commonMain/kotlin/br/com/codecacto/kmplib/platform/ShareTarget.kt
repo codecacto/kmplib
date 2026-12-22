@@ -41,10 +41,13 @@ enum class ShareTarget {
  * @property metaAppId App ID do Facebook/Meta do app — **obrigatório** para [ShareTarget.INSTAGRAM_STORIES]
  *   (vai em `source_application`). Ignorado nos demais destinos.
  * @property title título (usado só onde a plataforma mostra).
+ * @property text texto que acompanha a imagem. Vale no WhatsApp do Android (`EXTRA_TEXT`, vira a legenda);
+ *   o caminho direto do WhatsApp no iOS e o Stories aceitam só a imagem.
  */
 data class ShareImageOptions(
     val metaAppId: String? = null,
     val title: String = "",
+    val text: String? = null,
 )
 
 /** Resultado do envio direto. */

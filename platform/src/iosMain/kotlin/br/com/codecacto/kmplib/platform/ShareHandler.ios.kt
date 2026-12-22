@@ -42,8 +42,13 @@ class IosShareHandler : ShareHandler {
         }
     }
 
+    override fun shareImage(imageBytes: ByteArray, fileName: String, title: String) = sendImage(imageBytes, text = null)
+
+    override fun shareImageWithText(imageBytes: ByteArray, fileName: String, text: String, title: String) =
+        sendImage(imageBytes, text)
+
     @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-    override fun shareImage(imageBytes: ByteArray, fileName: String, title: String) {
+    private fun sendImage(imageBytes: ByteArray, text: String?) {
         try {
             val nsData = imageBytes.usePinned { pinned ->
                 NSData.create(bytes = pinned.addressOf(0), length = imageBytes.size.toULong())
@@ -52,9 +57,9 @@ class IosShareHandler : ShareHandler {
             // Bytes que não decodificam como imagem LANÇAM (contrato do ShareHandler, paridade com o
             // Android): antes o método voltava calado, e o chamador registrava um share que não houve.
             val image = UIImage.imageWithData(nsData)
-                ?: throw IllegalArgumentException("os bytes de '$fileName' não são uma imagem decodificável")
+                ?: throw IllegalArgumentException("os bytes não são uma imagem decodificável")
             val activityController = UIActivityViewController(
-                activityItems = listOf(image),
+                activityItems = listOfNotNull(image, whatsAppFileShareText(text)),
                 applicationActivities = null
             )
             presentActivityController(activityController)

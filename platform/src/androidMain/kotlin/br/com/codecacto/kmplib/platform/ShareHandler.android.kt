@@ -91,7 +91,13 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
         shareFile(imageBytes, fileName, getMimeType(fileName), title)
     }
 
-    override fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String) {
+    override fun shareImageWithText(imageBytes: ByteArray, fileName: String, text: String, title: String) =
+        sendFile(imageBytes, fileName, getMimeType(fileName), title, text)
+
+    override fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String) =
+        sendFile(fileBytes, fileName, mimeType, title, text = null)
+
+    private fun sendFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String, text: String?) {
         try {
             // Purga ANTES de gravar: o arquivo deste share é o mais novo do diretório, então nunca é
             // vítima da própria limpeza — e o resíduo dos shares anteriores não fica para sempre.
@@ -114,6 +120,7 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
+                whatsAppFileShareText(text)?.let { putExtra(Intent.EXTRA_TEXT, it) }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             launchChooser(intent, title)
@@ -190,6 +197,7 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
                     type = mime
                     setPackage(whatsAppPackage())
                     putExtra(Intent.EXTRA_STREAM, uri)
+                    whatsAppFileShareText(options.text)?.let { putExtra(Intent.EXTRA_TEXT, it) }
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 ShareTarget.INSTAGRAM_STORIES -> Intent(INSTAGRAM_STORIES_ANDROID_ACTION).apply {

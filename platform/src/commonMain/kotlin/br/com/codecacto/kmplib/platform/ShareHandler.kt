@@ -41,6 +41,15 @@ interface ShareHandler {
     fun shareImage(imageBytes: ByteArray, fileName: String, title: String = "")
 
     /**
+     * Compartilha a imagem **com um texto** pela folha do sistema. O app que recebe decide o que usa
+     * (o WhatsApp põe como legenda; outros ficam só com a imagem). Texto em branco = [shareImage].
+     * Default (handler escrito à mão): só a imagem.
+     * @throws Exception se o compartilhamento não puder ser iniciado.
+     */
+    fun shareImageWithText(imageBytes: ByteArray, fileName: String, text: String, title: String = "") =
+        shareImage(imageBytes, fileName, title)
+
+    /**
      * Compartilha um arquivo.
      * @param fileBytes Bytes do arquivo
      * @param fileName Nome do arquivo

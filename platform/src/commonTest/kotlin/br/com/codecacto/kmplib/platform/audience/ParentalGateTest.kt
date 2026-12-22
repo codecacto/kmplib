@@ -198,6 +198,9 @@ class ParentalGateTest {
         assertEquals(listOf("link"), fake.calls)
         // Limpeza não é saída.
         assertEquals(7, handler.clearSharedFiles(0))
+        handler.shareImageWithText(ByteArray(0), "a.png", "legenda")
+        ParentalGate.resolve(ParentalGate.pending.value!!, true)
+        assertEquals("image+text", fake.calls.last())
         assertEquals(SharedFilesCleanup(7, 2), handler.cleanUpSharedFiles(0))
         fake.fail = true
         handler.shareText("t")
@@ -236,6 +239,7 @@ class ParentalGateTest {
             calls += "text"
         }
         override fun shareImage(imageBytes: ByteArray, fileName: String, title: String) { calls += "image" }
+        override fun shareImageWithText(imageBytes: ByteArray, fileName: String, text: String, title: String) { calls += "image+text" }
         override fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String) { calls += "file" }
         override fun shareLink(url: String, message: String, title: String) { calls += "link" }
         override fun clearSharedFiles(olderThanMillis: Long): Int = 7

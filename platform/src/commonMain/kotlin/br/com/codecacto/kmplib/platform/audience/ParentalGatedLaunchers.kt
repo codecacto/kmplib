@@ -45,6 +45,8 @@ internal class ParentalGatedShareHandler(private val delegate: ShareHandler) : S
     override fun shareText(text: String, title: String) = gated { delegate.shareText(text, title) }
     override fun shareImage(imageBytes: ByteArray, fileName: String, title: String) =
         gated { delegate.shareImage(imageBytes, fileName, title) }
+    override fun shareImageWithText(imageBytes: ByteArray, fileName: String, text: String, title: String) =
+        gated { delegate.shareImageWithText(imageBytes, fileName, text, title) }
     override fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String) =
         gated { delegate.shareFile(fileBytes, fileName, mimeType, title) }
     override fun shareLink(url: String, message: String, title: String) =
@@ -53,6 +55,7 @@ internal class ParentalGatedShareHandler(private val delegate: ShareHandler) : S
 
     override fun cleanUpSharedFiles(olderThanMillis: Long): SharedFilesCleanup =
         delegate.cleanUpSharedFiles(olderThanMillis)
+
     override fun isInstalled(target: ShareTarget, options: ShareImageOptions): Boolean =
         delegate.isInstalled(target, options)
 
