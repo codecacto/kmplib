@@ -934,6 +934,24 @@ class PaywallViewModelTest {
         return PurchaseGuard(memory, { store.answer() }, clock)
     }
 
+    @Test
+    fun `aparelho que nao le o registro mostra a saida e nao abre a folha`() {
+        val memory = object : PurchaseDoubtMemory {
+            override suspend fun load(): PurchaseDoubt? = throw IllegalStateException("E/S")
+            override suspend fun save(doubt: PurchaseDoubt) = Unit
+            override suspend fun clear() = Unit
+        }
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = viewModel(store, guard = PurchaseGuard(memory, { store.answer() }, { 1_800_000_000_000L }))
+        vm.onAction(PaywallHostAction.Load)
+        dispatcher.scheduler.advanceTimeBy(5_000)
+        vm.buy()
+        dispatcher.scheduler.advanceTimeBy(5_000)
+        assertFalse(vm.paywall.isPurchasing)
+        assertEquals(PaywallMessages().purchaseErrors.purchaseRecordUnreadable, vm.paywall.error)
+        assertEquals(0, store.purchaseCount)
+    }
+
     private fun FakeStore.answer(): StoreSubscriptionAnswer =
         subscription?.takeIf { it.isActive }?.let { StoreSubscriptionAnswer.Active(it) } ?: StoreSubscriptionAnswer.Inactive
 

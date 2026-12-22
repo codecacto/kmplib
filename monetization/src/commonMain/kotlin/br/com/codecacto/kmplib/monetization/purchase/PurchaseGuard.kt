@@ -14,6 +14,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -152,6 +153,12 @@ enum class PurchaseGuardCheck {
      * anterior?". Só o "não" da pessoa libera ([PurchaseGuard.confirmUnpaid]).
      */
     CONFIRM_PREVIOUS,
+
+    /**
+     * O aparelho não deixou ler se há uma compra em dúvida, mesmo tentando de novo: não abra a compra; mostre
+     * [PurchaseErrorTexts.purchaseRecordUnreadable]. A próxima conferência lê outra vez.
+     */
+    UNREADABLE,
 }
 
 /**
@@ -173,6 +180,7 @@ enum class PurchaseGuardCheck {
  *     PurchaseGuardCheck.ALREADY_ACTIVE -> liberar()
  *     PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> Unit   // o state já mostra
  *     PurchaseGuardCheck.NO_ANSWER -> erro(textos.storeUnanswered)
+ *     PurchaseGuardCheck.UNREADABLE -> erro(textos.purchaseRecordUnreadable)
  *     PurchaseGuardCheck.CONFIRM_PREVIOUS -> perguntar(vista = guard.state.value.doubt)   // PreviousPurchaseDialog
  * }
  *
@@ -190,6 +198,8 @@ enum class PurchaseGuardCheck {
  * - O tempo nunca apaga a dúvida. Ela sai com a loja mostrando a assinatura ou com [confirmUnpaid].
  *   Restaurar sem resultado também não a apaga.
  * - Registro gravado que não dá para ler vale como `PAYMENT_PENDING` a partir de agora.
+ * - Falha do aparelho ao ler (e não um registro estragado) não vira "sem dúvida": a leitura é repetida e,
+ *   persistindo, a compra não abre ([PurchaseGuardCheck.UNREADABLE]). Falha ao gravar não impede a compra.
  * - Qualquer leitura da loja com a assinatura ativa encerra a dúvida, dentro ou fora do paywall. Exceção: na
  *   troca de plano, só quando o produto ativo é o pedido ([PurchaseDoubt.previousStoreProductId]).
  * - Cancelar ou ser recusado desfaz só a marca daquela tentativa.
@@ -272,28 +282,45 @@ class PurchaseGuard internal constructor(
     private fun PurchaseDoubt.mustWait(): Boolean =
         asksToWait && nowEpochMillis() - recordedAtEpochMillis < WAIT_LIMIT_MS
 
-    /** Traz a dúvida gravada no aparelho. Barato: lê o aparelho uma vez por processo. */
+    /**
+     * Traz a dúvida gravada no aparelho. Barato: lê o aparelho uma vez por processo. Se a leitura falhar, a
+     * próxima chamada tenta de novo.
+     */
     suspend fun restore() {
         if (!held().loaded) {
-            var unreadable = false
+            var damaged = false
             disk.withLock {
                 if (held().loaded) return@withLock
-                val saved = guarded("leitura") {
-                    try {
-                        memory.load()
-                    } catch (e: IllegalArgumentException) {
-                        // Havia uma compra em dúvida e não se sabe qual (a falha do JSON é deste tipo).
-                        AppLogger.w(TAG, "registro da compra em dúvida ilegível (${e::class.simpleName})")
-                        unreadable = true
-                        PurchaseDoubt(UNKNOWN_PRODUCT, PurchaseErrorCode.PAYMENT_PENDING, nowEpochMillis())
-                    }
-                }
-                mutate { h -> if (h.loaded) h else h.copy(loaded = true, doubt = h.doubt ?: saved) }
+                val read = readMemory() ?: return@withLock
+                damaged = read.damaged
+                mutate { h -> if (h.loaded) h else h.copy(loaded = true, doubt = h.doubt ?: read.doubt) }
             }
             // Na hora: sem gravar, cada abertura do app recomeçaria a espera.
-            if (unreadable) sync()
+            if (damaged) sync()
         }
         publish()
+    }
+
+    private class MemoryRead(val doubt: PurchaseDoubt?, val damaged: Boolean = false)
+
+    /** `null` = o aparelho não respondeu em nenhuma tentativa: não se sabe se há dúvida. */
+    private suspend fun readMemory(): MemoryRead? {
+        repeat(READ_ATTEMPTS) { attempt ->
+            if (attempt > 0) delay(READ_RETRY_MS)
+            try {
+                return MemoryRead(memory.load())
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: IllegalArgumentException) {
+                // Havia uma compra em dúvida e não se sabe qual (a falha do JSON é deste tipo).
+                AppLogger.w(TAG, "registro da compra em dúvida ilegível (${e::class.simpleName})")
+                val doubt = PurchaseDoubt(UNKNOWN_PRODUCT, PurchaseErrorCode.PAYMENT_PENDING, nowEpochMillis())
+                return MemoryRead(doubt, damaged = true)
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "leitura da compra em dúvida falhou (${e::class.simpleName})")
+            }
+        }
+        return null
     }
 
     /**
@@ -305,6 +332,7 @@ class PurchaseGuard internal constructor(
     suspend fun check(read: suspend () -> StoreSubscriptionAnswer = readStore): PurchaseGuardCheck {
         restore()
         val before = held()
+        if (!before.loaded) return PurchaseGuardCheck.UNREADABLE
         if (before.purchasing != null) return PurchaseGuardCheck.IN_PROGRESS
         if (before.visibleDoubt() == null) return PurchaseGuardCheck.ALLOWED
         rebaseFutureDoubt()
@@ -345,8 +373,8 @@ class PurchaseGuard internal constructor(
     }
 
     /**
-     * Marca a compra, no aparelho inclusive, **antes** de abrir a folha. `false` = não abra: há outra em curso
-     * ou uma em dúvida, qualquer que seja ([check] diz o que fazer). Prefira [purchase], que marca, compra e
+     * Marca a compra, no aparelho inclusive, **antes** de abrir a folha. `false` = não abra: há outra em curso,
+     * uma em dúvida, qualquer que seja, ou não deu para ler se há ([check] diz o que fazer). Prefira [purchase], que marca, compra e
      * encerra.
      *
      * @param activeStoreProductId o produto que já está ativo (troca de plano); `null` = não há assinatura.
@@ -369,7 +397,7 @@ class PurchaseGuard internal constructor(
         )
         var started = false
         mutate { h ->
-            started = h.purchasing == null && h.visibleDoubt() == null
+            started = h.loaded && h.purchasing == null && h.visibleDoubt() == null
             if (!started) {
                 h
             } else {
@@ -512,19 +540,18 @@ class PurchaseGuard internal constructor(
     private suspend fun sync() = withContext(NonCancellable) {
         disk.withLock {
             val h = held()
-            if (h.loaded) guarded("gravação") { if (h.doubt == null) memory.clear() else memory.save(h.doubt) }
+            if (h.loaded) writing { if (h.doubt == null) memory.clear() else memory.save(h.doubt) }
         }
         Unit
     }
 
-    /** Falha do aparelho não impede a compra: a trava segue valendo neste processo. */
-    private suspend fun <T> guarded(what: String, block: suspend () -> T): T? = try {
+    /** Falha ao gravar não impede a compra: a trava segue valendo neste processo. */
+    private suspend fun writing(block: suspend () -> Unit) = try {
         block()
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        AppLogger.w(TAG, "$what da compra em dúvida falhou (${e::class.simpleName})")
-        null
+        AppLogger.w(TAG, "gravação da compra em dúvida falhou (${e::class.simpleName})")
     }
 
     companion object {
@@ -532,6 +559,9 @@ class PurchaseGuard internal constructor(
 
         /** Havia um registro, e não deu para ler de qual plano. */
         private const val UNKNOWN_PRODUCT = "desconhecido"
+
+        private const val READ_ATTEMPTS = 3
+        private const val READ_RETRY_MS = 200L
 
         /** Depois deste prazo, a loja respondendo sem a compra leva à pergunta, e a pessoa pode liberar outra. */
         const val WAIT_LIMIT_MS: Long = 72L * 60 * 60 * 1000

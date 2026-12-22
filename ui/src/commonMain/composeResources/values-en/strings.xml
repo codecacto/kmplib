@@ -248,6 +248,7 @@
     <string name="kmplib_purchase_unknown">Could not complete the purchase. Try again.</string>
     <string name="kmplib_purchase_paid_without_access">Payment being processed. Do not buy again: in a few minutes, use "Restore purchases" to unlock access.</string>
     <string name="kmplib_purchase_store_unanswered">The store has not responded about your purchase. If you completed the payment, do not buy again: use "Restore purchases" in a few minutes. If you did not, check your connection and tap the plan again.</string>
+    <string name="kmplib_purchase_record_unreadable">We could not check on this device whether there is a previous purchase. If you have already paid, use "Restore purchases". If you have not, close and reopen the app and tap the plan again. If it continues, contact support.</string>
     <string name="kmplib_previous_purchase_title">Did you complete the previous payment?</string>
     <string name="kmplib_previous_purchase_message">The store does not show your last purchase yet. If you completed the payment, do not buy again.</string>
     <string name="kmplib_previous_purchase_not_paid">I did not complete the payment</string>

@@ -19,6 +19,7 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_ineligible
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_cancelled
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_unknown
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_paid_without_access
+import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_record_unreadable
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_store_unanswered
 
 /**
@@ -159,6 +160,11 @@ data class PurchaseErrorTexts(
         "A loja não respondeu sobre a sua compra. Se você concluiu o pagamento, não compre de novo: use " +
             "\"Restaurar compras\" em alguns minutos. Se não concluiu, verifique a conexão e toque de novo " +
             "no plano.",
+    /** Não deu para ler no aparelho se há compra em dúvida ([PurchaseGuardCheck.UNREADABLE]). */
+    val purchaseRecordUnreadable: String =
+        "Não foi possível conferir neste aparelho se há uma compra anterior. Se você já pagou, use " +
+            "\"Restaurar compras\". Se não pagou, feche e abra o app e toque de novo no plano. Se continuar, " +
+            "fale com o suporte.",
 )
 
 /**
@@ -207,6 +213,7 @@ suspend fun loadPurchaseErrorTexts(): PurchaseErrorTexts =
             unknown = kmpGetString(Res.string.kmplib_purchase_unknown),
             paidWithoutAccess = kmpGetString(Res.string.kmplib_purchase_paid_without_access),
             storeUnanswered = kmpGetString(Res.string.kmplib_purchase_store_unanswered),
+            purchaseRecordUnreadable = kmpGetString(Res.string.kmplib_purchase_record_unreadable),
         )
     } catch (e: CancellationException) {
         throw e
@@ -232,4 +239,5 @@ fun rememberPurchaseErrorTexts(): PurchaseErrorTexts = PurchaseErrorTexts(
     unknown = kmpStringResource(Res.string.kmplib_purchase_unknown),
     paidWithoutAccess = kmpStringResource(Res.string.kmplib_purchase_paid_without_access),
     storeUnanswered = kmpStringResource(Res.string.kmplib_purchase_store_unanswered),
+    purchaseRecordUnreadable = kmpStringResource(Res.string.kmplib_purchase_record_unreadable),
 )

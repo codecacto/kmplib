@@ -309,4 +309,51 @@ class PurchaseGuardTest {
         assertEquals(PurchaseGuardCheck.ALREADY_ACTIVE, open().check())
         assertNull(saved())
     }
+
+    /** Aparelho que falha as [failures] primeiras leituras. */
+    private class FailingDisk(private val real: PurchaseDoubtMemory, var failures: Int) : PurchaseDoubtMemory by real {
+        var loads = 0
+        override suspend fun load(): PurchaseDoubt? {
+            loads++
+            if (failures-- > 0) throw IllegalStateException("E/S")
+            return real.load()
+        }
+    }
+
+    @Test
+    fun `falha passageira de leitura e refeita e a duvida gravada aparece`() = runTest {
+        memory.save(PurchaseDoubt("m", PurchaseErrorCode.PAYMENT_PENDING, now))
+        val disk = FailingDisk(memory, failures = 2)
+        val guard = PurchaseGuard(disk, { answer }, { now })
+        assertEquals(PurchaseGuardCheck.WAIT, guard.check())
+        assertEquals(3, disk.loads)
+    }
+
+    @Test
+    fun `leitura que segue falhando nao libera a compra, e a proxima conferencia le de novo`() = runTest {
+        memory.save(PurchaseDoubt("m", PurchaseErrorCode.PAYMENT_PENDING, now))
+        val disk = FailingDisk(memory, failures = 6)
+        val guard = PurchaseGuard(disk, { answer }, { now })
+        assertEquals(PurchaseGuardCheck.UNREADABLE, guard.check())
+        assertNull(guard.purchase("anual") { error("não devia abrir") })
+        assertEquals("m", saved()?.productId, "a dúvida gravada não é sobrescrita")
+
+        assertEquals(PurchaseGuardCheck.WAIT, guard.check())
+        assertEquals("m", guard.state.value.doubt?.productId)
+    }
+
+    @Test
+    fun `falha ao gravar nao impede a compra`() = runTest {
+        val guard = PurchaseGuard(
+            object : PurchaseDoubtMemory {
+                override suspend fun load(): PurchaseDoubt? = null
+                override suspend fun save(doubt: PurchaseDoubt) = throw IllegalStateException("E/S")
+                override suspend fun clear() = Unit
+            },
+            { answer },
+            { now },
+        )
+        assertEquals(PurchaseGuardCheck.ALLOWED, guard.check())
+        assertEquals<PurchaseOutcome?>(PurchaseOutcome.Ativado, guard.purchase("m") { PurchaseOutcome.Ativado })
+    }
 }

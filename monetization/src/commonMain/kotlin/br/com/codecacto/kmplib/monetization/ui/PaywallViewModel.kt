@@ -953,6 +953,7 @@ class PaywallViewModel(
             PurchaseGuardCheck.ALREADY_ACTIVE -> finish(PurchaseOutcome.Ativado, PaymentAlertKind.CompraFalhou)
             PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> showWaiting()
             PurchaseGuardCheck.NO_ANSWER -> showWaiting { it.purchaseErrors.storeUnanswered }
+            PurchaseGuardCheck.UNREADABLE -> showWaiting { it.purchaseErrors.purchaseRecordUnreadable }
             PurchaseGuardCheck.CONFIRM_PREVIOUS -> {
                 if (saidUnpaid != null && guard.confirmUnpaid(saidUnpaid)) return true
                 askPreviousPurchase(packageId, guard.state.value.doubt)

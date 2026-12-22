@@ -248,6 +248,7 @@
     <string name="kmplib_purchase_unknown">No se pudo completar la compra. Inténtelo de nuevo.</string>
     <string name="kmplib_purchase_paid_without_access">Pago en proceso. No compre de nuevo: en unos minutos, use "Restaurar compras" para habilitar el acceso.</string>
     <string name="kmplib_purchase_store_unanswered">La tienda no respondió sobre su compra. Si completó el pago, no compre de nuevo: use "Restaurar compras" en unos minutos. Si no lo completó, verifique la conexión y toque el plan de nuevo.</string>
+    <string name="kmplib_purchase_record_unreadable">No fue posible comprobar en este dispositivo si hay una compra anterior. Si ya pagó, use "Restaurar compras". Si no pagó, cierre y abra la app y toque el plan de nuevo. Si continúa, hable con el soporte.</string>
     <string name="kmplib_previous_purchase_title">¿Completó el pago anterior?</string>
     <string name="kmplib_previous_purchase_message">La tienda aún no muestra su última compra. Si completó el pago, no compre de nuevo.</string>
     <string name="kmplib_previous_purchase_not_paid">No completé el pago</string>
