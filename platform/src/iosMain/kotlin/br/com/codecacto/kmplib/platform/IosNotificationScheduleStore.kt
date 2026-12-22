@@ -37,17 +37,22 @@ internal class IosNotificationScheduleStore : NotificationScheduleStore {
 
     override fun clear() {
         defaults.removeObjectForKey(KEY_ITEMS)
+        defaults.removeObjectForKey(KEY_UNREADABLE)
+    }
+
+    override val wasUnreadable: Boolean get() = defaults.boolForKey(KEY_UNREADABLE)
+
+    override fun acknowledgeUnreadable() {
+        defaults.removeObjectForKey(KEY_UNREADABLE)
     }
 
     private fun read(): Map<Int, ScheduledNotification> {
         val raw = defaults.stringForKey(KEY_ITEMS) ?: return emptyMap()
-        return try {
-            json.decodeFromString<List<ScheduledNotification>>(raw).associateBy { it.id }
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Registro de notificações ilegível — descartando", e)
-            defaults.removeObjectForKey(KEY_ITEMS)
-            emptyMap()
-        }
+        decodeScheduleRegistry(raw)?.let { return it }
+        AppLogger.e(TAG, "Registro de notificações ilegível — descartando")
+        defaults.removeObjectForKey(KEY_ITEMS)
+        defaults.setBool(true, KEY_UNREADABLE)
+        return emptyMap()
     }
 
     private fun write(items: Map<Int, ScheduledNotification>) {
@@ -58,6 +63,7 @@ internal class IosNotificationScheduleStore : NotificationScheduleStore {
     private companion object {
         const val TAG = "NotificationStore"
         const val KEY_ITEMS = "kmplib_scheduled_notifications"
+        const val KEY_UNREADABLE = "kmplib_scheduled_notifications_unreadable"
 
         val json = notificationScheduleJson
     }

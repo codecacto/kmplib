@@ -41,20 +41,24 @@ internal class AndroidNotificationScheduleStore(
     }
 
     override fun clear() {
-        prefs.edit().remove(KEY_ITEMS).apply()
+        prefs.edit().remove(KEY_ITEMS).remove(KEY_UNREADABLE).apply()
+    }
+
+    override val wasUnreadable: Boolean get() = prefs.getBoolean(KEY_UNREADABLE, false)
+
+    override fun acknowledgeUnreadable() {
+        prefs.edit().remove(KEY_UNREADABLE).apply()
     }
 
     private fun read(): Map<Int, ScheduledNotification> {
         val raw = prefs.getString(KEY_ITEMS, null) ?: return emptyMap()
-        return try {
-            json.decodeFromString<List<ScheduledNotification>>(raw).associateBy { it.id }
-        } catch (e: Exception) {
-            // Registro corrompido (formato antigo, escrita interrompida): melhor recomeçar vazio do
-            // que derrubar o boot do app inteiro por causa de um JSON quebrado.
-            AppLogger.e(TAG, "Registro de notificações ilegível — descartando", e)
-            prefs.edit().remove(KEY_ITEMS).apply()
-            emptyMap()
-        }
+        decodeScheduleRegistry(raw)?.let { return it }
+        // Registro corrompido (formato antigo, escrita interrompida): melhor recomeçar vazio do que
+        // derrubar o boot do app inteiro por causa de um JSON quebrado. A marca fica, para o app
+        // saber que os lembretes se perderam em vez de ler "não há lembrete".
+        AppLogger.e(TAG, "Registro de notificações ilegível — descartando")
+        prefs.edit().remove(KEY_ITEMS).putBoolean(KEY_UNREADABLE, true).apply()
+        return emptyMap()
     }
 
     private fun write(items: Map<Int, ScheduledNotification>) {
@@ -66,6 +70,7 @@ internal class AndroidNotificationScheduleStore(
         private const val TAG = "NotificationStore"
         private const val PREFS_NAME = "kmplib_scheduled_notifications"
         private const val KEY_ITEMS = "items"
+        private const val KEY_UNREADABLE = "items_unreadable"
 
         /**
          * Tolerante a campo novo/desconhecido: um registro gravado por versão anterior é lido sem

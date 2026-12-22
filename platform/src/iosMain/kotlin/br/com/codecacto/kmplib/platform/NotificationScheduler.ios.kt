@@ -325,6 +325,15 @@ class IosNotificationScheduler : NotificationScheduler {
 
     override fun scheduledNotifications(): List<ScheduledNotification> = store.all()
 
+    override fun scheduleRegistryState(): ScheduleRegistryState {
+        store.all() // a leitura é que descobre o registro ilegível
+        return if (store.wasUnreadable) ScheduleRegistryState.UNREADABLE else ScheduleRegistryState.OK
+    }
+
+    override fun acknowledgeUnreadableRegistry() {
+        store.acknowledgeUnreadable()
+    }
+
     /**
      * Adia o agendamento [id] em [minutes] minutos.
      *

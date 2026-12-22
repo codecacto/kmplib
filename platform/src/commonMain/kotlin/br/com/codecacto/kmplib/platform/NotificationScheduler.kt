@@ -277,6 +277,19 @@ interface NotificationScheduler {
     fun scheduledNotifications(): List<ScheduledNotification> = emptyList()
 
     /**
+     * Diz se a lista vazia de [scheduledNotifications] é "não há lembrete" ou "havia, e o registro se
+     * perdeu" ([ScheduleRegistryState.UNREADABLE]).
+     *
+     * Em `UNREADABLE` o app reagenda a partir dos dados dele (cancelando antes os ids que conhece: o
+     * iOS e o `AlarmManager` ainda podem ter os disparos antigos armados) ou avisa a pessoa, e então
+     * chama [acknowledgeUnreadableRegistry]. O estado sobrevive ao fechamento do app até isso.
+     */
+    fun scheduleRegistryState(): ScheduleRegistryState = ScheduleRegistryState.OK
+
+    /** Encerra o estado [ScheduleRegistryState.UNREADABLE]. [cancelAllNotifications] também encerra. */
+    fun acknowledgeUnreadableRegistry() {}
+
+    /**
      * Reconcilia o registro persistente da lib com o sistema operacional.
      *
      * **Android:** reagenda no `AlarmManager` tudo o que estiver registrado (o `AlarmManager` é

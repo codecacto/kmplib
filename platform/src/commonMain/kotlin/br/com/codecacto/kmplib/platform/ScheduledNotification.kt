@@ -125,6 +125,24 @@ data class ScheduledNotification(
         get() = if (snoozedUntilMillis > 0L) snoozedUntilMillis else triggerAtMillis
 }
 
+/** Lê o registro gravado; `null` = existe e está **ilegível** (diferente de vazio). */
+internal fun decodeScheduleRegistry(raw: String): Map<Int, ScheduledNotification>? = try {
+    notificationScheduleJson.decodeFromString<List<ScheduledNotification>>(raw).associateBy { it.id }
+} catch (e: IllegalArgumentException) {
+    // `SerializationException` é um `IllegalArgumentException`. O conteúdo não vai para o log: o
+    // título de um lembrete pode ser dado de saúde.
+    null
+}
+
+/** O que a lib sabe do próprio registro de lembretes. Ver [NotificationScheduler.scheduleRegistryState]. */
+enum class ScheduleRegistryState {
+    /** Lido normalmente; lista vazia quer dizer "não há lembrete". */
+    OK,
+
+    /** O registro estava ilegível e foi descartado: havia lembretes, e eles precisam ser recriados. */
+    UNREADABLE,
+}
+
 /**
  * Registro persistente dos agendamentos feitos pela lib.
  *
@@ -137,6 +155,12 @@ data class ScheduledNotification(
  * passou. **Não é banco de domínio** — quem precisa de histórico de doses guarda no próprio app.
  */
 interface NotificationScheduleStore {
+    /** `true` depois que um registro gravado não pôde ser lido e foi descartado. Só [clear] ou [acknowledgeUnreadable] desligam. */
+    val wasUnreadable: Boolean get() = false
+
+    /** O app já avisou a pessoa (ou recriou os lembretes): desliga [wasUnreadable]. */
+    fun acknowledgeUnreadable() {}
+
     fun all(): List<ScheduledNotification>
     fun get(id: Int): ScheduledNotification?
     fun put(notification: ScheduledNotification)

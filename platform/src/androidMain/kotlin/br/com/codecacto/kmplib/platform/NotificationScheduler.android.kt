@@ -401,6 +401,16 @@ class AndroidNotificationScheduler : NotificationScheduler {
 
     override fun scheduledNotifications(): List<ScheduledNotification> = store?.all().orEmpty()
 
+    override fun scheduleRegistryState(): ScheduleRegistryState {
+        val current = store ?: return ScheduleRegistryState.OK
+        current.all() // a leitura é que descobre o registro ilegível
+        return if (current.wasUnreadable) ScheduleRegistryState.UNREADABLE else ScheduleRegistryState.OK
+    }
+
+    override fun acknowledgeUnreadableRegistry() {
+        store?.acknowledgeUnreadable()
+    }
+
     /**
      * Reagenda no `AlarmManager` tudo o que estiver no registro persistente.
      *

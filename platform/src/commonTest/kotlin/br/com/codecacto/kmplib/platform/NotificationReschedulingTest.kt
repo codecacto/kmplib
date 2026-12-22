@@ -315,6 +315,15 @@ class NotificationReschedulingTest {
     }
 
     @Test
+    fun `registro ilegivel nao se confunde com registro vazio`() {
+        assertEquals(emptyMap(), decodeScheduleRegistry("[]"))
+        assertEquals(null, decodeScheduleRegistry("[{\"id\":1,"))
+        assertEquals(null, decodeScheduleRegistry(""))
+        val item = oneShot(7, "2026-08-12T10:00:00Z")
+        assertEquals(mapOf(7 to item), decodeScheduleRegistry(notificationScheduleJson.encodeToString(listOf(item))))
+    }
+
+    @Test
     fun `remover id inexistente e no-op`() {
         val store = InMemoryNotificationScheduleStore(listOf(oneShot(1, "2026-08-12T10:00:00Z")))
         store.remove(42)
