@@ -7,18 +7,29 @@ import br.com.codecacto.kmplib.monetization.purchase.PurchaseErrorCode
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseManager
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseRepository
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseResult
+import br.com.codecacto.kmplib.monetization.purchase.RestoreResult
 import br.com.codecacto.kmplib.monetization.purchase.StoreReplacementMode
+import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionReader
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionChange
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
+import br.com.codecacto.kmplib.monetization.purchase.withStoreConfirmation
 import br.com.codecacto.kmplib.observability.CrashLevel
 import br.com.codecacto.kmplib.observability.CrashReporter
 import br.com.codecacto.kmplib.observability.CrashReporterConfig
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.currentTime
 import kotlinx.coroutines.test.runTest
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 
+@OptIn(ExperimentalCoroutinesApi::class)
 /** Compra que a loja conclui sem a assinatura ativa: relê sem cache antes de dizer "ativado". */
 class PurchaseWithoutAccessTest {
 
@@ -84,6 +95,88 @@ class PurchaseWithoutAccessTest {
         val store = install(PurchaseResult.Cancelled, onServer = active)
         PurchaseManagerEntitlementProvider().refresh()
         assertEquals(1 to 0, store.cachedReads to store.forcedReads)
+    }
+
+    /** Loja que nunca responde à releitura nem à restauração. */
+    private class SilentStore(private val result: PurchaseResult) : PurchaseRepository by FakePurchaseRepository() {
+        override suspend fun purchasePackage(packageId: String, withoutFreeTrial: Boolean) = result
+        override suspend fun refreshSubscriptionState(): Unit = awaitCancellation()
+        override suspend fun restorePurchases(): RestoreResult = awaitCancellation()
+    }
+
+    @Test
+    fun `releitura que nunca termina desiste em 15 segundos`() = runTest {
+        PurchaseManager.initializeWith(SilentStore(PurchaseResult.Success(inactive)))
+        val compra = assertIs<PurchaseOutcome.Falha>(PurchaseManagerEntitlementProvider().purchasePackage("m"))
+        assertEquals(PurchaseErrorCode.PAID_WITHOUT_ACCESS, compra.code)
+        assertEquals(15_000L, currentTime)
+    }
+
+    @Test
+    fun `restauracao que nunca termina desiste em 60 segundos sem virar incidente`() = runTest {
+        PurchaseManager.initializeWith(SilentStore(PurchaseResult.Cancelled))
+        val restauracao = assertIs<PurchaseOutcome.Falha>(PurchaseManagerEntitlementProvider().restore())
+        assertEquals(PurchaseErrorCode.NETWORK_ERROR, restauracao.code)
+        assertEquals(60_000L, currentTime)
+    }
+
+    @Test
+    fun `restauracao concluida com a assinatura inativa nao libera`() = runTest {
+        PurchaseManager.initializeWith(object : PurchaseRepository by FakePurchaseRepository() {
+            override suspend fun restorePurchases(): RestoreResult = RestoreResult.Success(inactive)
+        })
+        assertEquals<PurchaseOutcome>(PurchaseOutcome.NadaParaRestaurar, PurchaseManagerEntitlementProvider().restore())
+    }
+
+    @Test
+    fun `cancelamento de quem chamou nao e engolido na leitura`() = runTest {
+        PurchaseManager.initializeWith(object : PurchaseRepository by FakePurchaseRepository() {
+            override suspend fun syncSubscriptionState(): Unit = throw CancellationException("tela fechou")
+            override suspend fun refreshSubscriptionState(): Unit = throw CancellationException("tela fechou")
+            override suspend fun getSubscriptionInfo(): SubscriptionInfo = throw CancellationException("tela fechou")
+        })
+        val provider = PurchaseManagerEntitlementProvider()
+        assertFailsWith<CancellationException> { provider.refresh() }
+        assertFailsWith<CancellationException> { provider.refreshFromStore() }
+        assertFailsWith<CancellationException> { provider.subscriptionInfo() }
+    }
+
+    @Test
+    fun `loja que nao respondeu e diferente de loja sem assinatura`() = runTest {
+        class Reader(val answer: SubscriptionInfo?) :
+            PurchaseRepository by FakePurchaseRepository(), StoreSubscriptionReader {
+            override suspend fun readSubscriptionFromStore() = answer
+        }
+        PurchaseManager.initializeWith(Reader(null))
+        assertNull(PurchaseManagerEntitlementProvider().readSubscriptionFromStore())
+        PurchaseManager.reset()
+        PurchaseManager.initializeWith(Reader(inactive))
+        assertEquals(inactive, PurchaseManagerEntitlementProvider().readSubscriptionFromStore())
+    }
+
+    // ------------------------------------------ compra direta pelo repositório (RevenueCat)
+
+    @Test
+    fun `compra direta inativa devolve Success com a assinatura relida`() = runTest {
+        val result = PurchaseResult.Success(inactive).withStoreConfirmation { active }
+        assertEquals<PurchaseResult>(PurchaseResult.Success(active), result)
+    }
+
+    @Test
+    fun `compra direta sem resposta na releitura continua Success inativo`() = runTest {
+        val result = PurchaseResult.Success(inactive).withStoreConfirmation { null }
+        assertEquals<PurchaseResult>(PurchaseResult.Success(inactive), result)
+    }
+
+    @Test
+    fun `compra direta ativa, recusada ou cancelada nao rele a loja`() = runTest {
+        for (result in listOf(
+            PurchaseResult.Success(active),
+            PurchaseResult.Error("sdk", PurchaseErrorCode.PAYMENT_DECLINED),
+            PurchaseResult.Cancelled,
+        )) {
+            assertSame(result, result.withStoreConfirmation { error("não devia reler") })
+        }
     }
 
     @Test

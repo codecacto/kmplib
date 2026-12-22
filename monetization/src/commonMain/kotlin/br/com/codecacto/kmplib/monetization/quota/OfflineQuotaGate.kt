@@ -52,7 +52,7 @@ class EntitlementPremiumSource(
             primeMutex.withLock {
                 if (!primed) {
                     runCatching { provider.refresh() }
-                        .onFailure { AppLogger.w(TAG, "Priming do premium falhou: ${it.message}") }
+                        .onFailure { AppLogger.w(TAG, "Priming do premium falhou (${it::class.simpleName})") }
                     primed = true
                 }
             }

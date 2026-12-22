@@ -29,7 +29,7 @@ import kotlin.coroutines.resume
 
 internal class RevenueCatPurchaseRepository(
     private val config: PurchaseConfig
-) : PurchaseRepository {
+) : PurchaseRepository, StoreSubscriptionReader {
 
     /**
      * Estado da assinatura + sinal de leitura + geração de identidade (2.250.0). O `isActive = false`
@@ -114,7 +114,7 @@ internal class RevenueCatPurchaseRepository(
                     }
                     gatedStart(
                         { error, userCancelled ->
-                            if (!userCancelled) AppLogger.w(TAG, "Compra promovida falhou: ${error.message}")
+                            if (!userCancelled) AppLogger.w(TAG, "Compra promovida falhou [${error.code.toPurchaseErrorCode()}]")
                         },
                         { _, customerInfo -> publish(customerInfo.toSubscriptionInfo()) },
                     )
@@ -122,7 +122,7 @@ internal class RevenueCatPurchaseRepository(
             }
             installedDelegate = delegate
             Purchases.sharedInstance.delegate = delegate
-        }.onFailure { AppLogger.e(TAG, "Listener de CustomerInfo nao registrado: ${it.message}", it) }
+        }.onFailure { AppLogger.e(TAG, "Listener de CustomerInfo nao registrado (${it::class.simpleName})") }
     }
 
     private var cachedProducts: List<StoreProduct> = emptyList()
@@ -154,7 +154,7 @@ internal class RevenueCatPurchaseRepository(
             Purchases.sharedInstance.getOfferings(
                 onError = { error ->
                     val code = error.code.toPurchaseErrorCode()
-                    AppLogger.e(TAG, "Erro ao buscar offerings [$code]: ${error.message}")
+                    AppLogger.e(TAG, "Erro ao buscar offerings [$code]")
                     continuation.resume(Result.failure(PurchaseException(code, error.message)))
                 },
                 onSuccess = { offerings ->
@@ -237,7 +237,7 @@ internal class RevenueCatPurchaseRepository(
         // nao ha opcao sem a oferta no mesmo produto — compra o pacote (docs/43 §6).
         val planoBase = if (withoutFreeTrial) pkg.storeProduct.subscriptionOptions?.basePlan else null
 
-        return suspendCancellableCoroutine { continuation ->
+        val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
             val onError: (PurchasesError, Boolean) -> Unit = { error, userCancelled ->
                 continuation.resume(error.toPurchaseResult(userCancelled))
             }
@@ -261,6 +261,7 @@ internal class RevenueCatPurchaseRepository(
                 )
             }
         }
+        return result.withStoreConfirmation { rereadSubscription() }
     }
 
     /**
@@ -287,7 +288,7 @@ internal class RevenueCatPurchaseRepository(
                 code = PurchaseErrorCode.CONFIGURATION_ERROR,
             )
         }
-        return suspendCancellableCoroutine { continuation ->
+        val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.purchase(
                 packageToPurchase = pkg,
                 onError = { error, userCancelled ->
@@ -303,6 +304,7 @@ internal class RevenueCatPurchaseRepository(
                 replacementMode = change.replacementMode.toGoogleReplacementMode(),
             )
         }
+        return result.withStoreConfirmation { rereadSubscription() }
     }
 
     @Deprecated(
@@ -317,7 +319,7 @@ internal class RevenueCatPurchaseRepository(
             Purchases.sharedInstance.getProducts(
                 productIds = productIds,
                 onError = { error ->
-                    AppLogger.e(TAG, "Erro ao buscar produtos: ${error.message}")
+                    AppLogger.e(TAG, "Erro ao buscar produtos [${error.code.toPurchaseErrorCode()}]")
                     continuation.resume(Result.failure(IllegalStateException(error.message)))
                 },
                 onSuccess = { products ->
@@ -421,7 +423,7 @@ internal class RevenueCatPurchaseRepository(
                     // `restorePurchases` não informa "cancelou"; o código tipado é a única forma de
                     // não contar uma desistência como falha de restauração (que é alerta).
                     val code = error.code.toPurchaseErrorCode()
-                    AppLogger.e(TAG, "Erro ao restaurar compras [$code]: ${error.message}")
+                    AppLogger.e(TAG, "Erro ao restaurar compras [$code]")
                     continuation.resume(RestoreResult.Error(error.message, code))
                 },
                 onSuccess = { customerInfo ->
@@ -455,7 +457,7 @@ internal class RevenueCatPurchaseRepository(
                 productIds = pedidos,
                 onError = { error ->
                     val code = error.code.toPurchaseErrorCode()
-                    AppLogger.e(TAG, "Erro ao ler itens da loja [$code]: ${error.message}")
+                    AppLogger.e(TAG, "Erro ao ler itens da loja [$code]")
                     continuation.resume(StoreItemsOutcome.Failed(error.message, code))
                 },
                 onSuccess = { products ->
@@ -625,7 +627,7 @@ internal class RevenueCatPurchaseRepository(
                 productIds = listOf(productId),
                 onError = { error ->
                     val code = error.code.toPurchaseErrorCode()
-                    AppLogger.e(TAG, "Erro ao ler produto consumivel [$code]: ${error.message}")
+                    AppLogger.e(TAG, "Erro ao ler produto consumivel [$code]")
                     continuation.resume(
                         ConsumableLookup.Failure(ConsumableItemPurchaseResult.Failed(code, error.message))
                     )
@@ -659,7 +661,7 @@ internal class RevenueCatPurchaseRepository(
             Purchases.sharedInstance.restorePurchases(
                 onError = { error ->
                     val code = error.code.toPurchaseErrorCode()
-                    AppLogger.e(TAG, "Erro ao restaurar itens [$code]: ${error.message}")
+                    AppLogger.e(TAG, "Erro ao restaurar itens [$code]")
                     continuation.resume(ItemRestoreResult.Failed(code, error.message))
                 },
                 onSuccess = { customerInfo ->
@@ -690,7 +692,7 @@ internal class RevenueCatPurchaseRepository(
                 fetchPolicy = CacheFetchPolicy.CACHED_OR_FETCHED,
                 onError = { error ->
                     val code = error.code.toPurchaseErrorCode()
-                    AppLogger.e(TAG, "Erro ao ler itens possuidos [$code]: ${error.message}")
+                    AppLogger.e(TAG, "Erro ao ler itens possuidos [$code]")
                     continuation.resume(Result.failure(PurchaseException(code, error.message)))
                 },
                 onSuccess = { customerInfo ->
@@ -774,7 +776,7 @@ internal class RevenueCatPurchaseRepository(
             Purchases.sharedInstance.logIn(
                 newAppUserID = id,
                 onError = { error ->
-                    AppLogger.e(TAG, "Erro ao identificar app user: ${error.message}", null)
+                    AppLogger.e(TAG, "Erro ao identificar app user [${error.code.toIdentityError()}]")
                     continuation.resume(
                         identityFailure(error.code.toIdentityError(), error.message)
                     )
@@ -800,7 +802,7 @@ internal class RevenueCatPurchaseRepository(
         return suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.logOut(
                 onError = { error ->
-                    AppLogger.w(TAG, "Erro ao anonimizar app user: ${error.message}")
+                    AppLogger.w(TAG, "Erro ao anonimizar app user [${error.code.toIdentityError()}]")
                     continuation.resume(
                         identityFailure(error.code.toIdentityError(), error.message)
                     )
@@ -869,7 +871,7 @@ internal class RevenueCatPurchaseRepository(
             Purchases.sharedInstance.getCustomerInfo(
                 fetchPolicy = policy,
                 onError = { error ->
-                    AppLogger.e(TAG, "Erro ao buscar subscription info: ${error.message}")
+                    AppLogger.e(TAG, "Erro ao buscar subscription info [${error.code.toPurchaseErrorCode()}]")
                     continuation.resume(null)
                 },
                 onSuccess = { customerInfo ->
@@ -882,8 +884,10 @@ internal class RevenueCatPurchaseRepository(
      * Lê e publica — **descartando** a resposta se o sujeito mudou enquanto ela estava em voo (2.250.0:
      * a leitura de boot que chegasse depois de um `logIn` publicava o premium do sujeito anterior).
      * Falha não rebaixa ninguém: preserva o último estado lido, ou marca `FAILED` se nada foi lido.
+     *
+     * @return o que a loja respondeu; `null` = não respondeu, ou a resposta era de outro sujeito.
      */
-    private suspend fun readAndPublish(policy: CacheFetchPolicy) {
+    private suspend fun readAndPublish(policy: CacheFetchPolicy): SubscriptionInfo? {
         val token = holder.beginRead()
         val info = fetchSubscriptionInfo(policy)
         val applied = holder.completeRead(token, info)
@@ -892,12 +896,20 @@ internal class RevenueCatPurchaseRepository(
             !applied -> AppLogger.d(TAG, "Leitura descartada: a identidade mudou durante a leitura")
             else -> AppLogger.d(TAG, "Subscription state synced ($policy): active=${info.isActive}")
         }
+        return info.takeIf { applied }
     }
 
-    override suspend fun syncSubscriptionState() = readAndPublish(CacheFetchPolicy.CACHED_OR_FETCHED)
+    override suspend fun syncSubscriptionState() {
+        readAndPublish(CacheFetchPolicy.CACHED_OR_FETCHED)
+    }
 
     /** Ignora o cache (`FETCH_CURRENT`) — para depois de uma compra feita fora da lib (ponte nativa iOS). */
-    override suspend fun refreshSubscriptionState() = readAndPublish(CacheFetchPolicy.FETCH_CURRENT)
+    override suspend fun refreshSubscriptionState() {
+        readAndPublish(CacheFetchPolicy.FETCH_CURRENT)
+    }
+
+    override suspend fun readSubscriptionFromStore(): SubscriptionInfo? =
+        readAndPublish(CacheFetchPolicy.FETCH_CURRENT)
 
     private fun com.revenuecat.purchases.kmp.models.CustomerInfo.toSubscriptionInfo(): SubscriptionInfo {
         val premiumEntitlement = entitlements.active[config.entitlementId]
@@ -1021,7 +1033,7 @@ internal class RevenueCatPurchaseRepository(
     ): PurchaseResult = when (val failure = toPurchaseFailure(userCancelled)) {
         is PurchaseFailure.Cancelled -> PurchaseResult.Cancelled
         is PurchaseFailure.Failed -> {
-            AppLogger.e(TAG, "Compra falhou [${failure.code}]: ${failure.message}")
+            AppLogger.e(TAG, "Compra falhou [${failure.code}]")
             PurchaseResult.Error(message = failure.message, code = failure.code)
         }
     }

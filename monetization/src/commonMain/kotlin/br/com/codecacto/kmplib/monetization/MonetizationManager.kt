@@ -179,7 +179,7 @@ object MonetizationManager {
      */
     suspend fun refreshSubscriptionState() {
         runCatching { PurchaseManager.repository?.refreshSubscriptionState() }
-            .onFailure { AppLogger.w(TAG, "Releitura da assinatura falhou: ${it.message}") }
+            .onFailure { AppLogger.w(TAG, "Releitura da assinatura falhou (${it::class.simpleName})") }
     }
 
     /**
@@ -717,7 +717,7 @@ object MonetizationManager {
         firstReadJob = scope.launch {
             if (storeIdentity.isManaged) storeIdentity.reconcile()
             runCatching { repo.syncSubscriptionState() }
-                .onFailure { AppLogger.w(TAG, "Primeira leitura da assinatura falhou: ${it.message}") }
+                .onFailure { AppLogger.w(TAG, "Primeira leitura da assinatura falhou (${it::class.simpleName})") }
         }
         resolutionTimeoutJob = scope.launch {
             delay(timeout)
@@ -816,7 +816,7 @@ object MonetizationManager {
      */
     suspend fun refreshCentralAccess(force: Boolean = false) {
         runCatching { centralTracker?.refresh(force) }
-            .onFailure { AppLogger.w(TAG, "Releitura da central falhou: ${it.message}") }
+            .onFailure { AppLogger.w(TAG, "Releitura da central falhou (${it::class.simpleName})") }
     }
 
     /** Desliga a leitura da central: volta a valer só a loja. */
