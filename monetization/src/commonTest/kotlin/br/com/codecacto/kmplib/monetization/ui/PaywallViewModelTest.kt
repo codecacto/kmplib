@@ -452,6 +452,37 @@ class PaywallViewModelTest {
     }
 
     @Test
+    fun `conta trocada durante a leitura final nao libera nem encerra a duvida de quem entrou`() = comConta { repo ->
+        val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)))
+        val quando = 1_800_000_000_000L
+        val duvidaDeB = PurchaseDoubt(MENSAL.packageId, PurchaseErrorCode.PAYMENT_PENDING, quando, accountId = "conta-b")
+        val guard = guardWithDoubt(store, { quando }, duvidaDeB)
+        var restaurou = false
+        var liberou = 0
+        val provider = object : EntitlementProvider by store {
+            override suspend fun restore(): PurchaseOutcome {
+                restaurou = true
+                return PurchaseOutcome.Ativado
+            }
+
+            override suspend fun subscriptionInfo(): SubscriptionInfo {
+                val deQuemComprou = restaurou && repo.conta == "conta-a"
+                if (deQuemComprou) repo.conta = "conta-b"
+                return SubscriptionInfo(isActive = deQuemComprou, productId = "premium_mensal_teste")
+            }
+        }
+        val vm = viewModel(provider, guard = guard, onActivated = { liberou++ })
+        vm.onAction(PaywallHostAction.Load)
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
+        assertTrue(restaurou)
+        assertEquals("conta-b", repo.conta)
+        assertEquals(duvidaDeB, guard.state.value.doubt, "a dúvida é de quem entrou, e esta compra não a prova")
+        assertFalse(vm.paywall.isPremium)
+        assertFalse(vm.paywall.isPurchasing)
+        assertEquals(0, liberou)
+    }
+
+    @Test
     fun `restauracao que termina em outra conta nao libera quem entrou`() = comConta { repo ->
         val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)))
         val vm = viewModel(object : EntitlementProvider by store {

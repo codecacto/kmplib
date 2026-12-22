@@ -30,8 +30,9 @@ Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja 
   a apaga; cada conta guarda a sua. Compra anônima passa a ser da primeira conta que entra. Dúvida gravada por versão
   anterior, sem conta, continua valendo para todas.
 - **monetization, troca de conta no meio:** mudou antes de a folha abrir (portão de pais ou leitura lenta), a compra não
-  abre; mudou com ela aberta, o resultado da compra ou da restauração não aparece para quem entrou. Confirmação que chega
-  depois, na abertura ou com a tela aberta, só libera com a loja na conta logada.
+  abre, inclusive a de item avulso e consumível, que volta como cancelada; mudou com ela aberta, o resultado da compra ou
+  da restauração não aparece para quem entrou. Confirmação que chega depois, na abertura ou com a tela aberta, só libera
+  com a loja na conta logada.
 - **monetization, por que a loja não respondeu:** `readSubscriptionAtStore()` devolve `StoreSubscriptionRead` com o
   `StoreReadFailure` (`NO_NETWORK`, `STORE_UNAVAILABLE`, `TIMEOUT`, `ACCOUNT_CHANGED`); repositório próprio pode dizer o
   motivo com `DiagnosedStoreSubscriptionReader`. `checkSubscriptionAtStore()` e `StoreSubscriptionReader` não mudam.
@@ -47,8 +48,11 @@ Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja 
 
 - **Backhand** e **Todos a Bordo**: a classe `LojaRelidaAntesDeComprar` e o uso dela (no Backhand, em
   `AssinaturaConfig.kt`; no Todos a Bordo, em `PremiumViewModel.kt`, onde o `ContandoAssinaturas` fica).
-- **MinhaAgenda**, **ControleDeValidade** e **Acervo**: em `ServerEntitlementProvider`, a releitura antes de comprar e o
-  `INELIGIBLE` dela; em `PaywallOffer.kt`, `comLojaNaoConferida()`.
+- **MinhaAgenda**, **ControleDeValidade** e **Acervo**: em `ServerEntitlementProvider`, a releitura da loja antes de comprar e
+  o `INELIGIBLE` dela; em `PaywallOffer.kt`, `comLojaNaoConferida()`.
+  - **Ficam**, em Acervo e ControleDeValidade, a recusa por `isKnownPremium` e o `StorePurchaseTracker`. Eles moram na mesma
+    função (`unlessSubscribed`): não a apague inteira. A lib só relê a loja; quem já é premium pelo servidor (web,
+    contrato, isento) poderia comprar de novo.
 - **MinhaDespensa**: em `IdentidadeNaLoja.kt`, o `seNaoAssina`; em `PaywallContract.kt`, o texto trocado de `ineligible`.
   A porta do dono da família fica.
 - Nos quatro últimos, a conferência de conta que sair do provider tem de estar no `identityGate`.

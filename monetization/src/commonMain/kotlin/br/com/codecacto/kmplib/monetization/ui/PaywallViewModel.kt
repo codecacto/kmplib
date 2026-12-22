@@ -1240,6 +1240,11 @@ class PaywallViewModel(
         load(forceReload = false, fromGesture = false)
     }
 
+    /** A loja confirmou a compra de [buyer], seja quem for a conta de agora. Anônima, vale a que a recebeu. */
+    private fun confirmAtGuard(info: SubscriptionInfo, buyer: String?) {
+        if (PurchaseIdentity.isAnonymous(buyer)) guard.onSubscriptionRead(info) else guard.onSubscriptionRead(info, buyer)
+    }
+
     /**
      * @param scheduled troca que só vale na renovação (descer de degrau, trocar o ciclo): a loja conclui
      *   com sucesso e a assinatura ativa continua a antiga até a data — a tela avisa, não comemora.
@@ -1280,9 +1285,15 @@ class PaywallViewModel(
                 setState {
                     copy(paywall = paywall.copy(isPremium = true, pendingPurchasePlanId = null, grantedByCentral = false, error = null))
                 }
-                active?.let(guard::onSubscriptionRead)
+                active?.let { confirmAtGuard(it, buyer) }
                 val subscription = active ?: readSubscription()
-                guard.onSubscriptionRead(subscription?.takeIf { it.isActive } ?: SubscriptionInfo(isActive = true))
+                // A leitura leva segundos: a conta pode ter mudado com o acesso já na tela.
+                if (accountLeft(buyer)) {
+                    if (storeTurn != turn) return load(forceReload = false, fromGesture = false)
+                    setState { copy(paywall = paywall.copy(isPremium = false, subscription = null)) }
+                    return discardForNewAccount(result, failureKind)
+                }
+                confirmAtGuard(subscription?.takeIf { it.isActive } ?: SubscriptionInfo(isActive = true), buyer)
                 if (storeTurn == turn) {
                     setState {
                         copy(

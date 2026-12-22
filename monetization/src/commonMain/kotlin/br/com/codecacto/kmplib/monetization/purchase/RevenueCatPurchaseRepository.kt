@@ -197,16 +197,6 @@ internal class RevenueCatPurchaseRepository(
         }
     }
 
-    /**
-     * A conta mudou com o portão de pais ou a recarga do pacote no caminho (2.405.0): a folha não abre, porque a
-     * cobrança iria para quem entrou.
-     */
-    private fun accountLeft(buyer: String?): Boolean {
-        val changed = currentAppUserId() != buyer
-        if (changed) AppLogger.w(TAG, "Compra nao aberta: a conta na loja mudou antes da folha")
-        return changed
-    }
-
     private var cachedProducts: List<StoreProduct> = emptyList()
 
     /** Cache dos `Package` do offering, por `identifier`, para o [purchasePackage]. */
@@ -302,43 +292,44 @@ internal class RevenueCatPurchaseRepository(
 
     override suspend fun purchasePackage(packageId: String, withoutFreeTrial: Boolean): PurchaseResult {
         // App infantil (2.259.0): compra só depois do portão de pais; negado = desistência.
-        val buyer = currentAppUserId()
-        if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
-        // Recarrega o MESMO offering que estava na tela se o pacote nao esta em cache (ex.: primeira
-        // compra sem getOfferings) — o identifier `$rc_monthly` existe nos dois offerings.
-        val pkg = cachedOrReloaded(packageId, { cachedPackages[packageId] }) { readOffering(cachedOfferingId) }
-            .getOrElse { return it.toPurchaseError() }
+        return buyForSameAccount(::currentAppUserId, PurchaseResult.Cancelled, prepare = {
+            if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
+            // Recarrega o MESMO offering que estava na tela se o pacote nao esta em cache (ex.: primeira
+            // compra sem getOfferings) — o identifier `$rc_monthly` existe nos dois offerings.
+            val pkg = cachedOrReloaded(packageId, { cachedPackages[packageId] }) { readOffering(cachedOfferingId) }
+                .getOrElse { return it.toPurchaseError() }
 
-        // Trial ja usado na outra ponta: no Play, compra o PLANO BASE (sem a fase gratis). Na Apple
-        // nao ha opcao sem a oferta no mesmo produto — compra o pacote (docs/43 §6).
-        val planoBase = if (withoutFreeTrial) pkg.storeProduct.subscriptionOptions?.basePlan else null
-
-        if (accountLeft(buyer)) return PurchaseResult.Cancelled
-        val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
-            val onError: (PurchasesError, Boolean) -> Unit = { error, userCancelled ->
-                continuation.resume(error.toPurchaseResult(userCancelled))
-            }
-            val onSuccess: (com.revenuecat.purchases.kmp.models.StoreTransaction, com.revenuecat.purchases.kmp.models.CustomerInfo) -> Unit =
-                { _, customerInfo ->
-                    val subscriptionInfo = customerInfo.toSubscriptionInfo()
-                    publish(subscriptionInfo, buyer)
-                    continuation.resume(PurchaseResult.Success(subscriptionInfo))
+            // Trial ja usado na outra ponta: no Play, compra o PLANO BASE (sem a fase gratis). Na Apple
+            // nao ha opcao sem a oferta no mesmo produto — compra o pacote (docs/43 §6).
+            val planoBase = if (withoutFreeTrial) pkg.storeProduct.subscriptionOptions?.basePlan else null
+            pkg to planoBase
+        }) { buyer, (pkg, planoBase) ->
+            val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
+                val onError: (PurchasesError, Boolean) -> Unit = { error, userCancelled ->
+                    continuation.resume(error.toPurchaseResult(userCancelled))
                 }
-            if (planoBase != null) {
-                Purchases.sharedInstance.purchase(
-                    subscriptionOption = planoBase,
-                    onError = onError,
-                    onSuccess = onSuccess,
-                )
-            } else {
-                Purchases.sharedInstance.purchase(
-                    packageToPurchase = pkg,
-                    onError = onError,
-                    onSuccess = onSuccess,
-                )
+                val onSuccess: (com.revenuecat.purchases.kmp.models.StoreTransaction, com.revenuecat.purchases.kmp.models.CustomerInfo) -> Unit =
+                    { _, customerInfo ->
+                        val subscriptionInfo = customerInfo.toSubscriptionInfo()
+                        publish(subscriptionInfo, buyer)
+                        continuation.resume(PurchaseResult.Success(subscriptionInfo))
+                    }
+                if (planoBase != null) {
+                    Purchases.sharedInstance.purchase(
+                        subscriptionOption = planoBase,
+                        onError = onError,
+                        onSuccess = onSuccess,
+                    )
+                } else {
+                    Purchases.sharedInstance.purchase(
+                        packageToPurchase = pkg,
+                        onError = onError,
+                        onSuccess = onSuccess,
+                    )
+                }
             }
+            result.withStoreConfirmation { confirmSubscription() }
         }
-        return result.withStoreConfirmation { confirmSubscription() }
     }
 
     /**
@@ -348,35 +339,37 @@ internal class RevenueCatPurchaseRepository(
      */
     override suspend fun changeSubscription(packageId: String, change: SubscriptionChange): PurchaseResult {
         // App infantil (2.259.0): troca também é compra — passa pelo portão de pais.
-        val buyer = currentAppUserId()
-        if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
-        val pkg = cachedOrReloaded(packageId, { cachedPackages[packageId] }) { readOffering(cachedOfferingId) }
-            .getOrElse { return it.toPurchaseError() }
-        val oldProductId = normalizeStoreProductId(change.oldProductId)
-        if (oldProductId.isEmpty()) {
-            return PurchaseResult.Error(
-                message = "Troca de plano sem o produto atual",
-                code = PurchaseErrorCode.CONFIGURATION_ERROR,
-            )
+        return buyForSameAccount(::currentAppUserId, PurchaseResult.Cancelled, prepare = {
+            if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
+            val pkg = cachedOrReloaded(packageId, { cachedPackages[packageId] }) { readOffering(cachedOfferingId) }
+                .getOrElse { return it.toPurchaseError() }
+            val oldProductId = normalizeStoreProductId(change.oldProductId)
+            if (oldProductId.isEmpty()) {
+                return PurchaseResult.Error(
+                    message = "Troca de plano sem o produto atual",
+                    code = PurchaseErrorCode.CONFIGURATION_ERROR,
+                )
+            }
+            pkg to oldProductId
+        }) { buyer, (pkg, oldProductId) ->
+            val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
+                Purchases.sharedInstance.purchase(
+                    packageToPurchase = pkg,
+                    onError = { error, userCancelled ->
+                        continuation.resume(error.toPurchaseResult(userCancelled))
+                    },
+                    onSuccess = { _, customerInfo ->
+                        val subscriptionInfo = customerInfo.toSubscriptionInfo()
+                        publish(subscriptionInfo, buyer)
+                        continuation.resume(PurchaseResult.Success(subscriptionInfo))
+                    },
+                    isPersonalizedPrice = null,
+                    oldProductId = oldProductId,
+                    replacementMode = change.replacementMode.toGoogleReplacementMode(),
+                )
+            }
+            result.withStoreConfirmation { confirmSubscription() }
         }
-        if (accountLeft(buyer)) return PurchaseResult.Cancelled
-        val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
-            Purchases.sharedInstance.purchase(
-                packageToPurchase = pkg,
-                onError = { error, userCancelled ->
-                    continuation.resume(error.toPurchaseResult(userCancelled))
-                },
-                onSuccess = { _, customerInfo ->
-                    val subscriptionInfo = customerInfo.toSubscriptionInfo()
-                    publish(subscriptionInfo, buyer)
-                    continuation.resume(PurchaseResult.Success(subscriptionInfo))
-                },
-                isPersonalizedPrice = null,
-                oldProductId = oldProductId,
-                replacementMode = change.replacementMode.toGoogleReplacementMode(),
-            )
-        }
-        return result.withStoreConfirmation { confirmSubscription() }
     }
 
     @Deprecated(
@@ -408,85 +401,89 @@ internal class RevenueCatPurchaseRepository(
     @Suppress("DEPRECATION")
     override suspend fun purchase(productId: String): PurchaseResult {
         // App infantil (2.259.0): compra só depois do portão de pais; negado = desistência.
-        val buyer = currentAppUserId()
-        if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
-        if (cachedProducts.none { it.id == productId }) {
-            getProducts()
-        }
+        return buyForSameAccount(::currentAppUserId, PurchaseResult.Cancelled, prepare = {
+            if (!ParentalGate.awaitPass()) return PurchaseResult.Cancelled
+            if (cachedProducts.none { it.id == productId }) {
+                getProducts()
+            }
 
-        val product = cachedProducts.find { it.id == productId }
-            ?: return PurchaseResult.Error(
-                message = "Produto nao encontrado: $productId",
-                code = PurchaseErrorCode.PRODUCT_NOT_FOUND
-            )
-
-        if (accountLeft(buyer)) return PurchaseResult.Cancelled
-        return suspendCancellableCoroutine { continuation ->
-            Purchases.sharedInstance.purchase(
-                storeProduct = product,
-                onError = { error, userCancelled ->
-                    continuation.resume(error.toPurchaseResult(userCancelled))
-                },
-                onSuccess = { _, customerInfo ->
-                    val subscriptionInfo = customerInfo.toSubscriptionInfo()
-                    publish(subscriptionInfo, buyer)
-                    continuation.resume(PurchaseResult.Success(subscriptionInfo))
-                }
-            )
+            val product = cachedProducts.find { it.id == productId }
+                ?: return PurchaseResult.Error(
+                    message = "Produto nao encontrado: $productId",
+                    code = PurchaseErrorCode.PRODUCT_NOT_FOUND
+                )
+            product
+        }) { buyer, product ->
+            suspendCancellableCoroutine<PurchaseResult> { continuation ->
+                Purchases.sharedInstance.purchase(
+                    storeProduct = product,
+                    onError = { error, userCancelled ->
+                        continuation.resume(error.toPurchaseResult(userCancelled))
+                    },
+                    onSuccess = { _, customerInfo ->
+                        val subscriptionInfo = customerInfo.toSubscriptionInfo()
+                        publish(subscriptionInfo, buyer)
+                        continuation.resume(PurchaseResult.Success(subscriptionInfo))
+                    }
+                )
+            }
         }
     }
 
     @Suppress("DEPRECATION")
     override suspend fun purchaseConsumable(productId: String): ConsumablePurchaseResult {
         // App infantil (2.259.0): compra só depois do portão de pais; negado = desistência.
-        if (!ParentalGate.awaitPass()) return ConsumablePurchaseResult.Cancelled
-        if (cachedProducts.none { it.id == productId }) {
-            getProducts()
-        }
+        return buyForSameAccount(::currentAppUserId, ConsumablePurchaseResult.Cancelled, prepare = {
+            if (!ParentalGate.awaitPass()) return ConsumablePurchaseResult.Cancelled
+            if (cachedProducts.none { it.id == productId }) {
+                getProducts()
+            }
 
-        val product = cachedProducts.find { it.id == productId }
-            ?: return ConsumablePurchaseResult.Error(
-                message = "Produto nao encontrado: $productId",
-                code = PurchaseErrorCode.PRODUCT_NOT_FOUND
-            )
+            val product = cachedProducts.find { it.id == productId }
+                ?: return ConsumablePurchaseResult.Error(
+                    message = "Produto nao encontrado: $productId",
+                    code = PurchaseErrorCode.PRODUCT_NOT_FOUND
+                )
+            product
+        }) { _, product ->
+            suspendCancellableCoroutine<ConsumablePurchaseResult> { continuation ->
+                Purchases.sharedInstance.purchase(
+                    storeProduct = product,
+                    onError = { error, userCancelled ->
+                        continuation.resume(
+                            when (val failure = error.toPurchaseFailure(userCancelled)) {
+                                is PurchaseFailure.Cancelled -> ConsumablePurchaseResult.Cancelled
+                                is PurchaseFailure.Failed -> ConsumablePurchaseResult.Error(
+                                    message = failure.message,
+                                    code = failure.code,
+                                )
+                            }
+                        )
+                    },
+                    onSuccess = { storeTransaction, _ ->
+                        val transactionId = storeTransaction.transactionId
+                        val resolvedProductId =
+                            storeTransaction.productIds.firstOrNull() ?: productId
 
-        return suspendCancellableCoroutine { continuation ->
-            Purchases.sharedInstance.purchase(
-                storeProduct = product,
-                onError = { error, userCancelled ->
-                    continuation.resume(
-                        when (val failure = error.toPurchaseFailure(userCancelled)) {
-                            is PurchaseFailure.Cancelled -> ConsumablePurchaseResult.Cancelled
-                            is PurchaseFailure.Failed -> ConsumablePurchaseResult.Error(
-                                message = failure.message,
-                                code = failure.code,
+                        if (transactionId.isNullOrBlank()) {
+                            continuation.resume(
+                                ConsumablePurchaseResult.Error(
+                                    message = "transacao sem id",
+                                    code = PurchaseErrorCode.UNKNOWN
+                                )
+                            )
+                        } else {
+                            continuation.resume(
+                                ConsumablePurchaseResult.Success(
+                                    transactionId = transactionId,
+                                    productId = resolvedProductId,
+                                    store = currentStore()
+                                )
                             )
                         }
-                    )
-                },
-                onSuccess = { storeTransaction, _ ->
-                    val transactionId = storeTransaction.transactionId
-                    val resolvedProductId =
-                        storeTransaction.productIds.firstOrNull() ?: productId
-
-                    if (transactionId.isNullOrBlank()) {
-                        continuation.resume(
-                            ConsumablePurchaseResult.Error(
-                                message = "transacao sem id",
-                                code = PurchaseErrorCode.UNKNOWN
-                            )
-                        )
-                    } else {
-                        continuation.resume(
-                            ConsumablePurchaseResult.Success(
-                                transactionId = transactionId,
-                                productId = resolvedProductId,
-                                store = currentStore()
-                            )
-                        )
                     }
-                }
-            )
+                )
+            }
         }
     }
 
@@ -567,56 +564,59 @@ internal class RevenueCatPurchaseRepository(
 
     override suspend fun purchaseItem(productId: String): ItemPurchaseResult {
         // App infantil (2.259.0): compra só depois do portão de pais; negado = desistência.
-        if (!ParentalGate.awaitPass()) return ItemPurchaseResult.Cancelled
-        val product = cachedItems[productId]
-            ?: run {
-                getStoreItems(listOf(productId))
-                cachedItems[productId]
-            }
-            ?: return ItemPurchaseResult.Failed(
-                PurchaseErrorCode.PRODUCT_NOT_FOUND,
-                "item nao encontrado na loja: $productId",
-            )
-
-        if (PurchaseIdentity.isAnonymous(currentAppUserId())) {
-            // Não bloqueia (recusar a venda seria pior que vendê-la), mas some do log é como a
-            // compra vira irrecuperável: sem App User ID próprio, item avulso não volta em celular
-            // novo — é o cenário que a documentação do fornecedor marca em vermelho.
-            AppLogger.w(
-                TAG,
-                "compra avulsa com app user ANONIMO — chame identify() antes de vender",
-            )
-        }
-
-        return suspendCancellableCoroutine { continuation ->
-            Purchases.sharedInstance.purchase(
-                storeProduct = product,
-                onError = { error, userCancelled ->
-                    continuation.resume(
-                        when (val failure = error.toPurchaseFailure(userCancelled)) {
-                            is PurchaseFailure.Cancelled -> ItemPurchaseResult.Cancelled
-                            is PurchaseFailure.Failed -> ItemPurchaseResult.fromFailure(
-                                code = failure.code,
-                                message = failure.message,
-                                productId = productId,
-                            )
-                        }
-                    )
-                },
-                onSuccess = { storeTransaction, customerInfo ->
-                    val comprado = OwnedStoreItem(
-                        productId = storeTransaction.productIds.firstOrNull() ?: productId,
-                        transactionId = storeTransaction.transactionId,
-                        purchasedAtMillis = storeTransaction.purchaseTime,
-                    )
-                    continuation.resume(
-                        ItemPurchaseResult.Success(
-                            item = comprado,
-                            claim = customerInfo.toStorePurchaseClaim().incluindo(comprado),
-                        )
-                    )
+        return buyForSameAccount(::currentAppUserId, ItemPurchaseResult.Cancelled, prepare = {
+            if (!ParentalGate.awaitPass()) return ItemPurchaseResult.Cancelled
+            val product = cachedItems[productId]
+                ?: run {
+                    getStoreItems(listOf(productId))
+                    cachedItems[productId]
                 }
-            )
+                ?: return ItemPurchaseResult.Failed(
+                    PurchaseErrorCode.PRODUCT_NOT_FOUND,
+                    "item nao encontrado na loja: $productId",
+                )
+
+            if (PurchaseIdentity.isAnonymous(currentAppUserId())) {
+                // Não bloqueia (recusar a venda seria pior que vendê-la), mas some do log é como a
+                // compra vira irrecuperável: sem App User ID próprio, item avulso não volta em celular
+                // novo — é o cenário que a documentação do fornecedor marca em vermelho.
+                AppLogger.w(
+                    TAG,
+                    "compra avulsa com app user ANONIMO — chame identify() antes de vender",
+                )
+            }
+            product
+        }) { _, product ->
+            suspendCancellableCoroutine<ItemPurchaseResult> { continuation ->
+                Purchases.sharedInstance.purchase(
+                    storeProduct = product,
+                    onError = { error, userCancelled ->
+                        continuation.resume(
+                            when (val failure = error.toPurchaseFailure(userCancelled)) {
+                                is PurchaseFailure.Cancelled -> ItemPurchaseResult.Cancelled
+                                is PurchaseFailure.Failed -> ItemPurchaseResult.fromFailure(
+                                    code = failure.code,
+                                    message = failure.message,
+                                    productId = productId,
+                                )
+                            }
+                        )
+                    },
+                    onSuccess = { storeTransaction, customerInfo ->
+                        val comprado = OwnedStoreItem(
+                            productId = storeTransaction.productIds.firstOrNull() ?: productId,
+                            transactionId = storeTransaction.transactionId,
+                            purchasedAtMillis = storeTransaction.purchaseTime,
+                        )
+                        continuation.resume(
+                            ItemPurchaseResult.Success(
+                                item = comprado,
+                                claim = customerInfo.toStorePurchaseClaim().incluindo(comprado),
+                            )
+                        )
+                    }
+                )
+            }
         }
     }
 
@@ -642,52 +642,55 @@ internal class RevenueCatPurchaseRepository(
             )
         }
         // App infantil: compra só depois do portão de pais; negado = desistência.
-        if (!ParentalGate.awaitPass()) return ConsumableItemPurchaseResult.Cancelled
+        return buyForSameAccount(::currentAppUserId, ConsumableItemPurchaseResult.Cancelled, prepare = {
+            if (!ParentalGate.awaitPass()) return ConsumableItemPurchaseResult.Cancelled
 
-        val product = when (val lookup = fetchConsumableProduct(id)) {
-            is ConsumableLookup.Found -> lookup.product
-            is ConsumableLookup.Failure -> return lookup.result
-        }
-
-        return suspendCancellableCoroutine { continuation ->
-            Purchases.sharedInstance.purchase(
-                storeProduct = product,
-                onError = { error, userCancelled ->
-                    continuation.resume(
-                        when (val failure = error.toPurchaseFailure(userCancelled)) {
-                            is PurchaseFailure.Cancelled -> ConsumableItemPurchaseResult.Cancelled
-                            is PurchaseFailure.Failed -> ConsumableItemPurchaseResult.fromFailure(
-                                code = failure.code,
-                                message = failure.message,
-                                productId = id,
-                            )
-                        }
-                    )
-                },
-                onSuccess = { storeTransaction, customerInfo ->
-                    continuation.resume(
-                        consumablePurchaseResultOf(
-                            requestedProductId = id,
-                            storeProductIds = storeTransaction.productIds,
-                            storeTransactionId = storeTransaction.transactionId,
-                            storePurchaseTimeMillis = storeTransaction.purchaseTime,
-                            revenueCatTransactions = customerInfo.nonSubscriptionTransactions.map { tx ->
-                                OwnedStoreItem(
-                                    productId = tx.productIdentifier,
-                                    transactionId = tx.transactionIdentifier,
-                                    purchasedAtMillis = tx.purchaseDateMillis,
+            val product = when (val lookup = fetchConsumableProduct(id)) {
+                is ConsumableLookup.Found -> lookup.product
+                is ConsumableLookup.Failure -> return lookup.result
+            }
+            product
+        }) { _, product ->
+            suspendCancellableCoroutine<ConsumableItemPurchaseResult> { continuation ->
+                Purchases.sharedInstance.purchase(
+                    storeProduct = product,
+                    onError = { error, userCancelled ->
+                        continuation.resume(
+                            when (val failure = error.toPurchaseFailure(userCancelled)) {
+                                is PurchaseFailure.Cancelled -> ConsumableItemPurchaseResult.Cancelled
+                                is PurchaseFailure.Failed -> ConsumableItemPurchaseResult.fromFailure(
+                                    code = failure.code,
+                                    message = failure.message,
+                                    productId = id,
                                 )
-                            },
-                            store = PurchaseStore.fromWire(currentStore()),
-                            appUserId = currentAppUserId().orEmpty(),
-                        ).also { result ->
-                            if (result is ConsumableItemPurchaseResult.CompletedWithoutReceipt) {
-                                AppLogger.w(TAG, "compra consumivel concluida sem id de transacao")
                             }
-                        }
-                    )
-                }
-            )
+                        )
+                    },
+                    onSuccess = { storeTransaction, customerInfo ->
+                        continuation.resume(
+                            consumablePurchaseResultOf(
+                                requestedProductId = id,
+                                storeProductIds = storeTransaction.productIds,
+                                storeTransactionId = storeTransaction.transactionId,
+                                storePurchaseTimeMillis = storeTransaction.purchaseTime,
+                                revenueCatTransactions = customerInfo.nonSubscriptionTransactions.map { tx ->
+                                    OwnedStoreItem(
+                                        productId = tx.productIdentifier,
+                                        transactionId = tx.transactionIdentifier,
+                                        purchasedAtMillis = tx.purchaseDateMillis,
+                                    )
+                                },
+                                store = PurchaseStore.fromWire(currentStore()),
+                                appUserId = currentAppUserId().orEmpty(),
+                            ).also { result ->
+                                if (result is ConsumableItemPurchaseResult.CompletedWithoutReceipt) {
+                                    AppLogger.w(TAG, "compra consumivel concluida sem id de transacao")
+                                }
+                            }
+                        )
+                    }
+                )
+            }
         }
     }
 
