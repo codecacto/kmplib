@@ -155,7 +155,10 @@ class AppBackupManager(
     fun inspect(bytes: ByteArray): BackupReadResult {
         val content = try {
             BackupArchive.read(bytes)
-        } catch (_: BackupFormatException) {
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // O arquivo vem de fora: qualquer falha ao ler é "não é uma cópia", nunca um app que fecha.
             return BackupReadResult.Rejected(BackupRestoreError.CORRUPT)
         }
         if (content.manifest.app != source.appSlug) return BackupReadResult.Rejected(BackupRestoreError.WRONG_APP)

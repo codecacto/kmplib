@@ -106,6 +106,64 @@ class AppBackupTest {
         assertEquals("""{"lancamentos":[1,2]}""", src.stored)
     }
 
+    /** [zip] com o inteiro de 4 bytes em [em] trocado por [valor]. */
+    private fun adulterado(zip: ByteArray, em: Int, valor: Int): ByteArray =
+        zip.copyOf().also { z -> repeat(4) { z[em + it] = (valor ushr (8 * it)).toByte() } }
+
+    private fun ByteArray.inteiro(em: Int): Int = (0..3).fold(0) { v, i -> v or ((this[em + i].toInt() and 0xFF) shl (8 * i)) }
+
+    @Test
+    fun `posicao e tamanho adulterados viram copia corrompida e nao erro de indice`() = runTest {
+        val bom = AppBackupManager(Source(), clock).create().bytes
+        val fim = bom.size - 22
+        val central = bom.inteiro(fim + 16)
+        val campos = mapOf(
+            "tamanho do diretorio" to listOf(fim + 12),
+            "posicao do diretorio" to listOf(fim + 16),
+            "tamanho da entrada" to listOf(central + 20, central + 24),
+            "posicao da entrada" to listOf(central + 42),
+        )
+        val valores = listOf(-1, Int.MIN_VALUE, Int.MAX_VALUE, Int.MAX_VALUE - 20, bom.size, bom.size - 1)
+        val src = Source()
+        val m = AppBackupManager(src, clock)
+        for ((campo, posicoes) in campos) for (valor in valores) {
+            val ruim = posicoes.fold(bom) { zip, em -> adulterado(zip, em, valor) }
+            assertFailsWith<BackupFormatException>("$campo = $valor") { ZipStore.read(ruim) }
+            assertEquals(BackupReadResult.Rejected(BackupRestoreError.CORRUPT), m.inspect(ruim), "$campo = $valor")
+            assertEquals(BackupRestoreResult.Failed(BackupRestoreError.CORRUPT), m.restore(ruim), "$campo = $valor")
+        }
+        assertEquals("""{"lancamentos":[1,2]}""", src.stored)
+    }
+
+    @Test
+    fun `arquivo cortado em qualquer ponto vira copia corrompida`() = runTest {
+        val bom = AppBackupManager(Source(), clock).create().bytes
+        val m = AppBackupManager(Source(), clock)
+        for (tamanho in 0 until bom.size) {
+            assertEquals(BackupReadResult.Rejected(BackupRestoreError.CORRUPT), m.inspect(bom.copyOf(tamanho)), "$tamanho bytes")
+        }
+        // Cortado no meio, com o fim do diretório ainda no lugar.
+        val semMiolo = bom.copyOfRange(0, 40) + bom.copyOfRange(bom.size - 22, bom.size)
+        assertEquals(BackupReadResult.Rejected(BackupRestoreError.CORRUPT), m.inspect(semMiolo))
+    }
+
+    @Test
+    fun `entradas que apontam para o mesmo trecho nao multiplicam a memoria`() {
+        val zip = ZipStore.write(listOf("a" to ByteArray(500), "b" to ByteArray(500)))
+        val central = zip.inteiro(zip.size - 22 + 16)
+        // A segunda entrada passa a ler o mesmo trecho da primeira.
+        val ruim = adulterado(zip.copyOf(), central + 47 + 42, 0)
+        assertEquals(2, ZipStore.read(ruim).size, "somando menos que o arquivo, ainda abre")
+        val tres = ZipStore.write(List(3) { "e$it" to ByteArray(if (it == 0) 2_000 else 0) })
+        val c = tres.inteiro(tres.size - 22 + 16)
+        val bomba = (1..2).fold(tres) { z, i ->
+            val e = c + 48 * i
+            val crc = tres.inteiro(c + 16)
+            adulterado(adulterado(adulterado(adulterado(z, e + 16, crc), e + 20, 2_000), e + 24, 2_000), e + 42, 0)
+        }
+        assertFailsWith<BackupFormatException> { ZipStore.read(bomba) }
+    }
+
     @Test
     fun `falha na transacao do app nao conta como restaurado`() = runTest {
         val file = AppBackupManager(Source(), clock).create()
