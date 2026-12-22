@@ -39,12 +39,13 @@ Conferir o nome do módulo de `mask` e `central`. Depois: revisão de segurança
 
 Versão **2.403.0** no cabeçalho, e acrescentar no início da linha de cada módulo:
 
-- **platform:** 2.403.0: `NotificationScheduler.currentPermission()` (use no lugar do `hasPermission()` antes de agendar),
+- **platform:** 2.403.0: `ParentalGate.awaitPassOrRecent()`; `NotificationScheduler.currentPermission()` (use no lugar do `hasPermission()` antes de agendar),
   `cancelNotifications(ids)`, `scheduleRegistryState()`/`acknowledgeUnreadableRegistry()`, ícone pelo meta-data
   `br.com.codecacto.kmplib.notification_icon`; `ShareHandler.shareImageWithText`, `cleanUpSharedFiles()`;
   `TtsController.lastFailure`.
 - **monetization:** 2.403.0: `PurchaseErrorCode.PAID_WITHOUT_ACCESS` e `EntitlementProvider.refreshFromStore()`;
-  `StoreSubscriptionReader.readSubscriptionFromStore()` (`null` = a loja não respondeu).
+  `StoreSubscriptionReader.readSubscriptionFromStore()` (`null` = a loja não respondeu); `PurchaseGuard` (trava pública
+  contra a segunda cobrança); `checkSubscriptionAtStore()`; `DailyQuotaStore` só zera quando a data avança.
 - **core:** 2.403.0: `AppPreferences.removeConfirmed(key)`/`clearConfirmed()` (implementação escrita à mão devolve `false`
   até sobrescrever).
 - **mask:** 2.403.0: `InternationalPhoneOutputTransformation(defaultRegion)`.
@@ -109,12 +110,47 @@ existirem (registro gravado antes da 2.403.0), o estado continua `UNREADABLE`: c
 
 - **Compra direta** (`PurchaseManager.repository.purchasePackage`/`changeSubscription`): continua `Success`, agora com o
   `subscriptionInfo` relido sem cache. Libere só com `subscriptionInfo.isActive`. `purchase(productId)` não mudou.
-- **Compra em dúvida** (pendente, paga sem acesso, resposta perdida): a orientação volta a cada releitura e ao reabrir a
-  tela; a próxima compra confere a loja antes e, sem resposta, não abre. Vale até fechar o app.
-- **Prazos:** 15 s nas leituras, 60 s na restauração, nenhum na folha de compra.
+- **Compra em dúvida** (pendente, paga sem acesso, resposta perdida): regra única na `PurchaseGuard`, gravada no aparelho.
+  Pendente e pago sem acesso não liberam nenhum plano por 72 h, salvo a loja mostrar a assinatura.
+- **Prazos:** 15 s em cada leitura e na identidade, 20 s para confirmar a compra, 60 s na restauração (contados depois do
+  portão de pais), nenhum na folha de compra.
 - **Restaurar** só responde `Ativado` com a assinatura ativa.
-- **Paywall próprio** (sem `PaywallViewModel`): copie as três regras; para saber se a loja respondeu, use
-  `(provider as? StoreSubscriptionReader)?.readSubscriptionFromStore()`.
+- **Repositório direto:** `PurchaseManager.repository?.checkSubscriptionAtStore()` separa "sem assinatura" de "sem resposta".
+- **Portão de pais:** rota que já o exige e depois restaura não pergunta duas vezes em 2 minutos. Para outra ação do app
+  que não seja compra, `ParentalGate.awaitPassOrRecent()`.
+
+### Migração de paywall próprio
+
+**A. Para o da lib (preferido).** Apague o ViewModel e a tela, declare `PaywallViewModel(provider, config, alerts)` e abra
+`PaywallHost(viewModel, onClose, onOpenDeveloper)`. O resto (trava, orientação, prazos, textos) vem junto.
+
+**B. Só a trava**, quando a tela é do protótipo. Apague a cópia local da regra e use:
+
+```kotlin
+val guard = PurchaseGuard.shared
+
+guard.restore()                                                      // ao abrir e no ON_RESUME
+guard.state.collect { s ->                                           // a tela inteira deriva daqui
+    orientacao = s.guidanceMessage(textos)                           // não dispense no toque
+    comprando = s.purchasingProductId
+}
+
+when (guard.check()) {                                               // no toque em "Assinar" E ao abrir a tela
+    PurchaseGuardCheck.ALLOWED -> guard.purchase(
+        productId = plano.id,
+        storeProductId = plano.storeProductId,
+        activeStoreProductId = assinaturaAtual?.productId,           // null = não assina
+        takesEffectOnRenewal = trocaSoNaRenovacao,
+    ) { provider.purchasePackage(plano.id) }?.let(::mostrar)         // null = não abriu
+    PurchaseGuardCheck.ALREADY_ACTIVE -> liberar()
+    PurchaseGuardCheck.NO_ANSWER -> erro(textos.networkError)
+    PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> Unit  // o state já mostra
+}
+```
+
+"Apagar meus dados": envolva a limpeza geral em `guard.preserveDuring { preferencias.clear() }`, ou pule a chave
+`PurchaseGuard.STORAGE_KEY`. Dúvida gravada pela cópia do app não é lida pela lib: converta na 1ª abertura ou aceite que
+ela se perde nessa atualização.
 
 ## 7. Mapa, `docs/47-mapa-das-bibliotecas.md`
 
@@ -123,6 +159,8 @@ Versão 2.403.0 na linha da kmplib. No índice "Preciso de…":
 | Preciso de | kmplib | weblib | backlib |
 |---|---|---|---|
 | Saber se o aparelho deixa notificar, certo já na 1ª leitura | platform · `NotificationScheduler.currentPermission()` | — | — |
+| Não cobrar duas vezes com a compra anterior em dúvida (paywall próprio) | monetization · `PurchaseGuard.shared` | — | — |
+| Saber se a loja disse "sem assinatura" ou não respondeu | monetization · `PurchaseRepository.checkSubscriptionAtStore()` | — | — |
 | Ícone próprio na notificação local | platform · meta-data `br.com.codecacto.kmplib.notification_icon` | — | — |
 | Confirmar que o dado apagado saiu mesmo do aparelho | core · `AppPreferences.removeConfirmed`/`clearConfirmed`; platform · `cleanUpSharedFiles` | — | — |
 | Mandar imagem com texto junto | platform · `ShareHandler.shareImageWithText` | — | — |

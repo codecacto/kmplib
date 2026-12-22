@@ -14,8 +14,8 @@
       perda de foco de áudio). Antes de subir o teto: `levels` ganha uma amostra a cada intervalo e a lista inteira é
       copiada a cada uma (`ios:158`, `android:101`), custo quadrático em gravação longa; decimar a onda.
 - [ ] **Compra direta pelo `PurchaseManager.repository`** (sem `EntitlementProvider`/`PaywallHost`): o
-      `Success` traz a assinatura relida, mas pode vir inativa e não protege contra a segunda compra. Conferir
-      `subscriptionInfo.isActive` e migrar para `EntitlementProvider`, app a app.
+      `Success` traz a assinatura relida, mas pode vir inativa e não passa sozinho pela trava. Conferir
+      `subscriptionInfo.isActive` e envolver a compra na `PurchaseGuard`, app a app.
 - [ ] `whatsAppPhoneNumber` supõe DDI 55 em número sem DDI; aceitar a região.
 - [ ] Campo de escolha com busca e campo de data no desenho do `familia`; ícones de ofício em `FamilyIcons`.
 - [ ] `pdf`: paginação automática sobre o `pdf.canvas`; bytes de fonte; PDF de várias páginas de imagem.

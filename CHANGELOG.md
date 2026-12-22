@@ -28,6 +28,25 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   só a assinatura da loja prova a compra; restaurar exige assinatura ativa; oferta em carregamento não sobrescreve o
   resultado; `purchasePackage`/`changeSubscription` diretos devolvem o `subscriptionInfo` relido; log e alerta só com
   código ou tipo. Novo: `StoreSubscriptionReader`.
+- **monetization, trava contra a segunda cobrança (`PurchaseGuard`, pública):** a compra em dúvida (produto, motivo e
+  momento; nada pessoal) é gravada no aparelho ANTES de a folha abrir e sobrevive a fechar o app. Pagamento em análise ou
+  pago sem acesso: "sem assinatura" não libera nenhum plano até a loja mostrar a assinatura ou passarem 72 h; resposta
+  perdida: a próxima compra confere a loja antes. Qualquer leitura ativa encerra a dúvida, exceto na troca de plano, em que
+  só o produto pedido prova a compra. A folha aberta sobrevive à tela destruída. O `PaywallViewModel` usa a mesma peça.
+  - A orientação não some ao dispensar o cartão, comprar ou restaurar; o texto de pagamento em análise diz para não pagar
+    de novo, nos 4 idiomas.
+  - Provider embrulhado pelo app (`by loja`) não engana mais a trava: vale a leitura do repositório corrente.
+  - Prazos novos: 15 s na porta da identidade, na oferta inteira (central, trial e degrau inclusive) e na recarga do item
+    antes da folha; 20 s, com novas tentativas, para confirmar uma compra concluída.
+  - Paywall sem plano ganha "Tentar de novo" (`PaywallScreen(onRetryPlans)`; o `PaywallHost` já liga).
+  - `PurchaseRepository.checkSubscriptionAtStore()`: `Active`, `Inactive` ou `NoAnswer`, para quem usa o repositório direto.
+- **monetization, app infantil:** restaurar passa pelo portão de pais, como a compra; recusa = `USER_CANCELLED`, sem erro na
+  tela. O prazo de 60 s só conta depois da resposta do adulto. `ParentalGate.awaitPassOrRecent()` aceita a passagem dos
+  últimos 2 minutos (só em memória; nunca para compra), para a rota que já exigiu o portão não perguntar duas vezes.
+- **monetization, `DailyQuotaStore` (mudança de comportamento):** a contagem só zera quando a data AVANÇA. Data que recua
+  mantém a contagem e a fila offline e passa a ser o dia corrente (antes, qualquer data diferente devolvia a cota). App
+  que entregava datas fictícias a partir de 1970 para obter esse efeito não precisa mais do contorno; ao trocar para a
+  data real, ela avança e a contagem zera uma vez.
 - **platform, dados apagados:** cancelar tudo com o registro ilegível usa os ids guardados à parte e, se não souber
   quais são, mantém o aviso; `cleanUpSharedFiles` implementado no Desktop e "incompleto" por padrão.
 - **core:** `AppPreferences.removeConfirmed(key)` e `clearConfirmed()` devolvem se a remoção foi gravada; o padrão da interface é `false`.
