@@ -7,7 +7,8 @@ package br.com.codecacto.kmplib.backup
  * compressão não paga.
  *
  * Leitura: aceita só o que esta lib grava (stored, sem criptografia, sem ZIP64) e confere o CRC de
- * cada entrada — arquivo truncado ou alterado vira [BackupFormatException], nunca dado pela metade.
+ * cada entrada — arquivo truncado ou alterado vira [BackupFormatException], nunca dado pela metade. Posição e tamanho
+ * vêm do arquivo e não são de confiança: as somas são em `Long` e cada trecho é conferido antes de ser lido (2.404.0).
  */
 internal object ZipStore {
     private const val LOCAL_SIG = 0x04034b50
@@ -44,11 +45,13 @@ internal object ZipStore {
         val count = u16(zip, end + 10)
         val cdSize = u32(zip, end + 12)
         val cdOffset = u32(zip, end + 16)
-        if (count > MAX_ENTRIES || cdOffset + cdSize > zip.size) throw BackupFormatException("diretório inválido")
+        if (count > MAX_ENTRIES || !fits(zip, cdOffset.toLong(), cdSize.toLong())) throw BackupFormatException("diretório inválido")
         val result = LinkedHashMap<String, ByteArray>()
-        var p = cdOffset
+        var total = 0L
+        var next = cdOffset.toLong()
         repeat(count) {
-            if (p + 46 > zip.size || i32(zip, p) != CENTRAL_SIG) throw BackupFormatException("entrada central inválida")
+            if (!fits(zip, next, 46) || i32(zip, next.toInt()) != CENTRAL_SIG) throw BackupFormatException("entrada central inválida")
+            val p = next.toInt()
             val flags = u16(zip, p + 8)
             val method = u16(zip, p + 10)
             val crc = i32(zip, p + 16)
@@ -60,19 +63,26 @@ internal object ZipStore {
             val localOffset = u32(zip, p + 42)
             if (flags and 1 != 0) throw BackupFormatException("entrada criptografada")
             if (method != 0 || size != usize) throw BackupFormatException("compressão não suportada")
-            if (p + 46 + nameLen > zip.size) throw BackupFormatException("nome truncado")
+            if (!fits(zip, next + 46, nameLen.toLong())) throw BackupFormatException("nome truncado")
             val name = zip.copyOfRange(p + 46, p + 46 + nameLen).decodeToString()
             if (!isSafeName(name)) throw BackupFormatException("nome de entrada inseguro")
-            if (localOffset + 30 > zip.size || i32(zip, localOffset) != LOCAL_SIG) throw BackupFormatException("cabeçalho local inválido")
-            val dataStart = localOffset + 30 + u16(zip, localOffset + 26) + u16(zip, localOffset + 28)
-            if (dataStart + size > zip.size || size < 0) throw BackupFormatException("dados truncados")
-            val data = zip.copyOfRange(dataStart, dataStart + size)
+            if (!fits(zip, localOffset.toLong(), 30) || i32(zip, localOffset) != LOCAL_SIG) throw BackupFormatException("cabeçalho local inválido")
+            val dataStart = localOffset + 30L + u16(zip, localOffset + 26) + u16(zip, localOffset + 28)
+            if (!fits(zip, dataStart, size.toLong())) throw BackupFormatException("dados truncados")
+            // Sem compressão, o conteúdo nunca passa do arquivo: mais que isso é o mesmo trecho lido várias vezes.
+            total += size
+            if (total > zip.size) throw BackupFormatException("entradas sobrepostas")
+            val data = zip.copyOfRange(dataStart.toInt(), dataStart.toInt() + size)
             if (crc32(data) != crc) throw BackupFormatException("CRC não confere")
             if (!name.endsWith("/")) result[name] = data
-            p += 46 + nameLen + extraLen + commentLen
+            next += 46L + nameLen + extraLen + commentLen
         }
         return result
     }
+
+    /** [length] bytes a partir de [start] estão dentro do arquivo? */
+    private fun fits(zip: ByteArray, start: Long, length: Long): Boolean =
+        start >= 0 && length >= 0 && start + length <= zip.size
 
     /** Nome relativo, sem `..`, sem barra inicial nem invertida (nada de escrever fora da pasta). */
     fun isSafeName(name: String): Boolean =

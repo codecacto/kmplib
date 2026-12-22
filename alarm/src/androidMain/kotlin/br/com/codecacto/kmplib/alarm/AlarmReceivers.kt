@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
+import br.com.codecacto.kmplib.core.locale.kmplibTextContext
 import br.com.codecacto.kmplib.core.util.AppLogger
 
 /** Mostra a notificação do alarme que disparou e o tira do registro. */
@@ -36,7 +37,7 @@ class AlarmReceiver : BroadcastReceiver() {
             .setSmallIcon(AlarmHolder.config.smallIconRes ?: android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(label.ifBlank { null })
             .setContentText(
-                context.getString(if (patrol) R.string.kmplib_alarm_text_patrol else R.string.kmplib_alarm_text_reminder),
+                context.kmplibTextContext().getString(if (patrol) R.string.kmplib_alarm_text_patrol else R.string.kmplib_alarm_text_reminder),
             )
             .setCategory(if (patrol) NotificationCompat.CATEGORY_ALARM else NotificationCompat.CATEGORY_REMINDER)
             .setPriority(NotificationCompat.PRIORITY_HIGH)

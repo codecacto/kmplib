@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class KmpLibLocalesTest {
@@ -67,6 +68,76 @@ class KmpLibLocalesTest {
         assertEquals(listOf("pt-BR", "en"), KmpLibLocales.normalize(listOf("en")))
         assertEquals(listOf("en", "pt-BR"), KmpLibLocales.normalize(listOf(" en ", "pt_BR", "en")))
         assertEquals(listOf("pt-BR"), KmpLibLocales.normalize(emptyList()))
+    }
+
+    // -- Reserva em inglês (2.404.0) ----------------------------------------------
+
+    @Test
+    fun `sem declarar a reserva e pt-BR como sempre`() {
+        assertEquals(FactoryLocales.PT_BR, KmpLibLocales.fallback)
+        KmpLibLocales.configure(FactoryLocales.ALL)
+        assertEquals(FactoryLocales.PT_BR, KmpLibLocales.fallback)
+        assertNull(KmpLibLocales.overrideLanguageTag("fr-FR"))
+        assertEquals("pt-BR", FactoryLocales.match("fr-FR"))
+    }
+
+    @Test
+    fun `app com reserva em ingles leva a lib ao ingles num aparelho frances`() {
+        KmpLibLocales.configure(FactoryLocales.ALL, fallback = FactoryLocales.EN)
+        assertEquals("en", KmpLibLocales.overrideLanguageTag("fr-FR"))
+        assertEquals("en", KmpLibLocales.overrideLanguageTag(null))
+        assertEquals("en", FactoryLocales.match("de-DE"))
+        listOf("en-US", "es-MX", "pt-PT", "pt-BR").forEach { assertNull(KmpLibLocales.overrideLanguageTag(it), it) }
+        assertFalse(KmpLibLocales.shouldUseBaseTexts("fr-FR"))
+        KmpLibLocales.reset()
+        assertEquals(FactoryLocales.PT_BR, KmpLibLocales.fallback)
+    }
+
+    @Test
+    fun `reserva em ingles vale tambem para idioma que a lib traduz e o app nao`() {
+        KmpLibLocales.configure(listOf(FactoryLocales.EN, FactoryLocales.PT_BR), fallback = FactoryLocales.EN)
+        assertEquals("en", KmpLibLocales.overrideLanguageTag("es-ES"))
+        assertEquals("pt-BR", KmpLibLocales.overrideLanguageTag("pt-PT"))
+        assertNull(KmpLibLocales.overrideLanguageTag("pt-BR"))
+    }
+
+    @Test
+    fun `portugues sem pasta propria fica em portugues`() {
+        val global = FactoryLocales.ALL
+        listOf("pt-AO", "pt-MZ", "pt").forEach { tag ->
+            assertEquals("pt-BR", FactoryLocales.match(tag, global, FactoryLocales.PT_BR), tag)
+            assertEquals("pt-BR", FactoryLocales.match(tag, global, FactoryLocales.EN), tag)
+            assertNull(KmpLibLocales.overrideLanguageTag(tag, global, FactoryLocales.EN), tag)
+        }
+        // Sem pt-BR na lista, o pt-PT é o português que há; sem nenhum, a reserva.
+        assertEquals("pt-PT", FactoryLocales.match("pt-AO", listOf("en", "pt-PT"), "en"))
+        assertNull(KmpLibLocales.overrideLanguageTag("pt-AO", listOf("en", "pt-PT"), "en"))
+        assertEquals("en", FactoryLocales.match("pt-AO", listOf("en"), "en"))
+        assertEquals("en", KmpLibLocales.overrideLanguageTag("pt-AO", listOf("en"), "en"))
+    }
+
+    @Test
+    fun `app que traduz idioma que a lib nao tem recebe a lib na reserva`() {
+        assertEquals("en", KmpLibLocales.overrideLanguageTag("fr-FR", listOf("en", "fr"), "en"))
+        assertNull(KmpLibLocales.overrideLanguageTag("fr-FR", listOf("pt-BR", "fr"), "pt-BR"))
+    }
+
+    @Test
+    fun `reserva fora da lista ou sem tabela na lib falha e nao muda nada`() {
+        val soPortugues = listOf(FactoryLocales.PT_BR, FactoryLocales.PT_PT)
+        assertFailsWith<IllegalArgumentException> { KmpLibLocales.configure(soPortugues, fallback = "en") }
+        assertFailsWith<IllegalArgumentException> { KmpLibLocales.configure(FactoryLocales.ALL, fallback = "es") }
+        assertFailsWith<IllegalArgumentException> { KmpLibLocales.configure(FactoryLocales.ALL, fallback = "") }
+        assertEquals(FactoryLocales.ALL, KmpLibLocales.supported)
+        assertEquals(FactoryLocales.PT_BR, KmpLibLocales.fallback)
+    }
+
+    @Test
+    fun `com reserva em ingles o pt-BR so entra se declarado`() {
+        KmpLibLocales.configure(listOf(FactoryLocales.EN), fallback = FactoryLocales.EN)
+        assertEquals(listOf("en"), KmpLibLocales.supported)
+        assertEquals("en", KmpLibLocales.overrideLanguageTag("pt-BR"))
+        assertEquals("en", appLanguageTag())
     }
 
     @Test

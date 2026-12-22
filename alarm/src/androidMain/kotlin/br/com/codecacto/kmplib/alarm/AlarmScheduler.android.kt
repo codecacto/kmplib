@@ -15,6 +15,7 @@ import android.provider.Settings
 import androidx.annotation.DrawableRes
 import androidx.core.app.NotificationManagerCompat
 import br.com.codecacto.kmplib.core.context.AndroidAppContext
+import br.com.codecacto.kmplib.core.locale.kmplibTextContext
 import br.com.codecacto.kmplib.core.util.AppLogger
 
 private const val TAG = "KmpLibAlarm"
@@ -163,9 +164,10 @@ internal object AlarmNotifications {
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
         val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val texts = context.kmplibTextContext()
         val patrol = NotificationChannel(
             CHANNEL_PATROL,
-            context.getString(R.string.kmplib_alarm_channel_patrol),
+            texts.getString(R.string.kmplib_alarm_channel_patrol),
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
             // Som de DESPERTADOR, no volume de alarme: é ele que acorda o vigia.
@@ -180,7 +182,7 @@ internal object AlarmNotifications {
         }
         val reminder = NotificationChannel(
             CHANNEL_REMINDER,
-            context.getString(R.string.kmplib_alarm_channel_reminder),
+            texts.getString(R.string.kmplib_alarm_channel_reminder),
             NotificationManager.IMPORTANCE_HIGH,
         )
         manager.createNotificationChannels(listOf(patrol, reminder))

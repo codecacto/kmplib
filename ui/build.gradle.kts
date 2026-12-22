@@ -95,26 +95,39 @@ abstract class GenerateKmpLibBaseStrings : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val strings: RegularFileProperty
 
+    /** O inglês: a outra reserva que o app pode declarar (2.404.0). */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val englishStrings: RegularFileProperty
+
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
-    @TaskAction
-    fun generate() {
+    private fun read(xml: File): Map<String, String> {
         val factory = javax.xml.parsers.DocumentBuilderFactory.newInstance()
-        val doc = factory.newDocumentBuilder().parse(strings.get().asFile)
+        val doc = factory.newDocumentBuilder().parse(xml)
         val nodes = doc.getElementsByTagName("string")
         val entries = LinkedHashMap<String, String>()
         for (i in 0 until nodes.length) {
             val el = nodes.item(i) as org.w3c.dom.Element
             val name = el.getAttribute("name")
-            require(name.isNotEmpty()) { "<string> sem name em ${strings.get().asFile}" }
+            require(name.isNotEmpty()) { "<string> sem name em $xml" }
             require(entries.put(name, composeUnescape(el.textContent)) == null) { "<string name=\"$name\"> repetida" }
         }
+        return entries
+    }
+
+    private fun branches(entries: Map<String, String>): String =
+        entries.entries.joinToString("\n") { (k, v) -> "    \"$k\" -> \"${kotlinEscape(v)}\"" }
+
+    @TaskAction
+    fun generate() {
+        val entries = read(strings.get().asFile)
+        val english = read(englishStrings.get().asFile)
         val dir = outputDir.get().asFile
         dir.deleteRecursively()
         val file = File(dir, "br/com/codecacto/kmplib/ui/locale/KmpLibBaseStrings.kt")
         file.parentFile.mkdirs()
-        val branches = entries.entries.joinToString("\n") { (k, v) -> "    \"$k\" -> \"${kotlinEscape(v)}\"" }
         file.writeText(
             "// GERADO por :kmplib-ui:generateKmpLibBaseStrings a partir de\n" +
                 "// src/commonMain/composeResources/values/strings.xml — não editar.\n" +
@@ -122,7 +135,16 @@ abstract class GenerateKmpLibBaseStrings : DefaultTask() {
                 "/** Quantos textos a base pt-BR tem (o teste confere contra o `Res`). */\n" +
                 "internal const val KMPLIB_BASE_STRING_COUNT: Int = ${entries.size}\n\n" +
                 "/** O texto pt-BR (pasta `values`) da chave [key], ou `null` se a chave não existe. */\n" +
-                "internal fun kmplibBaseString(key: String): String? = when (key) {\n$branches\n    else -> null\n}\n",
+                "internal fun kmplibBaseString(key: String): String? = when (key) {\n${branches(entries)}\n    else -> null\n}\n",
+            Charsets.UTF_8,
+        )
+        // Arquivo próprio: as duas tabelas numa classe só chegariam perto do teto de constantes da JVM.
+        File(file.parentFile, "KmpLibEnglishStrings.kt").writeText(
+            "// GERADO por :kmplib-ui:generateKmpLibBaseStrings a partir de\n" +
+                "// src/commonMain/composeResources/values-en/strings.xml — não editar.\n" +
+                "package br.com.codecacto.kmplib.ui.locale\n\n" +
+                "/** O texto em inglês (pasta `values-en`) da chave [key], ou `null` se a chave não existe. */\n" +
+                "internal fun kmplibEnglishString(key: String): String? = when (key) {\n${branches(english)}\n    else -> null\n}\n",
             Charsets.UTF_8,
         )
     }
@@ -169,6 +191,7 @@ abstract class GenerateKmpLibBaseStrings : DefaultTask() {
 
 val generateKmpLibBaseStrings = tasks.register<GenerateKmpLibBaseStrings>("generateKmpLibBaseStrings") {
     strings.set(layout.projectDirectory.file("src/commonMain/composeResources/values/strings.xml"))
+    englishStrings.set(layout.projectDirectory.file("src/commonMain/composeResources/values-en/strings.xml"))
     outputDir.set(layout.buildDirectory.dir("generated/kmplibBaseStrings/commonMain/kotlin"))
 }
 

@@ -29,19 +29,23 @@ data class AccountDeletionGateState(
 }
 
 /**
- * Falha da restauração. [message] = a frase do servidor (recusa 4xx, ex.: 409) ou da rede, já no
- * idioma da tela; `null` = usar o texto padrão do gate ("Não foi possível restaurar…").
+ * Falha da restauração. [message] = o motivo do servidor (recusa 4xx, ou 503 de código conhecido ou traduzido pelo app) ou da
+ * rede; `null` = usar o texto padrão do gate ("Não foi possível restaurar…"). Sai no idioma da tela,
+ * exceto a frase de um código que a lib não conhece: traduza-o pelo [serverCode].
  *
  * @property needsSignIn (2.302.0) o servidor exige uma sessão aberta DEPOIS do pedido (401
  *   `REAUTH_REQUIRED`, `SESSION_PREDATES_DELETION_REQUEST`) e não deu para reautenticar aqui: a
  *   tela diz "Entre de novo para restaurar a conta." e o **Sair** vira a ação principal.
  * @property accountMismatch (2.302.0) a reautenticação foi feita com OUTRA conta — nada restaurado.
+ * @property serverCode (2.404.0) o código de negócio do servidor (`OWNER_HAS_ACTIVE_ESTABLISHMENT`), ou
+ *   `null`. O app traduz os dele em [AccountPendingDeletionTexts.codeMessage].
  */
 data class AccountDeletionGateError(
     val message: String? = null,
     val isOffline: Boolean = false,
     val needsSignIn: Boolean = false,
     val accountMismatch: Boolean = false,
+    val serverCode: String? = null,
 )
 
 /** Ações do [AccountDeletionGate]. */
@@ -192,8 +196,8 @@ class AccountDeletionGateViewModel(
  * A falha do "Restaurar conta" como estado da tela (2.302.0) — `null` = nada a mostrar (a pessoa
  * fechou o pedido de senha). Puro e testado.
  *
- * - recusa do servidor com frase (4xx, ex.: 409) → a frase do servidor; sem rede → a frase local;
- *   5xx/ilegível → o texto padrão;
+ * - recusa explicada pelo servidor (4xx, ou 503 de código conhecido ou traduzido pelo app) → o motivo dele, traduzido pelo código
+ *   quando é conhecido; sem rede → a frase local; 5xx/ilegível → o texto padrão;
  * - 401 `REAUTH_REQUIRED` que sobrou (sem `RecentAuthCoordinator`, ou ele não tinha como pedir a
  *   credencial) e sessão que acabou durante o pedido → [AccountDeletionGateError.needsSignIn];
  * - a credencial era de outra conta → [AccountDeletionGateError.accountMismatch].
@@ -214,6 +218,7 @@ internal fun restoreErrorOf(falha: Throwable): AccountDeletionGateError? = when 
                 else -> null
             },
             isOffline = falha.isOffline,
+            serverCode = falha.serverCode,
         )
     }
     else -> AccountDeletionGateError()

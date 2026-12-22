@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.auth
 
+import br.com.codecacto.kmplib.core.locale.appLanguageTag
 import br.com.codecacto.kmplib.core.network.parseRetryAfterSeconds
 import br.com.codecacto.kmplib.core.network.ReauthRequiredException
 import br.com.codecacto.kmplib.core.network.RecentAuthChallenge
@@ -31,7 +32,12 @@ import kotlinx.serialization.KSerializer
  * rede); erro de transporte **nunca lança tipo cru** — vira [OwnAuthException.Network]. Este cliente
  * NÃO guarda tokens nem decide refresh; isso é do [OwnAuthTokenManager].
  */
-class OwnAuthApi(private val config: OwnAuthConfig) {
+class OwnAuthApi internal constructor(
+    private val config: OwnAuthConfig,
+    /** O idioma das frases por código; o teste fixa um. */
+    private val languageTag: () -> String,
+) {
+    constructor(config: OwnAuthConfig) : this(config, { appLanguageTag() })
 
     private val client get() = config.httpClient
     private val json get() = config.json
@@ -450,8 +456,8 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
         return if (status in 200..299) {
             Result.success(response)
         } else {
-            // A mensagem do servidor é mais útil que qualquer texto fixo daqui: ele é quem sabe o
-            // mínimo de caracteres exigido, qual campo faltou, etc. O texto local vira fallback.
+            // O código do servidor escolhe a frase, no idioma da tela; sem código conhecido, vale a
+            // frase dele (só ele sabe o motivo). O texto genérico daqui é o último recurso.
             val envelope = parseServerErrorEnvelope(runCatching { response.bodyAsText() }.getOrNull())
             socialReauthFailure(suffix, status, envelope)?.let { return Result.failure(it) }
             val failure = mapStatus(texts(), suffix, status, envelope)
@@ -459,7 +465,7 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
                 if (failure is OwnAuthException.TooManyRequests) {
                     // 2.366.0: o prazo do bloqueio vem no `Retry-After` (segundos ou data HTTP).
                     val seconds = parseRetryAfterSeconds(response.headers[HttpHeaders.RetryAfter])
-                    OwnAuthException.TooManyRequests(texts().tooManyRequestsMessage(seconds), seconds)
+                    OwnAuthException.TooManyRequests(texts().tooManyRequestsMessage(seconds), seconds, failure.serverCode)
                 } else {
                     failure
                 },
@@ -502,7 +508,9 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
         return when {
             status == 401 && envelope?.code == RecentAuthChallenge.CODE &&
                 (suffix == config.socialSuffix || suffix == config.socialExchangeSuffix) ->
-                ReauthRequiredException(message = envelope.message ?: ReauthRequiredException.DEFAULT_MESSAGE)
+                ReauthRequiredException(
+                    message = ownAuthServerText(envelope.code, languageTag()) ?: ReauthRequiredException.DEFAULT_MESSAGE,
+                )
             status == 409 && envelope?.code == SocialIdentityNotLinkedException.CODE ->
                 SocialIdentityNotLinkedException(null)
             status == 403 && envelope?.code == SocialDirectExchangeDisabledException.CODE ->
@@ -511,8 +519,45 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
         }
     }
 
-    private fun mapStatus(texts: OwnAuthTexts, suffix: String, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException {
-        val serverMessage = envelope?.message
+    /**
+     * A frase do `code` (2.404.0): a do app ([OwnAuthConfig.codeMessage]), senão a da lib no idioma da
+     * tela. `null` = código ausente ou desconhecido — quem chama decide entre a frase do servidor e a local.
+     */
+    private suspend fun codeText(texts: OwnAuthTexts, serverCode: String?): String? {
+        val code = serverCode?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return null
+        appCodeText(code)?.let { return it }
+        return if (code == OwnAuthErrorCodes.EMAIL_TAKEN) texts.emailAlreadyInUse else ownAuthServerText(code, languageTag())
+    }
+
+    /** A frase do app para [code]. Falha do código do app não pode esconder a recusa do servidor. */
+    private suspend fun appCodeText(code: String): String? = try {
+        config.codeMessage?.invoke(code)?.takeIf { it.isNotBlank() }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        AppLogger.w(TAG, "codeMessage do app falhou (${e::class.simpleName})")
+        null
+    }
+
+    /** A frase do servidor para a tela, traduzida quando é uma das que a backlib manda sem código próprio. */
+    private fun phraseOf(envelope: ServerErrorEnvelope?): String? =
+        envelope?.message?.takeIf { it.isNotBlank() }?.let { translateServerPhrase(it, languageTag()) }
+
+    /**
+     * As frases por campo no idioma da tela. Com código conhecido e um campo só, a frase do código é a do
+     * campo (`USERNAME_TAKEN` → `details.username`).
+     */
+    private suspend fun fieldErrorsOf(texts: OwnAuthTexts, envelope: ServerErrorEnvelope?): Map<String, String> {
+        val details = envelope?.details.orEmpty()
+        val doCodigo = codeText(texts, envelope?.code)
+        return if (doCodigo != null && details.size == 1) {
+            details.mapValues { doCodigo }
+        } else {
+            details.mapValues { translateServerPhrase(it.value, languageTag()) }
+        }
+    }
+
+    private suspend fun mapStatus(texts: OwnAuthTexts, suffix: String, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException {
         if (suffix == ME_SUFFIX) return mapProfileStatus(texts, status, envelope)
         if (suffix == REGISTER_SUFFIX) mapRegisterRejection(texts, status, envelope)?.let { return it }
         // Social tem um vocabulário de recusa próprio: nonce vencido/reusado, `aud` inesperado,
@@ -522,45 +567,80 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
         // de propósito para não revelar se o e-mail existe).
         if (suffix.startsWith(config.socialSuffix)) {
             return when (status) {
-                400, 401, 403, 422 ->
-                    OwnAuthException.InvalidCredentials(serverMessage ?: texts.socialRejected)
-                429 -> OwnAuthException.TooManyRequests(texts.tooManyRequests)
-                else -> serverFailure(texts, status, serverMessage)
+                400, 401, 403, 422 -> OwnAuthException.InvalidCredentials(
+                    codeText(texts, envelope?.code) ?: phraseOf(envelope) ?: texts.socialRejected,
+                    envelope?.code,
+                )
+                429 -> OwnAuthException.TooManyRequests(texts.tooManyRequests, serverCode = envelope?.code)
+                else -> serverFailure(texts, status, envelope)
             }
         }
-        return mapPasswordStatus(texts, suffix, status, serverMessage)
+        return mapPasswordStatus(texts, suffix, status, envelope)
     }
 
-    private fun mapPasswordStatus(texts: OwnAuthTexts, suffix: String, status: Int, serverMessage: String?): OwnAuthException =
+    private suspend fun mapPasswordStatus(texts: OwnAuthTexts, suffix: String, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException =
         // Na troca com a sessão aberta, o 401 é "senha ATUAL incorreta" — e o texto de login
         // ("e-mail ou senha incorretos") mandaria a pessoa conferir um e-mail que ela nem digitou.
         if (status == 401 && suffix == "password/change") {
-            OwnAuthException.InvalidCredentials(texts.currentPasswordIncorrect)
+            OwnAuthException.InvalidCredentials(
+                codeText(texts, envelope?.code) ?: texts.currentPasswordIncorrect,
+                envelope?.code,
+            )
         } else {
-            mapGenericPasswordStatus(texts, suffix, status, serverMessage)
+            mapGenericPasswordStatus(texts, suffix, status, envelope)
         }
 
-    private fun mapGenericPasswordStatus(texts: OwnAuthTexts, suffix: String, status: Int, serverMessage: String?): OwnAuthException = when (status) {
-        // Credencial inválida mantém o texto local DE PROPÓSITO: o servidor responde genérico para não
-        // revelar se o e-mail existe, e repassar a mensagem dele não acrescentaria nada.
-        401, 403 -> OwnAuthException.InvalidCredentials(texts.invalidCredentials)
-        409 -> OwnAuthException.EmailAlreadyInUse(serverMessage ?: texts.emailAlreadyInUse)
-        422 -> if (suffix.startsWith("register") || suffix.startsWith("password")) {
-            OwnAuthException.WeakPassword(serverMessage ?: texts.weakPassword)
-        } else {
-            serverFailure(texts, status, serverMessage)
+    private suspend fun mapGenericPasswordStatus(
+        texts: OwnAuthTexts,
+        suffix: String,
+        status: Int,
+        envelope: ServerErrorEnvelope?,
+    ): OwnAuthException {
+        val serverCode = envelope?.code
+        val doCodigo = codeText(texts, serverCode)
+        fun weakPassword() = OwnAuthException.WeakPassword(doCodigo ?: phraseOf(envelope) ?: texts.weakPassword, serverCode)
+        return when (status) {
+            // Credencial inválida mantém o texto local DE PROPÓSITO: o servidor responde genérico para não
+            // revelar se o e-mail existe, e repassar a mensagem dele não acrescentaria nada. Código próprio
+            // (segundo fator, conta protegida) é outra recusa, que o servidor escolheu dizer.
+            401, 403 -> OwnAuthException.InvalidCredentials(doCodigo ?: texts.invalidCredentials, serverCode)
+            409 -> OwnAuthException.EmailAlreadyInUse(
+                conflictText(texts, suffix, envelope) ?: phraseOf(envelope) ?: texts.emailAlreadyInUse,
+                serverCode,
+            )
+            422 -> if (suffix.startsWith("register") || suffix.startsWith("password")) {
+                weakPassword()
+            } else {
+                serverFailure(texts, status, envelope)
+            }
+            400 -> when {
+                suffix.startsWith("password/reset") -> OwnAuthException.InvalidResetToken(
+                    doCodigo ?: phraseOf(envelope) ?: texts.invalidResetToken,
+                    serverCode,
+                )
+                // Validação do backend (ex.: "A senha deve ter ao menos 6 caracteres") — mostrar o motivo
+                // real, que é justamente o que a pessoa precisa saber para corrigir.
+                suffix.startsWith("register") || suffix.startsWith("password") -> weakPassword()
+                else -> serverFailure(texts, status, envelope)
+            }
+            429 -> OwnAuthException.TooManyRequests(texts.tooManyRequests, serverCode = serverCode)
+            else -> serverFailure(texts, status, envelope)
         }
-        400 -> when {
-            suffix.startsWith("password/reset") ->
-                OwnAuthException.InvalidResetToken(serverMessage ?: texts.invalidResetToken)
-            // Validação do backend (ex.: "A senha deve ter ao menos 6 caracteres") — mostrar o motivo
-            // real, que é justamente o que a pessoa precisa saber para corrigir.
-            suffix.startsWith("register") || suffix.startsWith("password") ->
-                OwnAuthException.WeakPassword(serverMessage ?: texts.weakPassword)
-            else -> serverFailure(texts, status, serverMessage)
-        }
-        429 -> OwnAuthException.TooManyRequests(texts.tooManyRequests)
-        else -> serverFailure(texts, status, serverMessage)
+    }
+
+    /**
+     * O 409. No cadastro a pessoa quase nunca digita o nome de usuário (o servidor o deriva do e-mail):
+     * sem o campo em `details`, `USERNAME_UNAVAILABLE` (e `USERNAME_TAKEN` sem a frase "em uso") fala desse nome
+     * derivado, que ela nunca viu, e a saída é tentar de novo.
+     */
+    private suspend fun conflictText(texts: OwnAuthTexts, suffix: String, envelope: ServerErrorEnvelope?): String? {
+        val code = envelope?.code?.trim()?.uppercase()
+        val usuarioDerivado = suffix == REGISTER_SUFFIX &&
+            envelope != null &&
+            "username" !in envelope.details &&
+            (code == OwnAuthErrorCodes.USERNAME_UNAVAILABLE ||
+                code == OwnAuthErrorCodes.USERNAME_TAKEN && envelope.message?.contains("em uso", ignoreCase = true) != true)
+        return codeText(texts, if (usuarioDerivado) OwnAuthErrorCodes.CADASTRO_INDISPONIVEL else code)
     }
 
     /**
@@ -570,14 +650,14 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
      * (`null` aqui) segue o mapeamento de sempre: 400/422 genérico = [OwnAuthException.WeakPassword],
      * que é como a backlib recusa a senha curta (sem `code` específico, sem `details`).
      */
-    private fun mapRegisterRejection(texts: OwnAuthTexts, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException? {
+    private suspend fun mapRegisterRejection(texts: OwnAuthTexts, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException? {
         if (status != 400 && status != 422) return null
         val serverCode = envelope?.code?.takeIf { it.isNotBlank() }
-        val fieldErrors = envelope?.details.orEmpty()
+        val fieldErrors = fieldErrorsOf(texts, envelope)
         val specificCode = serverCode != null && serverCode != OwnAuthErrorCodes.VALIDATION_ERROR
         if (!specificCode && fieldErrors.isEmpty()) return null
         return OwnAuthException.RegisterRejected(
-            message = envelope?.message?.takeIf { it.isNotBlank() } ?: fieldErrors.values.firstOrNull() ?: texts.weakPassword,
+            message = codeText(texts, serverCode) ?: phraseOf(envelope) ?: fieldErrors.values.firstOrNull() ?: texts.weakPassword,
             code = status,
             serverCode = serverCode,
             fieldErrors = fieldErrors,
@@ -586,34 +666,39 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
 
     /**
      * Perfil (`GET`/`PATCH /me`). Recusa de regra (400/403/409/422) carrega o envelope inteiro —
-     * `code` e `details` — para a tela marcar o campo certo com a frase do servidor.
+     * `code` e `details` — para a tela marcar o campo certo com a frase dele.
      */
-    private fun mapProfileStatus(texts: OwnAuthTexts, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException =
+    private suspend fun mapProfileStatus(texts: OwnAuthTexts, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException =
         when (status) {
             401 -> OwnAuthException.NotAuthenticated(texts.sessionExpired)
             400, 403, 409, 422 -> OwnAuthException.ProfileRejected(
-                message = envelope?.message ?: texts.profileRejected,
+                message = codeText(texts, envelope?.code) ?: phraseOf(envelope) ?: texts.profileRejected,
                 code = status,
                 serverCode = envelope?.code,
-                fieldErrors = envelope?.details.orEmpty(),
+                fieldErrors = fieldErrorsOf(texts, envelope),
             )
             // Rota ausente: backend sem `AuthLocalProfileEditor` (ou anterior à 0.140.0). Não é
             // falha do usuário nem do servidor — a operação não existe ali.
             404 -> OwnAuthException.Unsupported(texts.unsupported)
-            429 -> OwnAuthException.TooManyRequests(texts.tooManyRequests)
-            else -> serverFailure(texts, status, envelope?.message)
+            429 -> OwnAuthException.TooManyRequests(texts.tooManyRequests, serverCode = envelope?.code)
+            else -> serverFailure(texts, status, envelope)
         }
 
     /**
      * Falha genérica do servidor. Em **5xx** a mensagem do corpo é descartada (2.218.0): numa falha
      * interna ela é o que o servidor deixou escapar — exceção, SQL, nome de tabela, trecho de stack —,
-     * e ia parar na tela. Só 4xx (validação, regra) traz texto escrito para a pessoa ler.
+     * e ia parar na tela. Só 4xx (validação, regra) traz texto escrito para a pessoa ler. No **503** (2.404.0)
+     * vale o código conhecido, traduzido pela lib ou pelo app — nunca a frase crua. A frase diz o que falhou, não
+     * que nada mudou no servidor.
      */
-    private fun serverFailure(texts: OwnAuthTexts, status: Int, serverMessage: String?): OwnAuthException.Server =
-        OwnAuthException.Server(
-            if (status >= 500) texts.server(status) else serverMessage ?: texts.server(status),
-            status,
-        )
+    private suspend fun serverFailure(texts: OwnAuthTexts, status: Int, envelope: ServerErrorEnvelope?): OwnAuthException.Server {
+        val frase = when {
+            status < 500 -> codeText(texts, envelope?.code) ?: phraseOf(envelope)
+            status == 503 -> codeText(texts, envelope?.code)
+            else -> null
+        }
+        return OwnAuthException.Server(frase ?: texts.server(status), status, envelope?.code)
+    }
 
     companion object {
         private const val TAG = "OwnAuthApi"

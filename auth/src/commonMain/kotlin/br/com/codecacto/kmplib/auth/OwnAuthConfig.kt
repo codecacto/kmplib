@@ -29,6 +29,10 @@ import kotlinx.serialization.json.Json
  *   trocada pelo corretor do teclado. **Nunca loga a senha** (só o comprimento).
  *   **Default `false`: isto imprime dado pessoal no log do aparelho.** Ligue apenas em build de
  *   debug (ex.: `diagnostics = isDebugBuild`), jamais em release.
+ * @param codeMessage a frase do APP para um `code` do servidor, em maiúsculas (2.404.0), lida a cada erro —
+ *   logo no idioma da tela. Vence a tradução da lib e a frase do servidor; `null` = segue o padrão. É onde
+ *   entram os códigos do seu backend:
+ *   `codeMessage = { if (it == "CPF_JA_CADASTRADO") getString(Res.string.cpf_em_uso) else null }`
  */
 class OwnAuthConfig(
     val httpClient: HttpClient,
@@ -44,6 +48,7 @@ class OwnAuthConfig(
     socialExchangeSuffix: String = DEFAULT_SOCIAL_EXCHANGE_SUFFIX,
     socialReauthStartSuffix: String = DEFAULT_SOCIAL_REAUTH_START_SUFFIX,
     socialReauthNonceSuffix: String = DEFAULT_SOCIAL_REAUTH_NONCE_SUFFIX,
+    internal val codeMessage: (suspend (code: String) -> String?)? = null,
 ) {
     /**
      * As mensagens fixas: as que o app passou ou, sem elas, os defaults pt-BR. O fluxo em si usa
@@ -184,11 +189,45 @@ data class OwnAuthTexts(
  * transporte), o que permite ao gerenciador de token distinguir **4xx (fail-closed: derruba a sessão)**
  * de **erro de rede (transitório: preserva a sessão)**.
  */
-sealed class OwnAuthException(override val message: String, val code: Int) : Exception(message) {
-    class InvalidCredentials(message: String) : OwnAuthException(message, 401)
-    class EmailAlreadyInUse(message: String) : OwnAuthException(message, 409)
-    class WeakPassword(message: String) : OwnAuthException(message, 422)
-    class InvalidResetToken(message: String) : OwnAuthException(message, 400)
+sealed class OwnAuthException(
+    /**
+     * A frase para a tela (2.404.0): a do app ([OwnAuthConfig.codeMessage]) ou a da lib para o
+     * [serverCode], no idioma da tela; código desconhecido, a do servidor; sem nada disso, a genérica.
+     */
+    override val message: String,
+    val code: Int,
+    /**
+     * O `code` do envelope de erro (2.404.0) — compare com [OwnAuthErrorCodes]; `null` se o servidor não
+     * mandou ou a falha nem chegou a ele.
+     */
+    open val serverCode: String? = null,
+) : Exception(message) {
+    class InvalidCredentials(message: String, serverCode: String? = null) :
+        OwnAuthException(message, 401, serverCode)
+
+    /**
+     * 409. Quase sempre o e-mail; mas o servidor também responde 409 quando o conflito é outro (nome de
+     * usuário, corrida no cadastro). Para marcar o campo de e-mail, confira [isEmailConflict].
+     */
+    class EmailAlreadyInUse(message: String, serverCode: String? = null) :
+        OwnAuthException(message, 409, serverCode) {
+        /** `false` quando o [serverCode] diz que o conflito não é do e-mail (2.404.0). */
+        val isEmailConflict: Boolean get() = serverCode?.trim()?.uppercase() !in NOT_EMAIL_CONFLICTS
+
+        private companion object {
+            val NOT_EMAIL_CONFLICTS = setOf(
+                OwnAuthErrorCodes.USERNAME_TAKEN,
+                OwnAuthErrorCodes.CADASTRO_INDISPONIVEL,
+                OwnAuthErrorCodes.SIGNUP_RACE,
+                OwnAuthErrorCodes.USERNAME_UNAVAILABLE,
+            )
+        }
+    }
+
+    class WeakPassword(message: String, serverCode: String? = null) :
+        OwnAuthException(message, 422, serverCode)
+    class InvalidResetToken(message: String, serverCode: String? = null) :
+        OwnAuthException(message, 400, serverCode)
     /**
      * 429 — excesso de tentativas.
      *
@@ -200,8 +239,10 @@ sealed class OwnAuthException(override val message: String, val code: Int) : Exc
     class TooManyRequests(
         message: String,
         val retryAfterSeconds: Long? = null,
-    ) : OwnAuthException(message, 429)
-    class Server(message: String, code: Int) : OwnAuthException(message, code)
+        serverCode: String? = null,
+    ) : OwnAuthException(message, 429, serverCode)
+    class Server(message: String, code: Int, serverCode: String? = null) :
+        OwnAuthException(message, code, serverCode)
     class Network(message: String) : OwnAuthException(message, OFFLINE_CODE)
     class NotAuthenticated(message: String) : OwnAuthException(message, 401)
     class Unsupported(message: String) : OwnAuthException(message, -2)
@@ -220,7 +261,7 @@ sealed class OwnAuthException(override val message: String, val code: Int) : Exc
     class ProfileRejected(
         message: String,
         code: Int,
-        val serverCode: String? = null,
+        override val serverCode: String? = null,
         val fieldErrors: Map<String, String> = emptyMap(),
     ) : OwnAuthException(message, code) {
         /** A frase do servidor para [field] (`"name"`, `"username"`), ou `null`. */
@@ -250,7 +291,7 @@ sealed class OwnAuthException(override val message: String, val code: Int) : Exc
     class RegisterRejected(
         message: String,
         code: Int,
-        val serverCode: String? = null,
+        override val serverCode: String? = null,
         val fieldErrors: Map<String, String> = emptyMap(),
     ) : OwnAuthException(message, code) {
         /** A frase do servidor para [field] (`"telefone"`, `"name"`), ou `null`. */
@@ -286,6 +327,57 @@ object OwnAuthErrorCodes {
 
     /** Nome de usuário já em uso por outra conta — 409, com a frase em `details.username`. */
     const val USERNAME_TAKEN: String = "USERNAME_TAKEN"
+
+    /** E-mail já cadastrado — 409 (2.404.0). */
+    const val EMAIL_TAKEN: String = "EMAIL_TAKEN"
+
+    /** Nome de usuário que não pode ser usado — 409 (2.404.0). */
+    const val USERNAME_UNAVAILABLE: String = "USERNAME_UNAVAILABLE"
+
+    /** O servidor não conseguiu concluir o cadastro agora; tentar de novo resolve — 409 (2.404.0). */
+    const val CADASTRO_INDISPONIVEL: String = "CADASTRO_INDISPONIVEL"
+
+    /** Duas entradas simultâneas criando a mesma conta social; tentar de novo resolve — 409 (2.404.0). */
+    const val SIGNUP_RACE: String = "SIGNUP_RACE"
+
+    /** Login social com e-mail que já tem conta por senha — 409 (2.404.0). */
+    const val EMAIL_ALREADY_REGISTERED: String = "EMAIL_ALREADY_REGISTERED"
+
+    /** O produto não aceita cadastro pelo app — 403 (2.404.0). */
+    const val REGISTRATION_DISABLED: String = "REGISTRATION_DISABLED"
+
+    /** Conta que ninguém altera pelo app (ex.: a de avaliação) — 403 (2.404.0). */
+    const val ACCOUNT_PROTECTED: String = "ACCOUNT_PROTECTED"
+
+    /** Sessão de suporte tentando o que é só da pessoa — 403 (2.404.0). */
+    const val DELEGATED_SESSION_FORBIDDEN: String = "DELEGATED_SESSION_FORBIDDEN"
+
+    /** Bloqueio por tentativas demais — 429 (2.404.0). Chega em [OwnAuthException.TooManyRequests]. */
+    const val ACCOUNT_LOCKED: String = "ACCOUNT_LOCKED"
+
+    /** Falta o segundo fator — 401 (2.404.0). */
+    const val MFA_REQUIRED: String = "MFA_REQUIRED"
+
+    /** Código do segundo fator recusado — 400 (2.404.0). */
+    const val MFA_INVALID: String = "MFA_INVALID"
+
+    /** A verificação do segundo fator venceu — 401 (2.404.0). */
+    const val MFA_CHALLENGE_INVALID: String = "MFA_CHALLENGE_INVALID"
+
+    /** Conta com exclusão pendente — 403 (2.404.0). */
+    const val ACCOUNT_PENDING_DELETION: String = "ACCOUNT_PENDING_DELETION"
+
+    /** Não há exclusão a desfazer — 404 (2.404.0). */
+    const val ACCOUNT_DELETION_NOT_PENDING: String = "ACCOUNT_DELETION_NOT_PENDING"
+
+    /** A palavra de confirmação não conferiu — 400 (2.404.0). */
+    const val CONFIRMATION_REQUIRED: String = "CONFIRMATION_REQUIRED"
+
+    /**
+     * O e-mail com o código não saiu — 503 (2.404.0). Não quer dizer que nada mudou: o código pedido antes deixa
+     * de valer. Ofereça pedir outro.
+     */
+    const val EMAIL_SEND_FAILED: String = "EMAIL_SEND_FAILED"
 
     /**
      * O `code` GENÉRICO da `ValidationException` da backlib (400). Sozinho, sem `details`, no

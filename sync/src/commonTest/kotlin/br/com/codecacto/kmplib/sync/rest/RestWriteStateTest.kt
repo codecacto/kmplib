@@ -18,6 +18,8 @@ class RestWriteStateTest {
     @Test
     fun `falha de transporte e retentavel e marcada como offline`() {
         assertEquals(RestFailureClass.Offline, classifyRestFailure(DomainResult.OFFLINE_CODE))
+        assertEquals(RestFailureClass.Offline, classifyRestFailure(DomainResult.NO_CREDENTIAL_CODE))
+        assertEquals(RestFailureClass.Retryable, classifyRestFailure(DomainResult.ACCOUNT_CHANGED_CODE))
         assertTrue(classifyRestFailure(DomainResult.OFFLINE_CODE).isRetryable)
     }
 

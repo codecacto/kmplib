@@ -10,6 +10,14 @@ import br.com.codecacto.kmplib.platform.clearKmpLibTemporaryFiles
 import br.com.codecacto.kmplib.sync.rest.DomainApiClient
 import br.com.codecacto.kmplib.sync.rest.DomainResult
 import br.com.codecacto.kmplib.ui.components.clearPrivatePhotoMemoryCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -180,25 +188,32 @@ class AccountDeletionService(
                 },
             )
         }
-        val saiu = try {
-            auth.signOut()
-            true
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
-        } catch (e: Throwable) {
-            AppLogger.w(TAG, "Exclusão programada; signOut local falhou", e)
-            false
+        return finishOnDevice {
+            val saiu = try {
+                auth.signOut()
+                true
+            } catch (e: Throwable) {
+                AppLogger.w(TAG, "Exclusão programada; signOut local falhou", e)
+                false
+            }
+            if (saiu) {
+                deletionState.clear()
+            } else {
+                // A conta já está bloqueada no servidor e a sessão ficou: o portão cobre a área logada
+                // (Restaurar/Sair) em vez de a tela seguir como se nada tivesse acontecido.
+                deletionState.report(status.copy(pending = true))
+            }
+            purgeLocalData(contaLocal)
+            Result.success(AccountDeletionScheduled(status = status, signedOut = saiu))
         }
-        if (saiu) {
-            deletionState.clear()
-        } else {
-            // A conta já está bloqueada no servidor e a sessão ficou: o portão cobre a área logada
-            // (Restaurar/Sair) em vez de a tela seguir como se nada tivesse acontecido.
-            deletionState.report(status.copy(pending = true))
-        }
-        purgeLocalData(contaLocal)
-        return Result.success(AccountDeletionScheduled(status = status, signedOut = saiu))
     }
+
+    /**
+     * O que vem depois do aceite do servidor vai até o fim mesmo com a tela fechada (2.404.0): sair da sessão
+     * costuma desmontar a tela que pediu, e cancelar ali deixaria no aparelho os dados da conta excluída. Aqui
+     * dentro, `CancellationException` só pode vir do que foi chamado: conta como falha dele.
+     */
+    private suspend fun <R> finishOnDevice(block: suspend () -> R): R = withContext(NonCancellable) { block() }
 
     /**
      * Exclui **todos os dados** do usuário (wipe server-side) e, por último, a **conta** de
@@ -259,15 +274,24 @@ class AccountDeletionService(
             }
         }
 
+        return finishOnDevice { encerrarConta(contaLocal) }
+    }
+
+    /** Passos 2 e 3 de [excluir], com os dados do servidor já apagados. */
+    private suspend fun encerrarConta(contaLocal: String?): Result<AccountDeletionResult> {
         // 2. Conta de autenticação por ÚLTIMO — dados pessoais já removidos neste ponto.
         //    Em own-auth a credencial saiu junto no passo 1: resta encerrar a sessão local, e o
         //    resultado é COMPLETO (nada ficou pendente).
         val resultado = if (credencialSaiNoWipe) {
-            auth.signOut()
+            // Falhar aqui não desfaz a exclusão nem pula o passo 3: a credencial já não existe no servidor.
+            try {
+                auth.signOut()
+            } catch (e: Throwable) {
+                AppLogger.w(TAG, "Conta excluída; signOut local falhou", e)
+            }
             AccountDeletionResult.Completed
         } else {
-            val exclusao = auth.deleteAccount()
-            val falha = exclusao.exceptionOrNull()
+            val falha = excluirLogin()
             when {
                 falha == null -> AccountDeletionResult.Completed
                 falha is AuthException.RequiresRecentLogin -> {
@@ -284,6 +308,25 @@ class AccountDeletionService(
         // 3. O aparelho — ainda com o motor segurado, e com a conta capturada antes do passo 1.
         purgeLocalData(contaLocal)
         return Result.success(resultado)
+    }
+
+    /**
+     * Exclui a conta no provedor de login, com prazo de [PRAZO_DO_LOGIN_MS]: aqui já se está fora de cancelamento, e
+     * sem prazo um provedor mudo prenderia a tela com o aparelho por limpar. Vencido, a chamada é cancelada, mas não
+     * se espera por ela: há SDK que ignora o cancelamento. `null` = excluída.
+     */
+    private suspend fun excluirLogin(): Throwable? {
+        val pedido = CoroutineScope(currentCoroutineContext().minusKey(Job) + SupervisorJob()).async {
+            try {
+                auth.deleteAccount().exceptionOrNull()
+            } catch (e: Throwable) {
+                e
+            }
+        }
+        val respondeu = withTimeoutOrNull(PRAZO_DO_LOGIN_MS) { pedido.join(); true }
+        if (respondeu != null) return pedido.await()
+        pedido.cancel()
+        return IllegalStateException("provedor de login sem resposta")
     }
 
     /** Passo 3: nunca lança e nunca muda o resultado — a exclusão no servidor já aconteceu. */
@@ -315,8 +358,6 @@ class AccountDeletionService(
             if (!relatorio.isComplete) {
                 AppLogger.e(TAG, "Exclusão de conta: limpeza local incompleta (${relatorio.failures} etapa(s))")
             }
-        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
-            throw e
         } catch (e: Throwable) {
             AppLogger.e(TAG, "Exclusão de conta: limpeza local falhou", e)
         }
@@ -345,6 +386,9 @@ class AccountDeletionService(
 
     companion object {
         private const val TAG = "AccountDeletion"
+
+        /** Quanto o provedor de login tem para excluir a conta, com os dados já apagados no servidor. */
+        private const val PRAZO_DO_LOGIN_MS = 30_000L
         const val DEFAULT_DATA_PATH = "/v1/me/data"
         const val DEFAULT_EXPORT_PATH = "/v1/me/export"
         const val DEFAULT_CONFIRMATION_FIELD = "confirmacao"

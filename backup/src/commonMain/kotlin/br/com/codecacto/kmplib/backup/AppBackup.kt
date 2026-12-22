@@ -187,9 +187,12 @@ class AppBackupManager(
     fun inspect(bytes: ByteArray): BackupReadResult {
         val content = try {
             BackupArchive.read(bytes)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: BackupFormatException) {
             return corrupt(e.message)
         } catch (e: Exception) {
+            // O arquivo vem de fora: qualquer falha ao ler é "não é uma cópia", nunca um app que fecha.
             // Só o tipo: a mensagem de um erro de leitura pode citar trecho do arquivo.
             return corrupt(e::class.simpleName)
         }

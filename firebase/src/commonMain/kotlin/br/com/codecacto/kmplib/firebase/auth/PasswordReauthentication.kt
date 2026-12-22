@@ -31,7 +31,7 @@ internal suspend fun changePasswordReauthenticated(
     return try {
         val user = target ?: return Result.failure(AuthException.NotAuthenticated)
         val email = user.email
-            ?: return Result.failure(AuthException.UnknownError("Email não encontrado"))
+            ?: return Result.failure(AuthException.UnknownError(authExceptionText(AuthException.UserNotFound)))
 
         user.reauthenticateWithPassword(email, currentPassword)
         user.updatePassword(newPassword)
@@ -93,6 +93,6 @@ internal fun mapFirebaseAuthException(e: Exception): AuthException {
         "requires-recent-login" in message || "recent" in message ->
             AuthException.RequiresRecentLogin
 
-        else -> AuthException.UnknownError(e.message ?: "Erro desconhecido")
+        else -> AuthException.UnknownError(e.message ?: authUnknownErrorText())
     }
 }

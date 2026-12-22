@@ -144,12 +144,24 @@ enum class ScheduleRegistryState {
      * é a resposta quando a lib não consegue nem abrir o registro (Android sem contexto): não afirma "OK".
      */
     UNREADABLE,
+
+    /**
+     * O registro existe e não abre **agora** (iPhone ligado e ainda não desbloqueado) — 2.404.0. Nada se perdeu:
+     * não recrie nem avise; pergunte de novo quando o app voltar ao primeiro plano.
+     */
+    LOCKED,
+
+    /**
+     * Há lembrete agendado que não pôde ser gravado (iPhone sem espaço) — 2.404.0. Ele toca; a lista está completa até
+     * o app fechar, e depois pode não o ter. Agende de novo a partir dos dados do app, com os mesmos ids.
+     */
+    NOT_SAVED,
 }
 
 /**
  * Registro persistente dos agendamentos feitos pela lib.
  *
- * Implementações reais: `SharedPreferences` no Android e `NSUserDefaults` no iOS (ambas
+ * Implementações reais: `SharedPreferences` no Android e arquivo fora do backup no iOS (ambas
  * **síncronas** de propósito — a leitura acontece dentro de um `BroadcastReceiver` de boot, onde não
  * há escopo de corrotina nem tempo para I/O assíncrono). Para teste/fake, use
  * [InMemoryNotificationScheduleStore].

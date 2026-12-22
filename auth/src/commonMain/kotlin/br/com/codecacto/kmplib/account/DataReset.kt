@@ -120,7 +120,7 @@ class DataResetException(
     message: String,
     val serverCode: String? = null,
     val serverMessage: String? = null,
-) : Exception(accountDeletionUserMessage(httpCode, message, serverMessage)) {
+) : Exception(accountDeletionUserMessage(httpCode, message, serverMessage, serverCode)) {
     val isOffline: Boolean get() = httpCode == DomainResult.OFFLINE_CODE
 
     /** A palavra digitada não conferiu no servidor (400 `CONFIRMATION_REQUIRED`). */

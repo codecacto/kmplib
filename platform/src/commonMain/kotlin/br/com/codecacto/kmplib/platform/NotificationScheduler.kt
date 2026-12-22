@@ -190,7 +190,8 @@ interface NotificationScheduler {
     }
 
     /**
-     * Cancela todas as notificações agendadas.
+     * Cancela todas as notificações agendadas e apaga o registro delas. "Apagar meus dados" tem de chamar
+     * isto: no iOS, desde a 2.404.0, `AppPreferences.clear()` não apaga mais título e hora dos lembretes.
      *
      * No Android, se o registro da lib estava ilegível e não se sabe quais alarmes havia, o que se conhece
      * é cancelado e [scheduleRegistryState] continua em [ScheduleRegistryState.UNREADABLE]: cancele também,
@@ -287,11 +288,19 @@ interface NotificationScheduler {
      * Em `UNREADABLE` o app reagenda a partir dos dados dele (cancelando antes os ids que conhece: o
      * iOS e o `AlarmManager` ainda podem ter os disparos antigos armados) ou avisa a pessoa, e então
      * chama [acknowledgeUnreadableRegistry]. O estado sobrevive ao fechamento do app até isso.
+     *
+     * [ScheduleRegistryState.LOCKED] (iOS, 2.404.0) passa sozinho: a lista está incompleta só até o primeiro
+     * desbloqueio do aparelho.
+     *
+     * [ScheduleRegistryState.NOT_SAVED] (iOS, 2.404.0): agende de novo os lembretes do app, com os mesmos ids. Sai
+     * quando todos forem gravados ou cancelados, ou com [acknowledgeUnreadableRegistry]. Enquanto o aparelho não tiver
+     * espaço, volta.
      */
     fun scheduleRegistryState(): ScheduleRegistryState = ScheduleRegistryState.OK
 
     /**
-     * Encerra o estado [ScheduleRegistryState.UNREADABLE], e só isso: **não cancela nada**. Antes de chamar,
+     * Encerra os estados [ScheduleRegistryState.UNREADABLE] e [ScheduleRegistryState.NOT_SAVED] que vieram de uma
+     * execução anterior, e só isso: **não cancela nada**. Antes de chamar,
      * cancele os ids que o app conhece ([cancelNotifications]); os disparos antigos seguem armados no sistema e,
      * depois daqui, a lib não avisa mais deles. [cancelAllNotifications] também encerra, quando consegue
      * cancelar tudo.

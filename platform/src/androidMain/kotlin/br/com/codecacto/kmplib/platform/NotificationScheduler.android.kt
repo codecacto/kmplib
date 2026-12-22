@@ -16,6 +16,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import br.com.codecacto.kmplib.core.locale.kmplibTextContext
 import br.com.codecacto.kmplib.core.util.AppLogger
 import kotlinx.datetime.Instant
 import java.lang.ref.WeakReference
@@ -108,7 +109,7 @@ class AndroidNotificationScheduler : NotificationScheduler {
     }
 
     /**
-     * Nomes no idioma do aparelho (`res/values*`). Recriar um canal existente só atualiza nome e
+     * Nomes no idioma que o app mostra (`res/values*`, ver `kmplibTextContext`). Recriar um canal existente só atualiza nome e
      * descrição. App que quer outro nome declara a string de mesmo nome no `res` dele, que vence a da lib.
      */
     private fun createDefaultChannels() {
@@ -116,24 +117,25 @@ class AndroidNotificationScheduler : NotificationScheduler {
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val notificationManager = ctx.getSystemService(NotificationManager::class.java)
+            val texts = ctx.kmplibTextContext()
 
             // Canal padrão
             val defaultChannel = NotificationChannel(
                 DEFAULT_CHANNEL_ID,
-                ctx.getString(R.string.kmplib_notification_channel_default),
+                texts.getString(R.string.kmplib_notification_channel_default),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = ctx.getString(R.string.kmplib_notification_channel_default_description)
+                description = texts.getString(R.string.kmplib_notification_channel_default_description)
             }
             notificationManager.createNotificationChannel(defaultChannel)
 
             // Canal crítico (tenta bypassar DND)
             val criticalChannel = NotificationChannel(
                 CRITICAL_CHANNEL_ID,
-                ctx.getString(R.string.kmplib_notification_channel_critical),
+                texts.getString(R.string.kmplib_notification_channel_critical),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = ctx.getString(R.string.kmplib_notification_channel_critical_description)
+                description = texts.getString(R.string.kmplib_notification_channel_critical_description)
                 setBypassDnd(true)
             }
             notificationManager.createNotificationChannel(criticalChannel)

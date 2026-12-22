@@ -49,16 +49,24 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
-  # PRÓXIMA VERSÃO (bloqueio do app): trocar X.Y.Z pelo número publicado e descomentar.
   # Hoje atinge Diário de Oração e PontoFirme (os dois usam o portão).
-  # - versao: X.Y.Z
-  #   motivo: "app trancado deixava folha e diálogo visíveis e utilizáveis; no Android 9 o bloqueio se abria sozinho; o botão Desbloquear não respondia"
-  #   simbolos: [AppLockGate]
-  # Mesmo número. Hoje atinge FotuNex e Todos a Bordo (ligam o FLAG_SECURE por conta própria).
-  # - versao: X.Y.Z
-  #   motivo: "a proteção contra print ligada pelo próprio app era apagada na volta à tela (onResume)"
-  #   padrao: '(addFlags|setFlags)\(.*FLAG_SECURE'
-  #   rotulo: "FLAG_SECURE ligado pelo app"
+  - versao: 2.404.0
+    motivo: "app trancado deixava folha e diálogo visíveis e utilizáveis; no Android 9 o bloqueio se abria sozinho; o botão Desbloquear não respondia"
+    simbolos: [AppLockGate]
+
+  # Hoje atinge FotuNex e Todos a Bordo (ligam o FLAG_SECURE por conta própria).
+  - versao: 2.404.0
+    motivo: "a proteção contra print ligada pelo próprio app era apagada na volta à tela (onResume)"
+    padrao: '(addFlags|setFlags)\(.*FLAG_SECURE'
+    rotulo: "FLAG_SECURE ligado pelo app"
+
+  - versao: 2.404.0
+    motivo: "fila offline: item de uma conta podia subir na conta de quem entrou depois (ligue sessionAccount no DomainApiClient), lote de fotos desistia no 429 e item salvo durante o download sumia"
+    simbolos: [RestCrudSyncEngine, RestUploadOutbox, OfflineFirstRestRepository]
+
+  - versao: 2.404.0
+    motivo: "restaurar uma cópia de segurança corrompida podia fechar o app"
+    simbolos: [AppBackupManager, BackupArchive]
 
   - versao: 2.403.0
     motivo: "compra concluída sem o acesso aparecer era mostrada como assinatura ativada"

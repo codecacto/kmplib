@@ -102,7 +102,7 @@ class AuthRepository : IAuthRepository {
         return try {
             val result = auth.signInWithEmailAndPassword(email, password)
             val user = result.user?.toUser()
-                ?: return Result.failure(AuthException.UnknownError("Usuário não encontrado"))
+                ?: return Result.failure(AuthException.UnknownError(authExceptionText(AuthException.UserNotFound)))
             AppLogger.d(TAG, "Login com email realizado")
             Result.success(user)
         } catch (e: Exception) {
@@ -119,7 +119,7 @@ class AuthRepository : IAuthRepository {
             val credential = GoogleAuthProvider.credential(idToken, accessToken)
             val result = auth.signInWithCredential(credential)
             val user = result.user?.toUser()
-                ?: return Result.failure(AuthException.UnknownError("Usuário não encontrado"))
+                ?: return Result.failure(AuthException.UnknownError(authExceptionText(AuthException.UserNotFound)))
             AppLogger.d(TAG, "Login com Google realizado")
             Result.success(user)
         } catch (e: Exception) {
@@ -140,7 +140,7 @@ class AuthRepository : IAuthRepository {
             )
             val result = auth.signInWithCredential(credential)
             val user = result.user?.toUser()
-                ?: return Result.failure(AuthException.UnknownError("Usuário não encontrado"))
+                ?: return Result.failure(AuthException.UnknownError(authExceptionText(AuthException.UserNotFound)))
             AppLogger.d(TAG, "Login com Apple realizado")
             Result.success(user)
         } catch (e: Exception) {
@@ -164,7 +164,7 @@ class AuthRepository : IAuthRepository {
         return try {
             val result = auth.createUserWithEmailAndPassword(email, password)
             val firebaseUser = result.user
-                ?: return Result.failure(AuthException.UnknownError("Falha ao criar usuário"))
+                ?: return Result.failure(AuthException.UnknownError(authUnknownErrorText()))
 
             // Atualiza o displayName se fornecido
             if (displayName != null) {
@@ -296,7 +296,7 @@ class AuthRepository : IAuthRepository {
                 ?: return Result.failure(AuthException.NotAuthenticated)
 
             val token = currentUser.getIdToken(forceRefresh)
-                ?: return Result.failure(AuthException.UnknownError("Token não disponível"))
+                ?: return Result.failure(AuthException.UnknownError(authUnknownErrorText()))
 
             Result.success(token)
         } catch (e: Exception) {

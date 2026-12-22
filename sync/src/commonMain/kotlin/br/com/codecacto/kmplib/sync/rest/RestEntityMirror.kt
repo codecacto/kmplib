@@ -4,8 +4,10 @@ import br.com.codecacto.kmplib.sync.SyncOpType
 import br.com.codecacto.kmplib.sync.SyncStore
 import br.com.codecacto.kmplib.sync.db.Synced_entity
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.serialization.KSerializer
 import kotlinx.serialization.json.Json
 
@@ -192,21 +194,57 @@ class RestEntityMirror<T : Any>(
         updatedAt: String? = null,
         replacingHandle: String? = null,
     ) {
+        touch(serverId)
         writeClean(model, serverId, updatedAt, handle = replacingHandle ?: idOf(model))
     }
 
-    /** Reconcilia o conjunto vindo do servidor: substitui as linhas LIMPAS, preservando as sujas. */
-    fun reconcile(serverModels: List<T>) {
+    // -- Leitura de lista em andamento (2.404.0) ----------------------------
+
+    private val leituras = MutableStateFlow<List<RestListRead>>(emptyList())
+
+    /**
+     * Roda uma leitura de lista do servidor, do primeiro pedido até o [reconcile]/[mergeClean], lembrando o que for
+     * confirmado enquanto ela está em curso. A lista é uma foto do servidor de quando o pedido saiu: um registro
+     * confirmado depois disso não está nela (ou está na versão velha), e reconciliar sem saber o tiraria do aparelho
+     * até a próxima atualização. App com leitura própria: envolva-a aqui e passe o `RestListRead` ao [reconcile].
+     */
+    suspend fun <R> readingList(block: suspend (RestListRead) -> R): R {
+        val leitura = RestListRead()
+        leituras.update { it + leitura }
+        return try {
+            block(leitura)
+        } finally {
+            leituras.update { atuais -> atuais.filterNot { it === leitura } }
+        }
+    }
+
+    /** Avisa as leituras em curso ANTES de gravar: quem reconciliar depois da gravação já enxerga o aviso. */
+    private fun touch(vararg ids: String?) {
+        val emCurso = leituras.value
+        if (emCurso.isEmpty()) return
+        val conhecidos = ids.filterNotNull()
+        emCurso.forEach { it.touch(conhecidos) }
+    }
+
+    /**
+     * Reconcilia o conjunto vindo do servidor: substitui as linhas LIMPAS, preservando as sujas.
+     *
+     * @param read a leitura de onde [serverModels] veio ([readingList]): o que o servidor confirmou depois de ela
+     *   começar (criação, edição ou exclusão) fica como está e se resolve na leitura seguinte.
+     */
+    fun reconcile(serverModels: List<T>, read: RestListRead? = null) {
         store.transaction {
             val serverIds = serverModels.mapTo(mutableSetOf()) { idOf(it) }
             // Remove linhas limpas locais que sumiram do servidor (soft-delete server-side refletido).
             store.getVisible(name).forEach { row ->
                 val stillClean = row.dirty == 0L && row.server_id != null
-                if (stillClean && row.server_id !in serverIds) store.deleteHard(name, row.local_id)
+                val sumiu = row.server_id !in serverIds && read?.isOutdatedFor(row.server_id) != true
+                if (stillClean && sumiu) store.deleteHard(name, row.local_id)
             }
             // Upsert limpo dos itens do servidor que NÃO têm edição local pendente.
             serverModels.forEach { model ->
                 val id = idOf(model)
+                if (read?.isOutdatedFor(id) == true) return@forEach
                 val existing = store.getByHandle(name, id)
                 if (existing == null || existing.dirty == 0L) writeClean(model, id, null, handle = id)
             }
@@ -220,10 +258,11 @@ class RestEntityMirror<T : Any>(
      * dataset completo): ali apagar "o que não veio nesta página" removeria itens de outras páginas.
      * Diferente da [reconcile], que assume o conjunto COMPLETO e pode `deleteHard` os ausentes.
      */
-    fun mergeClean(serverModels: List<T>) {
+    fun mergeClean(serverModels: List<T>, read: RestListRead? = null) {
         store.transaction {
             serverModels.forEach { model ->
                 val id = idOf(model)
+                if (read?.isOutdatedFor(id) == true) return@forEach
                 val existing = store.getByHandle(name, id)
                 if (existing == null || existing.dirty == 0L) writeClean(model, id, null, handle = id)
             }
@@ -306,11 +345,13 @@ class RestEntityMirror<T : Any>(
      *    traduzir a FK do pai. Antes, essa tradução vivia numa variável do ciclo de sync.
      */
     fun markSynced(oldLocalId: String, serverModel: T) {
+        touch(idOf(serverModel))
         writeClean(serverModel, idOf(serverModel), updatedAt = null, handle = oldLocalId)
     }
 
     /** Confirma um update/status (mesmo id) como LIMPO. */
     fun confirm(model: T) {
+        touch(idOf(model))
         writeClean(model, idOf(model), updatedAt = null, handle = idOf(model))
     }
 
@@ -369,6 +410,7 @@ class RestEntityMirror<T : Any>(
         newerWithServerId: (T, String) -> T,
     ): Boolean {
         val atual = rowFor(handle) ?: return false
+        touch(idOf(serverModel))
         if ((atual.payload_json == sentPayload && atual.deleted == 0L) || atual.dirty == 0L) {
             writeClean(serverModel, idOf(serverModel), updatedAt = null, handle = handle)
             return true
@@ -401,8 +443,19 @@ class RestEntityMirror<T : Any>(
         store.upsert(existing.copy(payload_json = json.encodeToString(serializer, model)))
     }
 
+    /** [patch] só de linha que ainda existe (2.404.0): quem saiu do espelho não volta. `false` = não existia mais. */
+    fun patchIfPresent(model: T): Boolean {
+        val existing = rowFor(idOf(model)) ?: return false
+        store.upsert(existing.copy(payload_json = json.encodeToString(serializer, model)))
+        return true
+    }
+
     /** Remoção física local (após confirmar o delete no servidor, ou reconciliação). */
-    fun removeHard(localId: String) = store.deleteHard(name, rowIdOf(localId))
+    fun removeHard(localId: String) {
+        val linha = rowFor(localId)
+        touch(linha?.server_id ?: localId)
+        store.deleteHard(name, linha?.local_id ?: localId)
+    }
 
     /**
      * Monta a linha do espelho. `account_id` sai em branco de propósito: **quem escopa é o
@@ -481,6 +534,16 @@ class RestEntityMirror<T : Any>(
                 rejectError = reject_error,
             )
         }
+}
+
+/**
+ * Uma leitura de lista em andamento ([RestEntityMirror.readingList]): sabe o que mudou por confirmação do servidor
+ * desde que ela começou, e que por isso a lista ainda não reflete.
+ */
+class RestListRead internal constructor() {
+    private val touched = MutableStateFlow<Set<String>>(emptySet())
+    internal fun touch(ids: Collection<String>) = touched.update { it + ids }
+    internal fun isOutdatedFor(id: String?): Boolean = id != null && id in touched.value
 }
 
 /** Json tolerante do espelho REST-CRUD (mesma política do módulo `sync`). */

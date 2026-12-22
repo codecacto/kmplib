@@ -5,13 +5,113 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
-## PRÓXIMA VERSÃO — bloqueio do app, envio com resultado e limpeza definitiva (número na publicação)
+## 2.404.0 — bloqueio do app acima de todas as janelas, fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
 
-Testes: Robolectric (Android de verdade, janelas reais) para o bloqueio, o envio, a biometria e o banco em arquivo; portão no
-desktop; Android, iOS (`compileKotlinIosArm64`) e desktop de todos os módulos compilados. Em aparelho, falta ver o iPhone
-(folha, teclado, VoiceOver, Face ID) e o Android 9.
+> Conferência de segurança: conforme na 2ª rodada (22/12), nas duas partes.
+>
+> **Provado** (no servidor, 22/12): 3.653 testes de unidade em core, auth, firebase, platform, sync, ui, familia, ads e backup, 0
+> falhas e 15 pulados (de tela, já pulados antes); os 12 módulos tocados e o umbrella compilam em Android e `iosArm64`, e
+> os testes dos 12 compilam para iPhone. Depois dos ajustes da 2ª conferência, só auth, sync e platform rodaram de novo
+> (1.460 testes, 0 falhas), com core, auth, sync e platform compilando em Android e `iosArm64`. **Não provado:** aparelho, link do framework e troca de conta num app de verdade
+> (`docs/mutirao-kit-pendente.md`).
+>
+> **Bloqueio, envio e limpeza:** Robolectric (Android de verdade, janelas reais) para o bloqueio, o envio, a biometria e o
+> banco em arquivo; portão no desktop. Falta ver em aparelho o iPhone (folha, teclado, VoiceOver, Face ID) e o Android 9.
 
-Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
+Aditivo: parâmetro novo tem padrão e entra no fim; método novo de interface tem corpo.
+
+### Sincronização, contas, idioma e lembretes
+
+- **sync/rest, dono da fila (segurança):** o token é lido da sessão atual a cada pedido; se A saía e B entrava com um
+  ciclo de A em curso, um item de A podia ser criado na conta de B. Agora cada pedido da fila (itens, fotos, envio pela
+  tela, repetição depois do 401 e o download da lista) confere de quem é a credencial **que está saindo**. Não sendo do
+  dono do espelho, o pedido não sai, o ciclo para, nada conta tentativa nem vira falha.
+  - **Como ligar** (sem isto, tudo segue como antes, com aviso no log):
+    `DomainApiClient(http, auth, baseUrl, sessionAccount = DomainSessionAccount.fromToken)`. Serve a own-auth e Firebase
+    quando `setAccountScope` recebe o id da conta (o `sub` do token). **Escopo diferente do id da conta: não use
+    `fromToken`, ou nada mais sobe**; passe `DomainSessionAccount { ... }` devolvendo o mesmo valor do escopo.
+  - Endpoint próprio que envia dado guardado: `api.boundTo(store.accountScope.value).patchJson(...)`. A recusa por ser
+    de outra conta é `DomainResult.Error.isAccountChanged` (código -4). **Sem credencial agora** (ninguém logado, ou a
+    renovação não devolveu token) é outra coisa: `isNoCredential` (código -8). O pedido também não sai, mas o dono é o
+    mesmo, e criar, editar e excluir entram na fila sem contar tentativa.
+  - Quem classifica à mão: `classifyRestFailure(-4)` passa a ser `Retryable` (era `Terminal`) e `classifyRestFailure(-8)` é
+    `Offline`. Nenhum dos dois deve contar tentativa.
+  - Com `sessionAccount` ligado, fila de espelho sem dono (`setAccountScope` nunca chamado) não envia, com aviso no log.
+  - **Ficam fora desta conferência:** `DirectUploadOutbox` (compara a conta do envio com a do app, mas não a credencial
+    que sai) e `RestUploadQueue` (em memória, sem dono).
+- **sync/rest, conta que muda durante a espera (vale para todo app, com ou sem `sessionAccount`):** a conta é lida antes
+  de esperar a vez, não depois. Editar ou excluir que estava esperando outro envio não sai mais em nome de quem entrou:
+  volta `ACCOUNT_CHANGED_CODE`, e em `LocalFirst` a edição fica na fila de quem a fez. `delete` devolve esse erro, e não
+  sucesso, se a conta mudou antes de a exclusão ficar registrada no aparelho, inclusive no 404. Foto guardada, descartada
+  ou reenviada durante a troca não cai na fila da outra conta (`Rejected`, com `StorageFailed`).
+  - `update` que esperava a vez não recria registro que saiu do aparelho nessa espera: volta erro, e não sucesso.
+  - A mensagem de conta trocada (`ACCOUNT_CHANGED_CODE` e o `Rejected` da foto) sai no idioma da tela: é a `sessionExpired`
+    dos `DomainApiTexts`. `ACCOUNT_CHANGED_MESSAGE` fica só para log; quem compara a frase passa a usar `isAccountChanged`.
+  - Resposta que chega depois da troca de conta não é mais gravada no espelho de quem entrou (criar, editar, excluir).
+- **sync/rest, limite de requisições (429):** a fila de fotos seguia para a próxima e cada uma perdia uma das 8
+  tentativas; um lote grande desistia sozinho. No 429 a fila (fotos **e** registros) para sem contar tentativa, espera o
+  `Retry-After` (de 5 s a 15 min; sem o cabeçalho, 1 min dobrando) e volta sozinha com o `RestCrudSyncEngine` iniciado
+  por `start()`. O 5xx continua contando como antes. A espera é **uma por servidor e conta**, para fotos, registros e o
+  download da lista: enquanto dura, `create`/`update`/`delete` guardam na fila sem ir à rede, nos dois modos, e
+  `refresh()` devolve `false` sem sair (o motor mostra "Sincronização parcial"). `getById` e `refreshPage` saem. A espera é
+  medida em relógio que não muda com a hora do aparelho, e a fila volta também quando o aparelho dormiu ou um pedido da
+  tela encerrou a espera antes. **Participante do app que embrulha o repositório** (Todos a Bordo,
+  MinhaAgenda…) repassa a espera, ou a volta sozinha não acontece: `override val rateLimitPause get() = rest.rateLimitPause`.
+- **sync/rest, foto fantasma:** foto descartada durante o envio que voltava 429/5xx reaparecia como enviada. Quem saiu do
+  espelho não volta (fotos e registros). `RestEntityMirror.patchIfPresent`.
+- **sync/rest, item que sumia:** salvar enquanto a lista baixava tirava o item do aparelho até a atualização seguinte. O
+  que o servidor confirmou depois de a leitura começar fica (criação, edição e exclusão). Leitura própria do app:
+  `mirror.readingList { leitura -> ... mirror.reconcile(lista, leitura) }`. O parâmetro novo é opcional nos dois:
+  `reconcile(models, read = null)` e `mergeClean(models, read = null)`; sem ele, valem como antes.
+- **backup, app que fechava ao restaurar:** arquivo `.copia` adulterado ou cortado podia estourar a conta de posição e
+  tamanho e fechar o app no `inspect`/`restore`. Agora toda falha de leitura vira `BackupRestoreError.CORRUPT`, sem tocar
+  nos dados. **Atinge todo app com `kmplib-backup`.**
+- **core, log:** os avisos do `DomainApiClient` (caminho de outro host, corpo interrompido, `textsProvider`) não levam mais
+  a parte da URL depois do `?`, que pode ter o que a pessoa digitou.
+- **core, idioma de reserva:** `KmpLibLocales.configure(listOf("pt-BR", "en", ...), fallback = "en")` faz os textos da lib
+  (telas, erros, notificações, anúncio) saírem em inglês no idioma que o app não traduz. Sem declarar, segue pt-BR. Só
+  pt-BR ou en, e a reserva tem de estar na lista (`IllegalArgumentException`). Quem lê português nunca cai no inglês.
+- **core, `AuthException`:** `message` sai no idioma da tela (4 idiomas), resolvida a cada leitura. App que mostra
+  `e.message` não muda nada; `is`, `when` e igualdade continuam. Também: `authExceptionText(erro, idioma)` e
+  `authUnknownErrorText()`. Em pt-BR as frases são as de sempre. As frases fixas do `AuthRepository` do Firebase seguem a
+  mesma regra.
+  **Atenção:** teste de app que compara a frase escrita à mão passa a depender do idioma da máquina; compare o tipo ou
+  `AuthException.X.message`.
+- **auth, código do servidor:** toda `OwnAuthException` tem `serverCode`. Os códigos padrão da `backlib-auth-local`
+  saem traduzidos (`ownAuthServerText`), e a frase do servidor aparece só quando o código é desconhecido. O que a backlib
+  recusa sem código próprio (mínimo da senha, link vencido, e-mail inválido, nome) é traduzido pela frase.
+  - Código do seu backend: `OwnAuthConfig(codeMessage = { codigo -> frase ou null })`, lido a cada erro. Vence a da lib.
+  - O 409 do cadastro continua `EmailAlreadyInUse`, agora com `isEmailConflict`: `CADASTRO_INDISPONIVEL`,
+    `USERNAME_TAKEN`, `USERNAME_UNAVAILABLE` e `SIGNUP_RACE` não são do e-mail. **Mudança:** pelo
+    `IAuthRepository.register` esses quatro chegam
+    como `AuthException.UnknownError` com a frase certa, e não mais como "e-mail já em uso".
+  - `fieldErrors` do cadastro e do perfil também saem traduzidos.
+- **auth, exclusão de conta:** mesma regra em `AccountDeletionRequestException`, `DataResetException` e
+  `SensitiveCodeException`. Se sair da sessão falhar depois de a conta ser excluída, a limpeza do aparelho roda mesmo
+  assim (antes a exceção escapava e os dados ficavam). Fechar a tela, ou ela sumir porque a sessão caiu, também não
+  interrompe mais: aceita a exclusão pelo servidor, sair e limpar o aparelho vão até o fim, com carência ou sem.
+  Provedor de login que não responde tem 30 s: passou, o resultado é `DataWipedAccountPending` e o aparelho é limpo.
+  No **503** a tela mostra o motivo só de código conhecido (`EMAIL_SEND_FAILED`) ou traduzido
+  pelo app, nunca a frase crua do servidor; o resto dos 5xx continua genérico. 503 não garante que nada mudou: o código de
+  e-mail pedido antes deixa de valer. `AccountDeletionGateError.serverCode` e `AccountPendingDeletionTexts.codeMessage` para o app
+  traduzir os códigos dele. `hasServerMessage` passa a ser `true` também quando a frase é a tradução do código.
+- **platform, iOS:** título e hora dos lembretes saem do `NSUserDefaults` e vão para um arquivo fora da cópia de
+  segurança. A primeira leitura copia e só depois apaga o antigo; se o arquivo não puder ser gravado, o antigo segue
+  valendo, sem receber texto novo. Se a pasta não puder ser tirada da cópia de segurança, nada é gravado: o lembrete toca,
+  fica pendente, e a marcação é tentada de novo a cada leitura e gravação. Arquivo que ainda não abre (aparelho não desbloqueado) não é tratado como vazio nem sobrescrito, e a fila e os
+  botões do sistema ficam como estão; `scheduleRegistryState()` responde `LOCKED` (novo valor do enum).
+  - Cancelar ou alterar sem conseguir gravar (disco cheio, trancado) não é desfeito pelo `refreshScheduledNotifications`:
+    a mudança fica pendente até gravar, e no `NSUserDefaults` só vão os ids.
+  - Enquanto houver lembrete que não pôde ser gravado, `scheduleRegistryState()` responde `NOT_SAVED` (novo valor do enum),
+    também depois de reabrir o app, e os botões dele ficam. O app agenda de novo com os mesmos ids; o estado sai quando
+    grava, cancela ou `acknowledgeUnreadableRegistry()`, que encerra também o de lembrete único já vencido e tira do arquivo
+    a versão antiga dele, sem mexer no que está no sistema. **Atenção:** `when` exaustivo sobre `ScheduleRegistryState` precisa
+    dos ramos `LOCKED` e `NOT_SAVED`.
+  - **Atenção:** `AppPreferences.clear()` não apaga mais os lembretes no iOS. "Apagar meus dados" tem de chamar
+    `cancelAllNotifications()`.
+  **Consequência:** iPhone restaurado de uma cópia volta sem os lembretes da lib; o app os refaz a partir dos dados dele.
+
+### Bloqueio do app, envio com resultado e limpeza definitiva
 
 - **ui/security, `AppLockGate` — corrige brecha:** folha, diálogo e menu têm janela própria e ficavam **visíveis e
   utilizáveis com o app trancado**. A cobertura agora é uma janela acima de todas, inclusive das que abrirem depois: no

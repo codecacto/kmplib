@@ -1,6 +1,9 @@
 package br.com.codecacto.kmplib.video.download
 
 import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Build
 import androidx.annotation.OptIn
 import androidx.media3.common.util.NotificationUtil
 import androidx.media3.common.util.UnstableApi
@@ -9,6 +12,8 @@ import androidx.media3.exoplayer.offline.DownloadManager
 import androidx.media3.exoplayer.offline.DownloadService
 import androidx.media3.exoplayer.scheduler.PlatformScheduler
 import androidx.media3.exoplayer.scheduler.Scheduler
+import br.com.codecacto.kmplib.core.locale.KmpLibLocales
+import br.com.codecacto.kmplib.core.locale.kmplibTextContext
 
 /**
  * O serviço em **primeiro plano** que continua os downloads quando a tela sai da frente.
@@ -46,7 +51,20 @@ class KmplibDownloadService : DownloadService(
             R.string.kmplib_download_channel_description,
             NotificationUtil.IMPORTANCE_LOW,
         )
+        nameChannelInAppLanguage()
         return manager
+    }
+
+    /** A Media3 só aceita ids de recurso, lidos no idioma do aparelho; recriar o canal troca só o nome. */
+    private fun nameChannelInAppLanguage() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || KmpLibLocales.overrideLanguageTag() == null) return
+        val texts = kmplibTextContext()
+        val channel = NotificationChannel(
+            Media3Downloads.NOTIFICATION_CHANNEL_ID,
+            texts.getString(R.string.kmplib_download_channel_name),
+            NotificationManager.IMPORTANCE_LOW,
+        ).apply { description = texts.getString(R.string.kmplib_download_channel_description) }
+        getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
     }
 
     /**

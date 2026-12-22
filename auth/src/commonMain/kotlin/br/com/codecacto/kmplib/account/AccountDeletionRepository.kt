@@ -1,5 +1,8 @@
 package br.com.codecacto.kmplib.account
 
+import br.com.codecacto.kmplib.auth.ownAuthServerText
+import br.com.codecacto.kmplib.auth.translateServerPhrase
+import br.com.codecacto.kmplib.core.locale.appLanguageTag
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.sync.rest.DomainApiClient
 import br.com.codecacto.kmplib.sync.rest.DomainResult
@@ -32,13 +35,15 @@ data class AccountDeletionPaths(
 /**
  * Falha de uma chamada da exclusão com carência.
  *
- * A [message] é **a frase para a tela** (2.302.0): a do **servidor** ([serverMessage]) quando ele
- * recusou por regra de negócio — 4xx, exceto 401 e 429, a mesma régua do `DomainResult.Error.userMessage`
- * (ex.: 409 `OWNER_HAS_ACTIVE_ESTABLISHMENT` → "Transfira ou encerre o estabelecimento antes…") —, e
- * a frase local ([localMessage], idioma da tela, do `DomainApiClient`) no resto. Até a 2.301.0 a
- * [message] era sempre a local ("Erro do servidor (409)") e a frase do servidor se perdia.
+ * A [message] é **a frase para a tela**: se o servidor explicou a recusa ([hasServerMessage]), a da lib
+ * para o [serverCode] padrão da backlib, no idioma da tela (2.404.0), ou a do **servidor**
+ * ([serverMessage]) quando o código é de outro (409 `OWNER_HAS_ACTIVE_ESTABLISHMENT`); no resto, a
+ * local ([localMessage], idioma da tela). Traduza os códigos do seu backend pelo [serverCode]
+ * (`AccountPendingDeletionTexts.codeMessage` no portão).
  *
- * [httpCode] = `-1` quando não houve resposta (sem conexão). 5xx nunca mostra a frase do servidor.
+ * [httpCode] = `-1` quando não houve resposta (sem conexão). 5xx fica na frase local, salvo
+ * o 503 de código conhecido (2.404.0, `EMAIL_SEND_FAILED`), traduzido, nunca a frase crua. O 503 não garante que
+ * nada mudou: o código de e-mail anterior, por exemplo, deixa de valer.
  *
  * @param message a frase LOCAL (vira [localMessage]); a [message] do objeto é a escolhida para a tela.
  * @property serverCode o código de negócio do envelope (`{"code": …}`), ou `null`.
@@ -49,24 +54,42 @@ class AccountDeletionRequestException(
     message: String,
     val serverCode: String? = null,
     val serverMessage: String? = null,
-) : Exception(accountDeletionUserMessage(httpCode, message, serverMessage)) {
+) : Exception(accountDeletionUserMessage(httpCode, message, serverMessage, serverCode)) {
     /** A frase local (genérica) que o `DomainApiClient` montou (2.302.0). */
     val localMessage: String = message
 
     /** `true` quando nem chegou ao servidor (sem conexão/timeout). */
     val isOffline: Boolean get() = httpCode == DomainResult.OFFLINE_CODE
 
-    /** `true` quando a [message] é a frase do servidor (2.302.0). */
+    /** `true` quando a [message] é o motivo dado pelo servidor — traduzido pelo código ou como veio (2.302.0). */
     val hasServerMessage: Boolean
-        get() = accountDeletionServerMessageApplies(httpCode, serverMessage)
+        get() = accountDeletionServerText(httpCode, serverMessage, serverCode) != null
 }
 
-/** A régua do `DomainResult.Error.userMessage`: frase do servidor em recusa 4xx (exceto 401/429). */
-internal fun accountDeletionServerMessageApplies(httpCode: Int, serverMessage: String?): Boolean =
-    !serverMessage.isNullOrBlank() && httpCode in 400..499 && httpCode != 401 && httpCode != 429
+/**
+ * O motivo dado pelo servidor, para a tela; `null` = use a frase local. Vale em recusa 4xx (exceto 401) e
+ * no 503. No 429 e no 503 só o código conhecido conta: a frase crua deles é técnica.
+ */
+internal fun accountDeletionServerText(
+    httpCode: Int,
+    serverMessage: String?,
+    serverCode: String?,
+    languageTag: String = appLanguageTag(),
+): String? {
+    val explicado = (httpCode in 400..499 && httpCode != 401) || httpCode == 503
+    if (!explicado) return null
+    ownAuthServerText(serverCode, languageTag)?.let { return it }
+    if (httpCode == 429 || httpCode == 503) return null
+    return serverMessage?.trim()?.takeIf { it.isNotEmpty() }?.let { translateServerPhrase(it, languageTag) }
+}
 
-internal fun accountDeletionUserMessage(httpCode: Int, localMessage: String, serverMessage: String?): String =
-    if (accountDeletionServerMessageApplies(httpCode, serverMessage)) serverMessage!!.trim() else localMessage
+internal fun accountDeletionUserMessage(
+    httpCode: Int,
+    localMessage: String,
+    serverMessage: String?,
+    serverCode: String? = null,
+    languageTag: String = appLanguageTag(),
+): String = accountDeletionServerText(httpCode, serverMessage, serverCode, languageTag) ?: localMessage
 
 /**
  * **A exclusão de conta com carência de 30 dias** (2.301.0) — as três chamadas do contrato.
