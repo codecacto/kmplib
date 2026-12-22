@@ -58,7 +58,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
+import br.com.codecacto.kmplib.monetization.purchase.PurchaseGuard
 import br.com.codecacto.kmplib.ui.components.AppButton
+import br.com.codecacto.kmplib.ui.components.AppDialog
 import br.com.codecacto.kmplib.ui.components.ChoiceChipGroup
 import br.com.codecacto.kmplib.ui.components.NeedHelpSection
 import br.com.codecacto.kmplib.ui.components.UsageMeter
@@ -88,6 +90,9 @@ import br.com.codecacto.kmplib.platform.automation.TopBarTestTags
  *   liga em `PaywallHostAction.SelectTier`; `null` desenha os chips desligados.
  * @param onRetryPlans "Tentar de novo" quando não há plano na tela (2.403.0); `null` = sem o botão. O
  *   [PaywallHost] liga na releitura da oferta.
+ * @param onAnswerPreviousPurchase resposta à pergunta de [PaywallState.asksPreviousPurchase] (2.403.0). Quem usa
+ *   o [PaywallViewModel] sem o [PaywallHost] **precisa** ligá-la em `PaywallHostAction.AnswerPreviousPurchase`;
+ *   `null` = a pergunta não é desenhada.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -102,6 +107,7 @@ fun PaywallScreen(
     beforePlansContent: (@Composable () -> Unit)? = null,
     afterPlansContent: (@Composable () -> Unit)? = null,
     onRetryPlans: (() -> Unit)? = null,
+    onAnswerPreviousPurchase: ((completed: Boolean) -> Unit)? = null,
 ) {
     Scaffold(
         modifier = modifier,
@@ -140,6 +146,7 @@ fun PaywallScreen(
             afterPlansContent = afterPlansContent,
             onSelectTier = onSelectTier,
             onRetryPlans = onRetryPlans,
+            onAnswerPreviousPurchase = onAnswerPreviousPurchase,
         )
     }
 }
@@ -186,7 +193,11 @@ fun PaywallContent(
     beforePlansContent: (@Composable () -> Unit)? = null,
     afterPlansContent: (@Composable () -> Unit)? = null,
     onRetryPlans: (() -> Unit)? = null,
+    onAnswerPreviousPurchase: ((completed: Boolean) -> Unit)? = null,
 ) {
+    if (state.asksPreviousPurchase && onAnswerPreviousPurchase != null) {
+        PreviousPurchaseDialog(onAnswer = onAnswerPreviousPurchase, texts = texts)
+    }
     BoxWithConstraints(modifier = modifier.fillMaxWidth()) {
         val wide = maxWidth >= 600.dp
         val contentModifier = if (wide) {
@@ -257,6 +268,48 @@ fun PaywallContent(
                     modifier = contentModifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
+        }
+    }
+}
+
+/**
+ * "Você concluiu o pagamento anterior?" (2.403.0), para a tela própria: desenhe enquanto
+ * [PaywallState.asksPreviousPurchase], ou quando [PurchaseGuard.check] responder `CONFIRM_PREVIOUS`.
+ *
+ * @param onAnswer `false` = não concluiu; `true` = concluiu, ou fechou sem responder.
+ */
+@Composable
+fun PreviousPurchaseDialog(
+    onAnswer: (completed: Boolean) -> Unit,
+    texts: PaywallTexts = rememberPaywallTexts(),
+) {
+    AppDialog(
+        show = true,
+        onDismiss = { onAnswer(true) },
+        title = texts.previousPurchaseTitle,
+        // Toque fora sem querer não pode valer como resposta.
+        dismissOnClickOutside = false,
+        modifier = Modifier.testTag(PaywallTestTags.PERGUNTA_PAGAMENTO),
+    ) {
+        // Rola se a letra for grande; os botões ficam sempre à vista.
+        Text(
+            text = texts.previousPurchaseMessage,
+            style = MaterialTheme.typography.bodyMedium,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()),
+        )
+        // Empilhados: os dois rótulos são longos demais para caber lado a lado.
+        AppButton(
+            text = texts.previousPurchasePaid,
+            onClick = { onAnswer(true) },
+            modifier = Modifier.fillMaxWidth().testTag(PaywallTestTags.BOTAO_JA_PAGUEI),
+        )
+        OutlinedButton(
+            onClick = { onAnswer(false) },
+            modifier = Modifier.fillMaxWidth().testTag(PaywallTestTags.BOTAO_NAO_PAGUEI),
+        ) {
+            Text(texts.previousPurchaseNotPaid)
         }
     }
 }

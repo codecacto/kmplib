@@ -117,9 +117,14 @@ data class PurchaseGuardState(
     val doubt: PurchaseDoubt? = null,
     val purchasingProductId: String? = null,
     val isConfirmed: Boolean = false,
+    /**
+     * A espera não se aplica (resposta perdida) ou já venceu (72 h): a próxima compra pergunta à pessoa antes
+     * ([PurchaseGuardCheck.CONFIRM_PREVIOUS]).
+     */
+    val asksToConfirm: Boolean = false,
 ) {
     /** O motivo da orientação de não pagar de novo; `null` = nada a mostrar. */
-    val guidance: PurchaseErrorCode? get() = doubt?.code?.takeIf { it.asksToWait }
+    val guidance: PurchaseErrorCode? get() = doubt?.code?.takeIf { it.asksToWait && !asksToConfirm }
 
     /** A orientação pronta para a tela. Mostre enquanto não for `null`; não a dispense no toque. */
     fun guidanceMessage(texts: PurchaseErrorTexts): String? = guidance?.userMessage(texts)
@@ -141,6 +146,12 @@ enum class PurchaseGuardCheck {
 
     /** Há uma folha de compra aberta. */
     IN_PROGRESS,
+
+    /**
+     * A loja não mostra a compra anterior, e ela pode ter sido paga: pergunte "Você concluiu o pagamento
+     * anterior?". Só o "não" da pessoa libera ([PurchaseGuard.confirmUnpaid]).
+     */
+    CONFIRM_PREVIOUS,
 }
 
 /**
@@ -161,17 +172,24 @@ enum class PurchaseGuardCheck {
  *     }
  *     PurchaseGuardCheck.ALREADY_ACTIVE -> liberar()
  *     PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> Unit   // o state já mostra
- *     PurchaseGuardCheck.NO_ANSWER -> erro(textos.networkError)
+ *     PurchaseGuardCheck.NO_ANSWER -> erro(textos.storeUnanswered)
+ *     PurchaseGuardCheck.CONFIRM_PREVIOUS -> perguntar(vista = guard.state.value.doubt)   // PreviousPurchaseDialog
  * }
+ *
+ * // Na pergunta, "Não concluí o pagamento"; depois, o toque em "Assinar" de novo, desde o começo
+ * guard.confirmUnpaid(vista)
  * ```
  *
  * ## Regras
  *
  * - A dúvida é gravada **antes** de a folha abrir. App encerrado com ela aberta = resposta perdida.
- * - Resposta perdida: a próxima compra confere a loja, e "sem assinatura" libera. Não substitui um motivo
- *   mais forte.
- * - `PAYMENT_PENDING` e `PAID_WITHOUT_ACCESS`: "sem assinatura" não libera **nenhum** plano. A saída é a
- *   loja mostrar a assinatura, ou 72 h com a loja respondendo.
+ * - Resposta perdida: a próxima compra confere a loja e, sem assinatura lá, pergunta à pessoa
+ *   ([PurchaseGuardCheck.CONFIRM_PREVIOUS]).
+ * - `PAYMENT_PENDING` e `PAID_WITHOUT_ACCESS`: "sem assinatura" não libera **nenhum** plano por 72 h
+ *   ([PurchaseGuardCheck.WAIT]). Depois, com a loja respondendo, pergunta.
+ * - O tempo nunca apaga a dúvida. Ela sai com a loja mostrando a assinatura ou com [confirmUnpaid].
+ *   Restaurar sem resultado também não a apaga.
+ * - Registro gravado que não dá para ler vale como `PAYMENT_PENDING` a partir de agora.
  * - Qualquer leitura da loja com a assinatura ativa encerra a dúvida, dentro ou fora do paywall. Exceção: na
  *   troca de plano, só quando o produto ativo é o pedido ([PurchaseDoubt.previousStoreProductId]).
  * - Cancelar ou ser recusado desfaz só a marca daquela tentativa.
@@ -210,7 +228,7 @@ class PurchaseGuard internal constructor(
         /** Conta da loja em que a dúvida nasceu, só neste processo. */
         val account: String? = null,
         val purchasing: String? = null,
-        /** A dúvida de antes da tentativa em curso, devolvida se ela for cancelada ou recusada. */
+        /** A dúvida de OUTRA conta, de antes da tentativa em curso; volta se ela for cancelada ou recusada. */
         val previous: PurchaseDoubt? = null,
         val previousAccount: String? = null,
         val attempt: Long = 0,
@@ -241,23 +259,46 @@ class PurchaseGuard internal constructor(
     /** Refaz [state] com a loja e a conta de agora. */
     internal fun publish() = _state.update {
         val h = held()
-        PurchaseGuardState(h.visibleDoubt(), h.purchasing, h.confirmed)
+        val doubt = h.visibleDoubt()
+        PurchaseGuardState(
+            doubt = doubt,
+            purchasingProductId = h.purchasing,
+            isConfirmed = h.confirmed,
+            asksToConfirm = doubt != null && h.purchasing == null && !doubt.mustWait(),
+        )
     }
+
+    /** Em análise ou paga sem acesso, dentro das 72 h: nem a pessoa libera. */
+    private fun PurchaseDoubt.mustWait(): Boolean =
+        asksToWait && nowEpochMillis() - recordedAtEpochMillis < WAIT_LIMIT_MS
 
     /** Traz a dúvida gravada no aparelho. Barato: lê o aparelho uma vez por processo. */
     suspend fun restore() {
         if (!held().loaded) {
+            var unreadable = false
             disk.withLock {
                 if (held().loaded) return@withLock
-                val saved = guarded("leitura") { memory.load() }
+                val saved = guarded("leitura") {
+                    try {
+                        memory.load()
+                    } catch (e: IllegalArgumentException) {
+                        // Havia uma compra em dúvida e não se sabe qual (a falha do JSON é deste tipo).
+                        AppLogger.w(TAG, "registro da compra em dúvida ilegível (${e::class.simpleName})")
+                        unreadable = true
+                        PurchaseDoubt(UNKNOWN_PRODUCT, PurchaseErrorCode.PAYMENT_PENDING, nowEpochMillis())
+                    }
+                }
                 mutate { h -> if (h.loaded) h else h.copy(loaded = true, doubt = h.doubt ?: saved) }
             }
+            // Na hora: sem gravar, cada abertura do app recomeçaria a espera.
+            if (unreadable) sync()
         }
         publish()
     }
 
     /**
-     * Confere a loja antes de abrir uma compra. Sem dúvida guardada, responde na hora, sem ir à loja.
+     * Confere a loja antes de abrir uma compra. Sem dúvida guardada, responde na hora, sem ir à loja. Não
+     * libera por tempo nem por "sem assinatura": sobrando dúvida, a resposta é esperar ou perguntar.
      *
      * @param read a leitura da loja; troque só se o app não usa o `PurchaseManager`.
      */
@@ -279,19 +320,34 @@ class PurchaseGuard internal constructor(
             ?: return if (now.confirmed) PurchaseGuardCheck.ALREADY_ACTIVE else PurchaseGuardCheck.ALLOWED
         return when {
             answer == StoreSubscriptionAnswer.NoAnswer -> PurchaseGuardCheck.NO_ANSWER
-            !doubt.asksToWait -> PurchaseGuardCheck.ALLOWED
-            nowEpochMillis() - doubt.recordedAtEpochMillis < WAIT_LIMIT_MS -> PurchaseGuardCheck.WAIT
-            else -> {
-                mutate { h -> if (h.doubt == doubt) h.copy(doubt = null) else h }
-                sync()
-                PurchaseGuardCheck.ALLOWED
-            }
+            doubt.mustWait() -> PurchaseGuardCheck.WAIT
+            else -> PurchaseGuardCheck.CONFIRM_PREVIOUS
+        }.also { publish() }
+    }
+
+    /**
+     * A pessoa respondeu que **não** concluiu o pagamento anterior: apaga a dúvida. Depois, refaça a compra
+     * desde o começo ([check] e [purchase]); esta chamada não abre a loja.
+     *
+     * @param seen a dúvida que estava em [state] quando a pergunta apareceu.
+     * @return `false` = nada mudou: a dúvida já não é a que a pessoa viu, há uma folha aberta, ou o pagamento
+     *   ainda está dentro da espera de 72 h.
+     */
+    suspend fun confirmUnpaid(seen: PurchaseDoubt): Boolean {
+        restore()
+        var cleared = false
+        mutate { h ->
+            cleared = h.purchasing == null && h.visibleDoubt() == seen && !seen.mustWait()
+            if (cleared) h.copy(doubt = null, confirmed = false) else h
         }
+        if (cleared) sync()
+        return cleared
     }
 
     /**
      * Marca a compra, no aparelho inclusive, **antes** de abrir a folha. `false` = não abra: há outra em curso
-     * ou uma que pede espera. Prefira [purchase], que marca, compra e encerra.
+     * ou uma em dúvida, qualquer que seja ([check] diz o que fazer). Prefira [purchase], que marca, compra e
+     * encerra.
      *
      * @param activeStoreProductId o produto que já está ativo (troca de plano); `null` = não há assinatura.
      * @param takesEffectOnRenewal a troca só vale na renovação.
@@ -313,8 +369,7 @@ class PurchaseGuard internal constructor(
         )
         var started = false
         mutate { h ->
-            val doubt = h.visibleDoubt()
-            started = h.purchasing == null && doubt?.asksToWait != true
+            started = h.purchasing == null && h.visibleDoubt() == null
             if (!started) {
                 h
             } else {
@@ -475,7 +530,10 @@ class PurchaseGuard internal constructor(
     companion object {
         private const val TAG = "PurchaseGuard"
 
-        /** Depois deste prazo, a loja respondendo sem a compra libera outra. */
+        /** Havia um registro, e não deu para ler de qual plano. */
+        private const val UNKNOWN_PRODUCT = "desconhecido"
+
+        /** Depois deste prazo, a loja respondendo sem a compra leva à pergunta, e a pessoa pode liberar outra. */
         const val WAIT_LIMIT_MS: Long = 72L * 60 * 60 * 1000
 
         /** A única chave gravada nas `AppPreferences`. Preserve-a em "apagar meus dados". */

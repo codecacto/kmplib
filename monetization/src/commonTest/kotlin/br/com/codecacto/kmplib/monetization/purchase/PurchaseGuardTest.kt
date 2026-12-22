@@ -77,13 +77,47 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `resposta perdida com a loja inativa libera a compra`() = runTest {
+    fun `resposta perdida com a loja inativa pergunta, e so o nao da pessoa libera`() = runTest {
         for (code in listOf(PurchaseErrorCode.NETWORK_ERROR, PurchaseErrorCode.STORE_ERROR, PurchaseErrorCode.UNKNOWN)) {
             val guard = open()
             guard.purchase("m") { lost(code) }
             assertEquals(code, saved()?.code)
+            assertEquals(PurchaseGuardCheck.CONFIRM_PREVIOUS, guard.check(), "code=$code")
+            assertTrue(guard.state.value.asksToConfirm)
+            assertNull(guard.purchase("anual") { error("não devia abrir") }, "code=$code")
+            assertEquals(code, saved()?.code, "perguntar não apaga")
+
+            assertTrue(guard.confirmUnpaid(assertNotNull(guard.state.value.doubt)))
+            assertNull(saved())
             assertEquals(PurchaseGuardCheck.ALLOWED, guard.check(), "code=$code")
         }
+    }
+
+    @Test
+    fun `a resposta so vale para a duvida vista`() = runTest {
+        val guard = open()
+        guard.purchase("m") { lost(PurchaseErrorCode.NETWORK_ERROR) }
+        val seen = assertNotNull(guard.state.value.doubt)
+
+        // Durante a pergunta, a dúvida saiu e entrou outra, de pagamento em análise.
+        assertTrue(guard.confirmUnpaid(seen))
+        guard.purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
+        assertFalse(guard.confirmUnpaid(seen))
+        assertEquals(PurchaseErrorCode.PAYMENT_PENDING, saved()?.code)
+        assertEquals(PurchaseGuardCheck.WAIT, guard.check())
+    }
+
+    @Test
+    fun `com a folha anterior sem resposta, ninguem libera`() = runTest {
+        val guard = open()
+        val sheet = CompletableDeferred<PurchaseOutcome>()
+        launch { guard.purchase("m") { sheet.await() } }
+        runCurrent()
+        assertFalse(guard.state.value.asksToConfirm)
+        assertFalse(guard.confirmUnpaid(assertNotNull(guard.state.value.doubt)))
+        assertEquals(PurchaseGuardCheck.IN_PROGRESS, guard.check())
+        assertNotNull(saved())
+        sheet.complete(PurchaseOutcome.Ativado)
     }
 
     @Test
@@ -102,15 +136,22 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `depois de 72 h a loja inativa libera, e sem resposta nao`() = runTest {
+    fun `com 71 h espera, com 72 h pergunta, e sem resposta da loja nao`() = runTest {
         open().purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
-        now += 72 * hour - 1
-        assertEquals(PurchaseGuardCheck.WAIT, open().check())
-        now += 1
+        now += 71 * hour
+        open().let { guard ->
+            assertEquals(PurchaseGuardCheck.WAIT, guard.check())
+            assertFalse(guard.confirmUnpaid(assertNotNull(guard.state.value.doubt)), "dentro da espera nem a pessoa libera")
+        }
+        now += 1 * hour
         answer = StoreSubscriptionAnswer.NoAnswer
         assertEquals(PurchaseGuardCheck.NO_ANSWER, open().check())
         answer = StoreSubscriptionAnswer.Inactive
-        assertEquals(PurchaseGuardCheck.ALLOWED, open().check())
+        val guard = open()
+        assertEquals(PurchaseGuardCheck.CONFIRM_PREVIOUS, guard.check())
+        assertNull(guard.state.value.guidance)
+        assertEquals(PurchaseErrorCode.PAYMENT_PENDING, saved()?.code, "o tempo não apaga")
+        assertTrue(guard.confirmUnpaid(assertNotNull(guard.state.value.doubt)))
         assertNull(saved())
     }
 
@@ -121,7 +162,7 @@ class PurchaseGuardTest {
         assertEquals(PurchaseGuardCheck.WAIT, open().check())
         assertEquals(now, saved()?.recordedAtEpochMillis)
         now += 72 * hour
-        assertEquals(PurchaseGuardCheck.ALLOWED, open().check())
+        assertEquals(PurchaseGuardCheck.CONFIRM_PREVIOUS, open().check())
     }
 
     @Test
@@ -132,13 +173,7 @@ class PurchaseGuardTest {
             lost(PurchaseErrorCode.PAYMENT_DECLINED),
         )) {
             open().purchase("m") { outcome }
-            assertNull(saved(), "sem dúvida antes: $outcome")
-
-            open().purchase("m") { lost(PurchaseErrorCode.NETWORK_ERROR) }
-            open().purchase("anual") { outcome }
-            assertEquals("m", saved()?.productId, "a dúvida anterior volta: $outcome")
-            assertEquals(PurchaseErrorCode.NETWORK_ERROR, saved()?.code)
-            memory.clear()
+            assertNull(saved(), "$outcome")
         }
     }
 
@@ -173,7 +208,7 @@ class PurchaseGuardTest {
         answer = StoreSubscriptionAnswer.Active(active)
         assertEquals(PurchaseGuardCheck.WAIT, guard.check())
         now += 72 * hour
-        assertEquals(PurchaseGuardCheck.ALLOWED, guard.check())
+        assertEquals(PurchaseGuardCheck.CONFIRM_PREVIOUS, guard.check())
     }
 
     @Test
@@ -257,8 +292,21 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `registro ilegivel no aparelho nao impede a compra`() = runTest {
+    fun `registro ilegivel conta como pagamento em analise a partir de agora`() = runTest {
         prefs.setString(PurchaseGuard.STORAGE_KEY, "{lixo")
-        assertEquals<PurchaseOutcome?>(PurchaseOutcome.Ativado, open().purchase("m") { PurchaseOutcome.Ativado })
+        val opened = now
+        val guard = open()
+        guard.restore()
+        assertEquals(PurchaseErrorCode.PAYMENT_PENDING, saved()?.code, "gravado na hora")
+        assertEquals(opened, saved()?.recordedAtEpochMillis)
+        assertEquals(PurchaseGuardCheck.WAIT, guard.check())
+        assertNull(guard.purchase("m") { error("não devia abrir") })
+
+        // Reabrir não recomeça a espera, e a assinatura ativa encerra a dúvida.
+        now += 72 * hour
+        assertEquals(PurchaseGuardCheck.CONFIRM_PREVIOUS, open().check())
+        answer = StoreSubscriptionAnswer.Active(active)
+        assertEquals(PurchaseGuardCheck.ALREADY_ACTIVE, open().check())
+        assertNull(saved())
     }
 }

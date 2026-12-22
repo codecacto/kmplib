@@ -62,6 +62,11 @@ object PaywallTestTags {
     /** "Tentar de novo" no paywall sem plano (2.403.0). */
     const val TENTAR_DE_NOVO: String = "paywall-btn-tentar-de-novo"
 
+    /** Diálogo "Você concluiu o pagamento anterior?" e as duas respostas (2.403.0). */
+    const val PERGUNTA_PAGAMENTO: String = "paywall-pergunta-pagamento"
+    const val BOTAO_NAO_PAGUEI: String = "paywall-btn-nao-paguei"
+    const val BOTAO_JA_PAGUEI: String = "paywall-btn-ja-paguei"
+
     /** Card de erro do paywall. */
     const val ERRO: String = "paywall-erro"
 

@@ -11,12 +11,16 @@ import br.com.codecacto.kmplib.monetization.entitlement.UsageSnapshot
 import br.com.codecacto.kmplib.monetization.purchase.FakePurchaseRepository
 import br.com.codecacto.kmplib.monetization.purchase.FreeTrialPeriod
 import br.com.codecacto.kmplib.monetization.purchase.FreeTrialUnit
+import br.com.codecacto.kmplib.monetization.purchase.PurchaseDoubt
+import br.com.codecacto.kmplib.monetization.purchase.PurchaseDoubtMemory
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseErrorCode
+import br.com.codecacto.kmplib.monetization.purchase.PurchaseGuard
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseManager
 import br.com.codecacto.kmplib.monetization.purchase.PurchasePackage
 import br.com.codecacto.kmplib.monetization.purchase.PurchasePackageType
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseRepository
 import br.com.codecacto.kmplib.monetization.purchase.StoreIdentityStatus
+import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionAnswer
 import br.com.codecacto.kmplib.monetization.purchase.StoreSubscriptionReader
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
 import br.com.codecacto.kmplib.monetization.purchase.TrialEligibility
@@ -203,6 +207,7 @@ class PaywallViewModelTest {
         onActivated: suspend () -> Unit = {},
         trialPolicy: PaywallTrialPolicy = PaywallTrialPolicy(),
         identityGate: suspend () -> StoreIdentityStatus = { StoreIdentityStatus.UNMANAGED },
+        guard: PurchaseGuard? = null,
     ) = PaywallViewModel(
         entitlementProvider = store,
         config = PaywallConfig(
@@ -218,6 +223,7 @@ class PaywallViewModelTest {
         paymentAlerts = PaymentAlertReporter(crash, projeto = "teste", umaVezPorSessao = false),
         loadMessages = { PaywallMessages() },
         identityGate = identityGate,
+        purchaseGuard = guard,
     )
 
     private val PaywallViewModel.paywall get() = state.value.paywall
@@ -774,7 +780,7 @@ class PaywallViewModelTest {
         assertTrue(vm.paywall.isPurchasing)
         dispatcher.scheduler.advanceTimeBy(2)
         assertFalse(vm.paywall.isPurchasing)
-        assertEquals(PaywallMessages().purchaseErrors.paidWithoutAccess, vm.paywall.error)
+        assertEquals(PaywallMessages().purchaseErrors.storeUnanswered, vm.paywall.error)
         assertNull(vm.paywall.pendingPurchasePlanId, "na trava fica o código da loja, que não prende o plano")
         assertEquals(listOf(PaymentAlertKind.CompraFalhou.slug), crash.alertTypes)
     }
@@ -855,15 +861,116 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `nova compra segue quando a loja responde que nao ha assinatura`() {
+    fun `nova compra pergunta antes, e o nao retoma o plano escolhido`() {
         val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
         val vm = viewModel(store)
         vm.onAction(PaywallHostAction.Load)
         vm.buy()
+        assertFalse(vm.paywall.asksPreviousPurchase, "a falha em si não pergunta")
+        vm.onAction(PaywallHostAction.Load) // ON_RESUME
+        assertFalse(vm.paywall.asksPreviousPurchase, "carregar não pergunta")
+
         store.purchaseResult = PurchaseOutcome.Ativado
         vm.buy()
+        assertEquals(1, store.purchaseCount)
+        assertTrue(vm.paywall.asksPreviousPurchase)
+        assertFalse(vm.paywall.isPurchasing)
+
+        vm.answer(completed = false)
+        assertFalse(vm.paywall.asksPreviousPurchase)
         assertEquals(2, store.purchaseCount)
+        assertEquals(MENSAL.packageId, store.purchasedPackageId)
         assertTrue(vm.paywall.isPremium)
+        vm.answer(completed = false) // toque repetido
+        assertEquals(2, store.purchaseCount)
+    }
+
+    private fun PaywallViewModel.answer(completed: Boolean) =
+        onAction(PaywallHostAction.AnswerPreviousPurchase(completed))
+
+    @Test
+    fun `quem diz que pagou, ou fecha a pergunta, ve a orientacao e nada e vendido`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        vm.buy()
+        vm.answer(completed = true)
+        assertFalse(vm.paywall.asksPreviousPurchase)
+        assertEquals(PaywallMessages().purchaseErrors.paidWithoutAccess, vm.paywall.error)
+        vm.buy()
+        assertTrue(vm.paywall.asksPreviousPurchase, "a dúvida continua")
+        assertEquals(1, store.purchaseCount)
+    }
+
+    @Test
+    fun `restaurar sem resultado nao libera, e o toque seguinte pergunta`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
+        assertFalse(vm.paywall.asksPreviousPurchase)
+        vm.buy()
+        assertTrue(vm.paywall.asksPreviousPurchase)
+        assertEquals(1, store.purchaseCount)
+    }
+
+    /** A dúvida como outra abertura do app a deixou no aparelho. */
+    private fun guardWithDoubt(store: FakeStore, clock: () -> Long, doubt: PurchaseDoubt): PurchaseGuard {
+        val memory = object : PurchaseDoubtMemory {
+            var saved: PurchaseDoubt? = doubt
+            override suspend fun load() = saved
+            override suspend fun save(doubt: PurchaseDoubt) { saved = doubt }
+            override suspend fun clear() { saved = null }
+        }
+        return PurchaseGuard(memory, { store.answer() }, clock)
+    }
+
+    private fun FakeStore.answer(): StoreSubscriptionAnswer =
+        subscription?.takeIf { it.isActive }?.let { StoreSubscriptionAnswer.Active(it) } ?: StoreSubscriptionAnswer.Inactive
+
+    @Test
+    fun `tela aberta depois das 72 h mostra os planos e so pergunta no toque`() {
+        val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)))
+        val bought = 1_800_000_000_000L
+        var now = bought + PurchaseGuard.WAIT_LIMIT_MS - 3_600_000L
+        val doubt = PurchaseDoubt(MENSAL.packageId, PurchaseErrorCode.PAYMENT_PENDING, bought)
+        val guard = guardWithDoubt(store, { now }, doubt)
+
+        val waiting = viewModel(store, guard = guard)
+        waiting.onAction(PaywallHostAction.Load)
+        waiting.buy()
+        assertFalse(waiting.paywall.asksPreviousPurchase, "71 h: espera")
+        assertEquals(MENSAL.packageId, waiting.paywall.pendingPurchasePlanId)
+
+        now = bought + PurchaseGuard.WAIT_LIMIT_MS
+        val vm = viewModel(store, guard = guard)
+        vm.onAction(PaywallHostAction.Load)
+        assertNull(vm.paywall.pendingPurchasePlanId, "a vitrine volta")
+        assertNull(vm.paywall.error)
+        assertFalse(vm.paywall.asksPreviousPurchase)
+        assertEquals(0, store.purchaseCount)
+        vm.buy()
+        assertTrue(vm.paywall.asksPreviousPurchase)
+        vm.answer(completed = false)
+        assertEquals(1, store.purchaseCount)
+    }
+
+    @Test
+    fun `assinatura que aparece durante a pergunta fecha a pergunta e nao vende`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        vm.buy()
+        assertTrue(vm.paywall.asksPreviousPurchase)
+        store.chargeAtStore(viaFlow = false)
+        vm.onAction(PaywallHostAction.Load)
+        assertFalse(vm.paywall.asksPreviousPurchase)
+        assertTrue(vm.paywall.isPremium)
+        vm.answer(completed = false)
+        assertEquals(1, store.purchaseCount)
     }
 
     @Test
@@ -1004,7 +1111,7 @@ class PaywallViewModelTest {
             vm.buy()
             vm.buy()
             assertEquals(1, store.purchaseCount, "a loja não respondeu, e o provider diria \"inativa\"")
-            assertEquals(PaywallMessages().purchaseErrors.networkError, vm.paywall.error)
+            assertEquals(PaywallMessages().purchaseErrors.storeUnanswered, vm.paywall.error)
         } finally {
             PurchaseManager.reset()
         }

@@ -30,9 +30,21 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   código ou tipo. Novo: `StoreSubscriptionReader`.
 - **monetization, trava contra a segunda cobrança (`PurchaseGuard`, pública):** a compra em dúvida (produto, motivo e
   momento; nada pessoal) é gravada no aparelho ANTES de a folha abrir e sobrevive a fechar o app. Pagamento em análise ou
-  pago sem acesso: "sem assinatura" não libera nenhum plano até a loja mostrar a assinatura ou passarem 72 h; resposta
-  perdida: a próxima compra confere a loja antes. Qualquer leitura ativa encerra a dúvida, exceto na troca de plano, em que
+  pago sem acesso: "sem assinatura" não libera nenhum plano por 72 h. Resposta perdida, ou 72 h vencidas: a próxima
+  compra confere a loja e pergunta à pessoa. O tempo não apaga a dúvida. Qualquer leitura ativa encerra a dúvida, exceto na troca de plano, em que
   só o produto pedido prova a compra. A folha aberta sobrevive à tela destruída. O `PaywallViewModel` usa a mesma peça.
+  - **Pergunta "Você concluiu o pagamento anterior?"** no toque em comprar, nunca ao carregar. "Não concluí" libera
+    (`PurchaseGuard.confirmUnpaid`, só se a dúvida ainda for a que a pessoa viu e não houver folha aberta) e retoma o plano
+    escolhido com todas as conferências; "Concluí" ou fechar mantém a dúvida e mostra a orientação. Restaurar sem
+    resultado não libera. Já vem no `PaywallHost` e na `FamilyPremiumScreen`.
+    **Atenção, tela própria sobre o `PaywallViewModel`:** desenhe `PreviousPurchaseDialog` com
+    `PaywallState.asksPreviousPurchase` e responda com `PaywallHostAction.AnswerPreviousPurchase` (na `PaywallScreen`,
+    `onAnswerPreviousPurchase`). Sem isso, quem teve uma compra sem resposta e não pagou fica sem poder assinar.
+  - `PurchaseGuardCheck.CONFIRM_PREVIOUS` e `PurchaseGuardState.asksToConfirm`, para o paywall próprio. `begin`/`purchase`
+    recusam qualquer dúvida visível.
+  - Loja sem resposta: o aviso (`PurchaseErrorTexts.storeUnanswered`, 4 idiomas) diz o que fazer a quem pagou e a quem
+    não concluiu, no lugar de "Sem conexão".
+  - Registro da dúvida ilegível vale como pagamento em análise a partir de agora, gravado na hora.
   - A orientação não some ao dispensar o cartão, comprar ou restaurar; o texto de pagamento em análise diz para não pagar
     de novo, nos 4 idiomas.
   - Provider embrulhado pelo app (`by loja`) não engana mais a trava: vale a leitura do repositório corrente.

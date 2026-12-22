@@ -19,6 +19,7 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_ineligible
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_cancelled
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_unknown
 import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_paid_without_access
+import br.com.codecacto.kmplib.generated.resources.kmplib_purchase_store_unanswered
 
 /**
  * Falha do fluxo de compra com **motivo tipado**, para os pontos em que a lib devolve `Result`
@@ -153,6 +154,11 @@ data class PurchaseErrorTexts(
     val paidWithoutAccess: String =
         "Pagamento em processamento. Não compre de novo: em alguns minutos, use \"Restaurar compras\" " +
             "para liberar o acesso.",
+    /** A loja não respondeu sobre uma compra em dúvida ([PurchaseGuardCheck.NO_ANSWER]): diz a saída aos dois casos. */
+    val storeUnanswered: String =
+        "A loja não respondeu sobre a sua compra. Se você concluiu o pagamento, não compre de novo: use " +
+            "\"Restaurar compras\" em alguns minutos. Se não concluiu, verifique a conexão e toque de novo " +
+            "no plano.",
 )
 
 /**
@@ -200,6 +206,7 @@ suspend fun loadPurchaseErrorTexts(): PurchaseErrorTexts =
             userCancelled = kmpGetString(Res.string.kmplib_purchase_cancelled),
             unknown = kmpGetString(Res.string.kmplib_purchase_unknown),
             paidWithoutAccess = kmpGetString(Res.string.kmplib_purchase_paid_without_access),
+            storeUnanswered = kmpGetString(Res.string.kmplib_purchase_store_unanswered),
         )
     } catch (e: CancellationException) {
         throw e
@@ -224,4 +231,5 @@ fun rememberPurchaseErrorTexts(): PurchaseErrorTexts = PurchaseErrorTexts(
     userCancelled = kmpStringResource(Res.string.kmplib_purchase_cancelled),
     unknown = kmpStringResource(Res.string.kmplib_purchase_unknown),
     paidWithoutAccess = kmpStringResource(Res.string.kmplib_purchase_paid_without_access),
+    storeUnanswered = kmpStringResource(Res.string.kmplib_purchase_store_unanswered),
 )

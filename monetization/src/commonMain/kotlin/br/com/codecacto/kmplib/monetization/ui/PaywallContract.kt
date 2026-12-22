@@ -42,6 +42,10 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_tier_change_no
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_price_per_semester
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_price_per_year
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_start_trial
+import br.com.codecacto.kmplib.generated.resources.kmplib_previous_purchase_title
+import br.com.codecacto.kmplib.generated.resources.kmplib_previous_purchase_message
+import br.com.codecacto.kmplib.generated.resources.kmplib_previous_purchase_not_paid
+import br.com.codecacto.kmplib.generated.resources.kmplib_previous_purchase_paid
 import br.com.codecacto.kmplib.generated.resources.kmplib_paywall_trial_terms
 import br.com.codecacto.kmplib.monetization.entitlement.UsageSnapshot
 import br.com.codecacto.kmplib.monetization.purchase.FreeTrialPeriod
@@ -154,6 +158,12 @@ data class PaywallState(
      * gerenciar nem plano a trocar ([canChangePlan] fica `false`).
      */
     val grantedByCentral: Boolean = false,
+    /**
+     * Mostre a pergunta "Você concluiu o pagamento anterior?" (2.403.0). Só liga no toque em comprar, nunca ao
+     * carregar. O [PaywallHost] já a desenha; tela própria usa [PreviousPurchaseDialog] e responde com
+     * `PaywallHostAction.AnswerPreviousPurchase`. **Sem ela, quem não pagou fica sem poder comprar.**
+     */
+    val asksPreviousPurchase: Boolean = false,
 )
 
 /** Acoes do paywall disparadas pela UI stateless para o ViewModel do app. */
@@ -255,6 +265,12 @@ data class PaywallTexts(
         "Descer de nível ou trocar o período vale na próxima renovação.",
     /** Botão ao lado de [emptyPlans]: a loja não respondeu, ou não trouxe planos (2.403.0). */
     val retryPlans: String = "Tentar de novo",
+    // Pergunta sobre a compra anterior em dúvida (2.403.0).
+    val previousPurchaseTitle: String = "Você concluiu o pagamento anterior?",
+    val previousPurchaseMessage: String =
+        "A loja ainda não mostra a sua última compra. Se você concluiu o pagamento, não compre de novo.",
+    val previousPurchaseNotPaid: String = "Não concluí o pagamento",
+    val previousPurchasePaid: String = "Concluí o pagamento",
 ) {
     /**
      * Texto do botao de compra de [plan]: "Começar 7 dias grátis" quando a loja confirmou o trial,
@@ -338,4 +354,8 @@ fun rememberPaywallTexts(): PaywallTexts = PaywallTexts(
     currentPlanLabel = kmpStringResource(Res.string.kmplib_paywall_current_plan),
     tierChangeNotice = kmpStringResource(Res.string.kmplib_paywall_tier_change_notice),
     retryPlans = kmpStringResource(Res.string.kmplib_try_again_short),
+    previousPurchaseTitle = kmpStringResource(Res.string.kmplib_previous_purchase_title),
+    previousPurchaseMessage = kmpStringResource(Res.string.kmplib_previous_purchase_message),
+    previousPurchaseNotPaid = kmpStringResource(Res.string.kmplib_previous_purchase_not_paid),
+    previousPurchasePaid = kmpStringResource(Res.string.kmplib_previous_purchase_paid),
 )

@@ -36,6 +36,7 @@ class MonetizationPtResourceParityTest {
         assertEquals(d.userCancelled, pt["kmplib_purchase_cancelled"])
         assertEquals(d.unknown, pt["kmplib_purchase_unknown"])
         assertEquals(d.paidWithoutAccess, pt["kmplib_purchase_paid_without_access"])
+        assertEquals(d.storeUnanswered, pt["kmplib_purchase_store_unanswered"])
     }
 
     @Test
@@ -50,6 +51,10 @@ class MonetizationPtResourceParityTest {
         assertEquals(d.needHelpDescription, pt["kmplib_paywall_help_description"])
         assertEquals(d.privacyPolicy, pt["kmplib_privacy_policy"])
         assertEquals(d.termsOfUse, pt["kmplib_terms_of_use"])
+        assertEquals(d.previousPurchaseTitle, pt["kmplib_previous_purchase_title"])
+        assertEquals(d.previousPurchaseMessage, pt["kmplib_previous_purchase_message"])
+        assertEquals(d.previousPurchaseNotPaid, pt["kmplib_previous_purchase_not_paid"])
+        assertEquals(d.previousPurchasePaid, pt["kmplib_previous_purchase_paid"])
     }
 
     @Test

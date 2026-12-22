@@ -45,6 +45,7 @@ import br.com.codecacto.kmplib.familia.components.FamilyButton
 import br.com.codecacto.kmplib.familia.components.FamilyButtonVariant
 import br.com.codecacto.kmplib.familia.components.FamilyCard
 import br.com.codecacto.kmplib.familia.components.FamilyCardStyle
+import br.com.codecacto.kmplib.familia.components.FamilyDialog
 import br.com.codecacto.kmplib.familia.components.FamilyEyebrow
 import br.com.codecacto.kmplib.familia.components.FamilyProgressDialog
 import br.com.codecacto.kmplib.familia.components.FamilyRadio
@@ -65,6 +66,7 @@ import br.com.codecacto.kmplib.ui.screens.paywall.PaywallHostAction
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallHostEffect
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallPlan
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallState
+import br.com.codecacto.kmplib.ui.screens.paywall.PaywallTestTags
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallTexts
 import br.com.codecacto.kmplib.ui.screens.paywall.rememberPaywallTexts
 import br.com.codecacto.kmplib.ui.screens.paywall.PaywallViewModel
@@ -160,7 +162,25 @@ fun FamilyPremiumScreen(
             else PremiumOffer(state, appName, benefits, note, viewModel)
         }
     }
+    if (state.asksPreviousPurchase) PreviousPurchaseQuestion { viewModel.dispatch(PaywallHostAction.AnswerPreviousPurchase(it)) }
     if (state.isPurchasing && state.purchasingPlanId != null) FamilyProgressDialog(familiaString(Res.string.familia_opening_store), testTag = "premium-abrindo-loja")
+}
+
+/** A pergunta da trava contra a segunda cobrança, no desenho da família. Fechar vale como "concluí". */
+@Composable
+private fun PreviousPurchaseQuestion(onAnswer: (completed: Boolean) -> Unit) {
+    val texts = rememberPaywallTexts()
+    FamilyDialog(
+        onDismiss = { onAnswer(true) },
+        testTag = PaywallTestTags.PERGUNTA_PAGAMENTO,
+        footer = {
+            FamilyButton(texts.previousPurchasePaid, { onAnswer(true) }, testTag = PaywallTestTags.BOTAO_JA_PAGUEI)
+            FamilyButton(texts.previousPurchaseNotPaid, { onAnswer(false) }, variant = FamilyButtonVariant.OUTLINE, testTag = PaywallTestTags.BOTAO_NAO_PAGUEI)
+        },
+    ) {
+        Text(texts.previousPurchaseTitle, style = FamilyTheme.type.h2, color = FamilyTheme.colors.fg)
+        Text(texts.previousPurchaseMessage, style = FamilyTheme.type.body, color = FamilyTheme.colors.mu)
+    }
 }
 
 @Composable

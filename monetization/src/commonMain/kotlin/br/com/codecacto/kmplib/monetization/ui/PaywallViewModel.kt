@@ -78,7 +78,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   não a oferta de novo. Recusa explícita (cartão, permissão, outra conta) mostra o erro direto.
  * - **Compra em dúvida não vira segunda cobrança** (2.403.0): a regra inteira é a do [PurchaseGuard], a mesma
  *   peça que o paywall próprio usa. A orientação deriva da dúvida gravada: volta ao reabrir a tela e não some
- *   ao dispensar o cartão, comprar ou restaurar.
+ *   ao dispensar o cartão, comprar ou restaurar. Sem espera a cumprir, o toque em comprar pergunta "Você
+ *   concluiu o pagamento anterior?" ([PaywallState.asksPreviousPurchase]); só o "não" vende.
  * - **Nada fica travado**: toda leitura que segura os botões tem prazo, e qualquer saída (exceção
  *   inclusive) destrava. Só a folha de compra não tem prazo — a pessoa pode estar pagando.
  * - **Um toque = uma compra**: `isPurchasing` é ligado de forma síncrona antes do `launch`; o segundo
@@ -169,6 +170,10 @@ class PaywallViewModel(
     private var purchaseFromOtherScreen: Boolean = false
     private var consultJob: Job? = null
 
+    /** A pergunta na tela: o plano que a pessoa quis comprar e a dúvida que ela está vendo. */
+    private data class Question(val packageId: String, val doubt: PurchaseDoubt)
+    private var question: Question? = null
+
     private suspend fun messages(): PaywallMessages =
         cachedMessages ?: loadMessages().also { cachedMessages = it }
 
@@ -179,6 +184,7 @@ class PaywallViewModel(
             is PaywallHostAction.ShowUsage -> setState { copy(paywall = paywall.copy(usage = action.usage)) }
             is PaywallHostAction.Paywall -> handlePaywall(action.action)
             is PaywallHostAction.SelectTier -> selectTier(action.tierId)
+            is PaywallHostAction.AnswerPreviousPurchase -> answerPreviousPurchase(action.completed)
         }
     }
 
@@ -332,9 +338,10 @@ class PaywallViewModel(
 
     // ---------------------------------------------------------------- compra em dúvida (2.403.0)
 
-    private fun doubt(premium: Boolean): PurchaseDoubt? = guard.state.value.doubt?.takeIf {
-        // Com acesso já liberado, só a troca de plano ainda tem o que esperar.
-        it.asksToWait && (!premium || it.previousStoreProductId != null)
+    private fun doubt(premium: Boolean): PurchaseDoubt? = guard.state.value.let { s ->
+        // Com acesso já liberado, só a troca de plano ainda tem o que esperar. Vencidas as 72 h, a vitrine
+        // volta: é o toque no plano que leva à pergunta.
+        s.doubt?.takeIf { s.guidance != null && (!premium || it.previousStoreProductId != null) }
     }
 
     /** O plano que a tela mostra como "em espera". */
@@ -356,6 +363,8 @@ class PaywallViewModel(
                 current.state.collect { s ->
                     val confirmed = hadDoubt && s.doubt == null && s.isConfirmed
                     hadDoubt = s.doubt != null
+                    // A dúvida acabou por outro caminho: não há mais o que perguntar.
+                    if (s.doubt == null) closeQuestion()
                     followOtherScreen(s)
                     if (confirmed && !currentState.paywall.isPurchasing && !currentState.paywall.isPremium) {
                         // A loja respondeu tarde: a tela aberta vira "assinatura ativa" sozinha.
@@ -834,6 +843,7 @@ class PaywallViewModel(
         if (currentState.paywall.isPurchasing) return
         // O card do plano ativo não compra (o botão já vem desligado; isto cobre a tela própria do app).
         if (currentState.paywall.plans.any { it.id == packageId && it.isCurrent }) return
+        closeQuestion()
         val reconcile = !hadAccessBeforePurchase
         val activeBefore = activeProductBeforePurchase()
         setState {
@@ -849,7 +859,7 @@ class PaywallViewModel(
         }
         launchAtStore { turn ->
             if (!identityAllowsPurchase()) return@launchAtStore
-            if (guard.state.value.doubt != null && !mayBuyAgain()) return@launchAtStore
+            if (guard.state.value.doubt != null && !mayBuyAgain(packageId)) return@launchAtStore
             val kind = tierPurchaseFor(packageId)
             if (kind == TierPurchase.OtherStore) {
                 val m = messages()
@@ -878,7 +888,9 @@ class PaywallViewModel(
             // A consulta feita com a folha aberta já liberou o acesso.
             if (storeTurn != turn) return@launchAtStore
             if (result == null) {
-                showWaiting()
+                // Uma dúvida entrou depois da conferência.
+                val s = guard.state.value
+                if (s.asksToConfirm) askPreviousPurchase(packageId, s.doubt) else showWaiting()
                 return@launchAtStore
             }
             finish(
@@ -892,18 +904,58 @@ class PaywallViewModel(
     }
 
     /** A compra anterior ficou em dúvida: confere a loja antes de abrir outra ([PurchaseGuard.check]). */
-    private suspend fun mayBuyAgain(): Boolean {
+    private suspend fun mayBuyAgain(packageId: String): Boolean {
         when (guard.check(::readStore)) {
             PurchaseGuardCheck.ALLOWED -> return true
             PurchaseGuardCheck.ALREADY_ACTIVE -> finish(PurchaseOutcome.Ativado, PaymentAlertKind.CompraFalhou)
             PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> showWaiting()
-            PurchaseGuardCheck.NO_ANSWER -> showWaiting(orElse = PurchaseErrorCode.NETWORK_ERROR)
+            PurchaseGuardCheck.NO_ANSWER -> showWaiting { it.purchaseErrors.storeUnanswered }
+            PurchaseGuardCheck.CONFIRM_PREVIOUS -> askPreviousPurchase(packageId, guard.state.value.doubt)
         }
         return false
     }
 
+    /** Solta os botões e pergunta. Nada é vendido até a pessoa dizer que não pagou. */
+    private fun askPreviousPurchase(packageId: String, doubt: PurchaseDoubt?) {
+        question = doubt?.let { Question(packageId, it) }
+        setState {
+            copy(
+                paywall = paywall.copy(
+                    isPurchasing = false,
+                    purchasingPlanId = null,
+                    pendingPurchasePlanId = waitingPlanId(),
+                    error = null,
+                    asksPreviousPurchase = question != null,
+                ),
+            )
+        }
+    }
+
+    private fun closeQuestion() {
+        question = null
+        if (currentState.paywall.asksPreviousPurchase) {
+            setState { copy(paywall = paywall.copy(asksPreviousPurchase = false)) }
+        }
+    }
+
+    private fun answerPreviousPurchase(completed: Boolean) {
+        val asked = question ?: return
+        closeQuestion()
+        viewModelScope.launch {
+            if (completed) {
+                val m = messages()
+                val text = guidance(m) ?: PurchaseErrorCode.PAID_WITHOUT_ACCESS.userMessage(m.purchaseErrors)
+                if (!currentState.paywall.isPremium) showError(text)
+                return@launch
+            }
+            // Recusada porque a dúvida mudou: a compra refaz a conferência e, se for o caso, pergunta de novo.
+            // Recusada porque ela acabou (a loja confirmou agora): não há o que vender.
+            if (guard.confirmUnpaid(asked.doubt) || guard.state.value.doubt != null) purchase(asked.packageId)
+        }
+    }
+
     /** Não abriu a folha: solta os botões e mostra a orientação da compra em espera. */
-    private suspend fun showWaiting(orElse: PurchaseErrorCode? = null) {
+    private suspend fun showWaiting(orElse: ((PaywallMessages) -> String)? = null) {
         val m = messages()
         setState {
             copy(
@@ -911,7 +963,7 @@ class PaywallViewModel(
                     isPurchasing = false,
                     purchasingPlanId = null,
                     pendingPurchasePlanId = waitingPlanId(),
-                    error = guidance(m) ?: orElse?.userMessage(m.purchaseErrors),
+                    error = guidance(m) ?: orElse?.invoke(m),
                 ),
             )
         }
@@ -1040,11 +1092,15 @@ class PaywallViewModel(
                 // Sem rede, a mensagem da rede é a certa; a próxima compra confere a loja do mesmo jeito.
                 val unanswered = check == StoreSubscriptionAnswer.NoAnswer && outcome.code != PurchaseErrorCode.NETWORK_ERROR
                 // Só a mensagem: na trava fica o código que a loja deu.
-                val shown = if (unanswered && isPurchase) PurchaseErrorCode.PAID_WITHOUT_ACCESS else outcome.code
+                val shown = if (unanswered && isPurchase) {
+                    m.purchaseErrors.storeUnanswered
+                } else {
+                    outcome.code.userMessage(m.purchaseErrors)
+                }
                 setState {
                     copy(
                         paywall = paywall.copy(
-                            error = guidance(m) ?: shown.userMessage(m.purchaseErrors),
+                            error = guidance(m) ?: shown,
                             pendingPurchasePlanId = waitingPlanId(),
                         ),
                     )

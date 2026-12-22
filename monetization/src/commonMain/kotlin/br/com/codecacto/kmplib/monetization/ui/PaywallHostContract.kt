@@ -54,6 +54,14 @@ sealed interface PaywallHostAction : UiAction {
      * releitura do `ON_RESUME` não a devolve ao degrau inicial. Degrau fora da vitrine é ignorado.
      */
     data class SelectTier(val tierId: String) : PaywallHostAction
+
+    /**
+     * Resposta à pergunta de [PaywallState.asksPreviousPurchase] (2.403.0).
+     *
+     * @property completed `false` = "Não concluí o pagamento": libera e retoma o plano escolhido, com todas as
+     *   conferências de novo. `true` = "Concluí", ou fechou a pergunta: nada é vendido e a orientação aparece.
+     */
+    data class AnswerPreviousPurchase(val completed: Boolean) : PaywallHostAction
 }
 
 /** Efeitos do [PaywallViewModel] — o [PaywallHost] já executa todos. */
