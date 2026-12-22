@@ -193,7 +193,19 @@ internal class FileNotificationScheduleStore(
 
     override val wasUnreadable: Boolean get() = lock.withLock { preferences.unreadable }
 
+    /**
+     * O app já refez o que tinha de refazer: os de [onlyInSystem] deixam de ser pendência, inclusive o único que já
+     * venceu, que ninguém vai regravar nem cancelar. A versão antiga deles sai do arquivo; não dando para gravar,
+     * fica como cancelada até dar. No sistema nada é tocado.
+     */
     override fun acknowledgeUnreadable() = lock.withLock<Unit> {
+        read() // a leitura é que descobre os que se perderam
+        val forgotten = onlyInSystem
+        if (forgotten.isNotEmpty()) {
+            preferences.pendingCancelled += forgotten
+            preferences.pendingChanged -= forgotten
+            read() // grava sem eles
+        }
         preferences.unreadable = false
         preferences.lost = emptySet()
     }

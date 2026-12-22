@@ -450,6 +450,68 @@ class FileNotificationScheduleStoreTest {
         assertEquals(setOf(1), store().ids())
     }
 
+    /** Alterado com o disco cheio e o app fechado depois: só o sistema tem a versão nova; o arquivo tem a antiga. */
+    private fun deixarSoNoSistema(id: Int) {
+        listOf(id, 9).forEach { agendar(item(it)) }
+        file.full = true
+        assertFalse(agendar(item(id, at = 500L)))
+        reabrirApp()
+    }
+
+    @Test
+    fun `reconhecer com arquivo existente encerra o aviso do lembrete unico ja vencido`() {
+        deixarSoNoSistema(1)
+        file.full = false
+        assertTrue(store().hasUnsaved)
+        // O disparo único já passou: ninguém vai regravar nem cancelar este id.
+        store().reconcile(2_000L)
+        assertTrue(store().hasUnsaved)
+        store().acknowledgeUnreadable()
+        assertFalse(store().hasUnsaved, "o aviso nunca sairia")
+        assertTrue(store().onlyInSystem.isEmpty())
+        assertFalse(store().keepsRegisteredCategories)
+        assertEquals(setOf(9), store().armedIds())
+        reabrirApp()
+        assertFalse(store().hasUnsaved)
+        assertEquals(setOf(9), store().ids())
+        assertFalse("Remédio 1" in file.text.orEmpty())
+        assertTrue(agendar(item(1)), "o id volta a servir")
+        assertEquals(setOf(1, 9), store().ids())
+    }
+
+    @Test
+    fun `reconhecer com o disco cheio ou trancado nao traz a versao antiga de volta`() {
+        for (trancado in listOf(false, true)) {
+            store().clear()
+            file.full = false
+            deixarSoNoSistema(1)
+            file.locked = trancado
+            store().acknowledgeUnreadable()
+            assertFalse(store().hasUnsaved, "trancado=$trancado")
+            reabrirApp()
+            file.locked = false
+            assertEquals(setOf(9), store().ids(), "trancado=$trancado")
+            file.full = false
+            assertEquals(setOf(9), store().ids())
+            reabrirApp()
+            assertEquals(setOf(9), store().ids())
+            assertFalse("Remédio 1" in file.text.orEmpty())
+        }
+    }
+
+    @Test
+    fun `reconhecer nao mexe no que este processo ainda vai gravar`() {
+        agendar(item(9))
+        file.full = true
+        assertFalse(agendar(item(2)))
+        store().acknowledgeUnreadable()
+        assertTrue(store().hasUnsaved, "continua por gravar")
+        assertEquals(setOf(2, 9), store().ids())
+        file.full = false
+        assertEquals(setOf(2, 9), store().ids())
+        assertFalse(store().hasUnsaved)
+    }
+
     @Test
     fun `backup restaurado com a primeira gravacao falhando guarda so o que e deste processo`() {
         prefs.restaurar(FakePreferences(pendingCancelled = setOf(1), pendingChanged = setOf(3), generation = 7))

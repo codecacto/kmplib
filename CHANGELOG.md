@@ -85,6 +85,7 @@ Aditivo: parâmetro novo tem padrão e entra no fim.
   `SensitiveCodeException`. Se sair da sessão falhar depois de a conta ser excluída, a limpeza do aparelho roda mesmo
   assim (antes a exceção escapava e os dados ficavam). Fechar a tela, ou ela sumir porque a sessão caiu, também não
   interrompe mais: aceita a exclusão pelo servidor, sair e limpar o aparelho vão até o fim, com carência ou sem.
+  Provedor de login que não responde tem 30 s: passou, o resultado é `DataWipedAccountPending` e o aparelho é limpo.
   No **503** a tela mostra o motivo só de código conhecido (`EMAIL_SEND_FAILED`) ou traduzido
   pelo app, nunca a frase crua do servidor; o resto dos 5xx continua genérico. 503 não garante que nada mudou: o código de
   e-mail pedido antes deixa de valer. `AccountDeletionGateError.serverCode` e `AccountPendingDeletionTexts.codeMessage` para o app
@@ -98,7 +99,8 @@ Aditivo: parâmetro novo tem padrão e entra no fim.
     a mudança fica pendente até gravar, e no `NSUserDefaults` só vão os ids.
   - Enquanto houver lembrete que não pôde ser gravado, `scheduleRegistryState()` responde `NOT_SAVED` (novo valor do enum),
     também depois de reabrir o app, e os botões dele ficam. O app agenda de novo com os mesmos ids; o estado sai quando
-    grava, cancela ou `acknowledgeUnreadableRegistry()`. **Atenção:** `when` exaustivo sobre `ScheduleRegistryState` precisa
+    grava, cancela ou `acknowledgeUnreadableRegistry()`, que encerra também o de lembrete único já vencido e tira do arquivo
+    a versão antiga dele, sem mexer no que está no sistema. **Atenção:** `when` exaustivo sobre `ScheduleRegistryState` precisa
     dos ramos `LOCKED` e `NOT_SAVED`.
   - **Atenção:** `AppPreferences.clear()` não apaga mais os lembretes no iOS. "Apagar meus dados" tem de chamar
     `cancelAllNotifications()`.

@@ -10,8 +10,14 @@ import br.com.codecacto.kmplib.platform.clearKmpLibTemporaryFiles
 import br.com.codecacto.kmplib.sync.rest.DomainApiClient
 import br.com.codecacto.kmplib.sync.rest.DomainResult
 import br.com.codecacto.kmplib.ui.components.clearPrivatePhotoMemoryCache
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 
@@ -285,11 +291,7 @@ class AccountDeletionService(
             }
             AccountDeletionResult.Completed
         } else {
-            val falha = try {
-                auth.deleteAccount().exceptionOrNull()
-            } catch (e: Throwable) {
-                e
-            }
+            val falha = excluirLogin()
             when {
                 falha == null -> AccountDeletionResult.Completed
                 falha is AuthException.RequiresRecentLogin -> {
@@ -306,6 +308,25 @@ class AccountDeletionService(
         // 3. O aparelho — ainda com o motor segurado, e com a conta capturada antes do passo 1.
         purgeLocalData(contaLocal)
         return Result.success(resultado)
+    }
+
+    /**
+     * Exclui a conta no provedor de login, com prazo de [PRAZO_DO_LOGIN_MS]: aqui já se está fora de cancelamento, e
+     * sem prazo um provedor mudo prenderia a tela com o aparelho por limpar. Vencido, a chamada é cancelada, mas não
+     * se espera por ela: há SDK que ignora o cancelamento. `null` = excluída.
+     */
+    private suspend fun excluirLogin(): Throwable? {
+        val pedido = CoroutineScope(currentCoroutineContext().minusKey(Job) + SupervisorJob()).async {
+            try {
+                auth.deleteAccount().exceptionOrNull()
+            } catch (e: Throwable) {
+                e
+            }
+        }
+        val respondeu = withTimeoutOrNull(PRAZO_DO_LOGIN_MS) { pedido.join(); true }
+        if (respondeu != null) return pedido.await()
+        pedido.cancel()
+        return IllegalStateException("provedor de login sem resposta")
     }
 
     /** Passo 3: nunca lança e nunca muda o resultado — a exclusão no servidor já aconteceu. */
@@ -365,6 +386,9 @@ class AccountDeletionService(
 
     companion object {
         private const val TAG = "AccountDeletion"
+
+        /** Quanto o provedor de login tem para excluir a conta, com os dados já apagados no servidor. */
+        private const val PRAZO_DO_LOGIN_MS = 30_000L
         const val DEFAULT_DATA_PATH = "/v1/me/data"
         const val DEFAULT_EXPORT_PATH = "/v1/me/export"
         const val DEFAULT_CONFIRMATION_FIELD = "confirmacao"

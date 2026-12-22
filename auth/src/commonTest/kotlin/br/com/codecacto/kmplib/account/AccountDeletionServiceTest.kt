@@ -19,6 +19,9 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -328,6 +331,54 @@ class AccountDeletionServiceTest {
         )
 
         assertEquals(AccountDeletionResult.DataWipedAccountPending, service.deleteAccountAndData().getOrNull())
+        assertTrue("purge:conta-a" in eventos, "$eventos")
+    }
+
+    @Test
+    fun `excluir a conta que nunca responde - em 30 s fica pendente e o aparelho e limpo`() = runTest {
+        val eventos = mutableListOf<String>()
+        val chegouAoProvedor = CompletableDeferred<Unit>()
+        val fimDoTeste = CompletableDeferred<Result<Unit>>()
+        val service = AccountDeletionService(
+            api = api { _, _ -> HttpStatusCode.NoContent to "" },
+            auth = object : IAuthRepository by FakeAuth(user) {
+                override suspend fun deleteAccount(password: String?): Result<Unit> {
+                    chegouAoProvedor.complete(Unit)
+                    return fimDoTeste.await()
+                }
+            },
+            localData = Purger(eventos),
+        )
+
+        val pedido = async { service.deleteAccountAndData() }
+        chegouAoProvedor.await() // a rede do teste responde em tempo real: o prazo só conta daqui
+        testScheduler.advanceTimeBy(29_000)
+        val dentroDoPrazo = pedido.isCompleted
+        testScheduler.advanceTimeBy(5_000)
+        testScheduler.runCurrent()
+        val depoisDoPrazo = pedido.isCompleted
+        fimDoTeste.complete(Result.success(Unit)) // sem isto, reprovar aqui travaria a suíte
+        assertFalse(dentroDoPrazo, "ainda dentro do prazo")
+        assertTrue(depoisDoPrazo, "presa no provedor de login")
+        assertEquals(AccountDeletionResult.DataWipedAccountPending, pedido.await().getOrNull())
+        assertTrue("purge:conta-a" in eventos, "$eventos")
+    }
+
+    @Test
+    fun `provedor de login que ignora o cancelamento tambem nao prende a limpeza`() = runTest {
+        val eventos = mutableListOf<String>()
+        val service = AccountDeletionService(
+            api = api { _, _ -> HttpStatusCode.NoContent to "" },
+            auth = object : IAuthRepository by FakeAuth(user) {
+                override suspend fun deleteAccount(password: String?): Result<Unit> =
+                    withContext(NonCancellable) { delay(3_600_000); Result.success(Unit) }
+            },
+            localData = Purger(eventos),
+        )
+
+        val antes = testScheduler.currentTime
+        assertEquals(AccountDeletionResult.DataWipedAccountPending, service.deleteAccountAndData().getOrNull())
+        assertEquals(30_000L, testScheduler.currentTime - antes)
         assertTrue("purge:conta-a" in eventos, "$eventos")
     }
 
