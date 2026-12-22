@@ -8,6 +8,11 @@
 ## 2.404.0 — fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
 
 > O `VERSION_NAME` sobe na publicação. Falta a conferência de segurança (auth, exclusão de conta, dono da fila).
+>
+> **Provado** (no servidor, 22/12): 3.620 testes de unidade em core, auth, firebase, platform, sync, ui, familia e ads, 0
+> falhas e 15 pulados (de tela, já pulados antes); os 11 módulos tocados e o umbrella compilam em Android e `iosArm64`, e
+> os testes dos 11 compilam para iPhone. **Não provado:** aparelho, link do framework e troca de conta num app de verdade
+> (`docs/mutirao-kit-pendente.md`).
 
 Aditivo: parâmetro novo tem padrão e entra no fim.
 
