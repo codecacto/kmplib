@@ -12,6 +12,7 @@
 > e 15 pulados; o teste de troca de conta passou 5 vezes seguidas. Revisão de segurança aprovada.
 > **Não provado** (só no Mac): `linkDebugFrameworkIos*`, aparelho, compra na sandbox e compra promovida da App Store. A
 > lista está em `docs/mutirao-kit-pendente.md`.
+> **Fora dessa rodada:** o alvo desktop (`jvm`) e os testes de auth, help, desktop-update e video-download.
 
 Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
 
