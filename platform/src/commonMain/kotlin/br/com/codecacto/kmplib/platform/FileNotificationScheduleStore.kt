@@ -37,8 +37,8 @@ internal interface ScheduleRegistryPreferences {
     /** Alterados que o arquivo não tem, ou tem na versão antiga. */
     var pendingChanged: Set<Int>
 
-    /** Tudo o que o arquivo tem foi cancelado, e ele não pôde ser apagado. */
-    var pendingDiscard: Boolean
+    /** Sobe a cada "cancelar tudo". Arquivo com número menor já foi descartado, mesmo que não dê para apagá-lo. */
+    var generation: Int
 }
 
 /** As pendências deste processo, com o conteúdo que não vai para o `NSUserDefaults`. Uma só por registro. */
@@ -73,6 +73,15 @@ internal interface ScheduleRegistryLock {
  * primeira gravação que der certo. O conteúdo novo fica só na memória; em disco vão os ids. Se o app fechar
  * antes, o cancelado continua cancelado, e o alterado sai da lista ([onlyInSystem]): quem tem a versão certa é
  * o sistema, e a antiga, do arquivo, não volta.
+ *
+ * ### Cancelar tudo quando o arquivo não pode ser apagado
+ * O arquivo leva na 1ª linha a geração em que foi gravado, e [clear] sobe a geração em vez de ligar uma marca. O
+ * antigo fica vencido na hora, e o novo já nasce válido: não há passo entre gravar e desligar em que fechar o app
+ * perca o novo ou traga o antigo de volta.
+ *
+ * ### Aparelho restaurado de cópia
+ * As marcas voltam na cópia, o arquivo não. Sem arquivo, só valem as pendências deste processo: id velho não
+ * cancela, não esconde e não ocupa a vaga de um lembrete novo.
  */
 internal class FileNotificationScheduleStore(
     private val file: ScheduleRegistryFile,
@@ -138,7 +147,7 @@ internal class FileNotificationScheduleStore(
     override fun clear() = lock.withLock<Unit> {
         // O conteúdo antigo primeiro: é o que está na cópia de segurança.
         preferences.legacyItems = null
-        preferences.pendingDiscard = true
+        preferences.generation += 1
         memory.changed.clear()
         memory.cancelled.clear()
         preferences.pendingChanged = emptySet()
@@ -149,6 +158,16 @@ internal class FileNotificationScheduleStore(
 
     /** O arquivo existe e não abre agora: [all] só tem o que este processo mudou. Não mexa no sistema. */
     val isLocked: Boolean get() = lock.withLock { read() == null }
+
+    /** Os conjuntos de botões em uso, um por categoria do iOS, com os de [extra]. */
+    fun actionSets(extra: List<NotificationAction> = emptyList()): List<List<NotificationAction>> =
+        (all().map { it.actions } + listOf(extra)).filter { it.isNotEmpty() }.distinct()
+
+    /**
+     * As categorias já no sistema ficam, e as de [actionSets] se somam a elas: com o arquivo trancado, ou com
+     * lembrete que só o sistema conhece, [actionSets] não sabe de todos os botões.
+     */
+    val keepsRegisteredCategories: Boolean get() = lock.withLock { isLocked || onlyInSystem.isNotEmpty() }
 
     /** Lembretes que só o sistema conhece: foram alterados sem gravar, e o app fechou depois. */
     val onlyInSystem: Set<Int>
@@ -184,8 +203,17 @@ internal class FileNotificationScheduleStore(
     private fun deferred(items: Map<Int, ScheduledNotification>, nowMillis: Long): List<Int> =
         window(items, nowMillis).deferred.map { it.id }.filterNot { it in memory.changed }
 
+    /** [id] cabe entre os pendentes que o iOS aceita? */
+    fun fitsInWindow(id: Int, nowMillis: Long): Boolean =
+        lock.withLock { window(known(), nowMillis).register.any { it.id == id } }
+
+    /** Os que só o sistema conhece também ocupam vaga no teto dele. */
     private fun window(items: Map<Int, ScheduledNotification>, nowMillis: Long): NotificationWindow =
-        NotificationRescheduling.selectWindow(items.values.toList(), nowMillis)
+        NotificationRescheduling.selectWindow(
+            items.values.toList(),
+            nowMillis,
+            limit = NotificationRescheduling.IOS_PENDING_LIMIT - onlyInSystem.size,
+        )
 
     private fun known(): Map<Int, ScheduledNotification> = read() ?: memory.changed
 
@@ -203,16 +231,22 @@ internal class FileNotificationScheduleStore(
     }
 
     private fun readStored(): Map<Int, ScheduledNotification>? {
-        if (preferences.pendingDiscard) {
-            discardFile()
-            return emptyMap()
-        }
         val raw = when (val content = file.read()) {
             ScheduleFileContent.Locked -> return null
-            ScheduleFileContent.Missing -> migrate() ?: return emptyMap()
+            ScheduleFileContent.Missing -> migrate() ?: run {
+                forgetRestoredMarks()
+                return emptyMap()
+            }
             is ScheduleFileContent.Text -> {
                 if (preferences.legacyItems != null) preferences.legacyItems = null
-                content.value
+                val generation = generationOf(content.value)
+                if (generation < preferences.generation) {
+                    discardFile()
+                    return emptyMap()
+                }
+                // O app limpou o NSUserDefaults: a geração volta do arquivo, senão o próximo clear não o venceria.
+                if (generation > preferences.generation) preferences.generation = generation
+                content.value.substringAfter(HEADER_END)
             }
         }
         decodeScheduleRegistry(raw)?.let { return it }
@@ -220,13 +254,22 @@ internal class FileNotificationScheduleStore(
         // A marca ANTES da remoção: fechar o app no meio deixa o registro para reler, nunca some calado.
         preferences.unreadable = true
         preferences.legacyItems = null
+        preferences.generation += 1
         discardFile()
         return emptyMap()
     }
 
+    /** Sem arquivo, só vale a pendência que este processo criou; o resto veio de uma cópia restaurada. */
+    private fun forgetRestoredMarks() {
+        val changed = preferences.pendingChanged
+        if (!memory.changed.keys.containsAll(changed)) preferences.pendingChanged = changed intersect memory.changed.keys
+        val cancelled = preferences.pendingCancelled
+        if (!memory.cancelled.containsAll(cancelled)) preferences.pendingCancelled = cancelled intersect memory.cancelled
+    }
+
     private fun migrate(): String? {
         val legacy = preferences.legacyItems ?: return null
-        if (file.write(legacy)) {
+        if (file.write(withGeneration(legacy))) {
             preferences.legacyItems = null
         } else {
             AppLogger.e(TAG, "Registro de notificações ainda no lugar antigo — o arquivo não pôde ser gravado")
@@ -237,9 +280,8 @@ internal class FileNotificationScheduleStore(
     /** `true` = [items] está guardado. */
     private fun persist(items: Map<Int, ScheduledNotification>): Boolean {
         val raw = notificationScheduleJson.encodeToString(items.values.sortedBy { it.triggerAtMillis })
-        if (file.write(raw)) {
+        if (file.write(withGeneration(raw))) {
             preferences.legacyItems = null
-            preferences.pendingDiscard = false
             return true
         }
         AppLogger.e(TAG, "Registro de notificações não pôde ser gravado em arquivo")
@@ -257,13 +299,18 @@ internal class FileNotificationScheduleStore(
         memory.cancelled.clear()
     }
 
+    /** Falhou? O arquivo já está vencido pela geração, e a próxima leitura tenta de novo. */
     private fun discardFile() {
-        val discarded = file.delete() || file.write(EMPTY)
-        if (preferences.pendingDiscard && discarded) preferences.pendingDiscard = false
+        if (!file.delete()) file.write(withGeneration(EMPTY))
     }
+
+    private fun withGeneration(items: String): String = "${preferences.generation}$HEADER_END$items"
+
+    private fun generationOf(content: String): Int = content.substringBefore(HEADER_END, "").toIntOrNull() ?: 0
 
     private companion object {
         const val TAG = "NotificationStore"
         const val EMPTY = "[]"
+        const val HEADER_END = '\n'
     }
 }

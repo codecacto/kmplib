@@ -56,6 +56,28 @@ class OwnAuthServerCodeTest {
     }
 
     @Test
+    fun `USERNAME_UNAVAILABLE no cadastro so fala do nome quando ele foi digitado`() = runTest {
+        val frase = "Este nome de usuário não está disponível"
+        val derivado = api(HttpStatusCode.Conflict, corpo("USERNAME_UNAVAILABLE", frase)).cadastro()
+        assertEquals("Couldn't complete the sign-up. Try again.", derivado?.message)
+        assertEquals(OwnAuthErrorCodes.USERNAME_UNAVAILABLE, assertIs<OwnAuthException>(derivado).serverCode)
+
+        val digitado = api(HttpStatusCode.Conflict, corpo("USERNAME_UNAVAILABLE", frase, "\"username\":\"$frase\"")).cadastro()
+        assertEquals("This username isn't available", digitado?.message)
+    }
+
+    @Test
+    fun `idioma sem traducao segue a reserva do app`() {
+        KmpLibLocales.configure(FactoryLocales.ALL, fallback = FactoryLocales.EN)
+        try {
+            assertEquals(ownAuthServerText("USERNAME_TAKEN", "en"), ownAuthServerText("USERNAME_TAKEN", "fr-FR"))
+        } finally {
+            KmpLibLocales.reset()
+        }
+        assertEquals(ownAuthServerText("USERNAME_TAKEN", "pt-BR"), ownAuthServerText("USERNAME_TAKEN", "fr-FR"))
+    }
+
+    @Test
     fun `409 que nao e do email nao vira EmailAlreadyInUse no contrato comum`() = runTest {
         suspend fun peloRepositorio(code: String): Throwable? {
             val a = api(HttpStatusCode.Conflict, corpo(code, "recusado"))

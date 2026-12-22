@@ -2,6 +2,7 @@ package br.com.codecacto.kmplib.ui.locale
 
 import br.com.codecacto.kmplib.core.locale.FactoryLocales
 import br.com.codecacto.kmplib.core.locale.KmpLibLocales
+import br.com.codecacto.kmplib.firebase.auth.AuthException
 import br.com.codecacto.kmplib.generated.resources.Res
 import br.com.codecacto.kmplib.generated.resources.allStringResources
 import br.com.codecacto.kmplib.generated.resources.kmplib_locale_tag
@@ -37,8 +38,8 @@ class KmpLibBaseStringsTest {
         KmpLibLocales.reset()
     }
 
-    private fun xmlBase(): Map<String, String> {
-        val arquivo = File("src/commonMain/composeResources/values/strings.xml")
+    private fun xmlBase(pasta: String = "values"): Map<String, String> {
+        val arquivo = File("src/commonMain/composeResources/$pasta/strings.xml")
         assertTrue(arquivo.exists(), "não achei ${arquivo.absolutePath}")
         val nos = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(arquivo).getElementsByTagName("string")
         return (0 until nos.length).associate { i ->
@@ -83,6 +84,22 @@ class KmpLibBaseStringsTest {
             kmplibBaseString("kmplib_error_server")!!.replace("%1\$d", "503"),
             textos.serverError(503),
         )
+    }
+
+    @Test
+    fun `a tabela em ingles e o XML de values-en texto por texto`() {
+        val xml = xmlBase("values-en")
+        assertEquals(KMPLIB_BASE_STRING_COUNT, xml.size)
+        xml.forEach { (chave, texto) -> assertEquals(texto, kmplibEnglishString(chave), chave) }
+    }
+
+    @Test
+    fun `aparelho em frances com reserva em ingles mostra a lib em ingles`() = runTest {
+        Locale.setDefault(Locale.FRANCE)
+        KmpLibLocales.configure(FactoryLocales.ALL, fallback = FactoryLocales.EN)
+        assertEquals("en", uiLanguageTag())
+        assertEquals(kmplibEnglishString("kmplib_error_network"), loadDomainApiTexts().offline)
+        assertEquals("This email is already in use", AuthException.EmailAlreadyInUse.message)
     }
 
     @Test

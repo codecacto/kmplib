@@ -189,7 +189,7 @@ class IosNotificationScheduler : NotificationScheduler {
         val saved = store.save(item)
         syncCategories()
 
-        if (!saved || fitsInWindow(item)) {
+        if (!saved || store.fitsInWindow(id, nowMillis())) {
             submit(item)
         } else {
             AppLogger.d(TAG, "Notificação id=$id além do teto de pendentes do iOS — fica na fila da lib")
@@ -382,12 +382,6 @@ class IosNotificationScheduler : NotificationScheduler {
         )
     }
 
-    /** `true` se [item] cabe na janela de pendentes registrada no sistema. */
-    private fun fitsInWindow(item: ScheduledNotification): Boolean =
-        NotificationRescheduling.selectWindow(store.all(), nowMillis())
-            .register
-            .any { it.id == item.id }
-
     /** Tira do sistema o que passou do teto (fica guardado no espelho da lib). */
     private fun pruneDeferred() = removePending(store.deferredIds(nowMillis()))
 
@@ -556,12 +550,11 @@ class IosNotificationScheduler : NotificationScheduler {
      *
      * `setNotificationCategories` **substitui** o conjunto inteiro (não acrescenta), então o registro
      * é sempre montado a partir do espelho da lib — registrar só a categoria do agendamento atual
-     * apagaria os botões de todos os outros lembretes já agendados. Pelo mesmo motivo, com o registro
-     * trancado nada muda, e havendo lembrete que só o sistema conhece as categorias dele ficam.
+     * apagaria os botões de todos os outros lembretes já agendados. Quando o espelho não sabe de todos
+     * ([FileNotificationScheduleStore.keepsRegisteredCategories]), as que o sistema já tem ficam.
      */
     private fun syncCategories(extra: List<NotificationAction> = emptyList()) {
-        if (store.isLocked) return
-        if (store.onlyInSystem.isEmpty()) {
+        if (!store.keepsRegisteredCategories) {
             notificationCenter.setNotificationCategories(categoriesInUse(extra))
             return
         }
@@ -577,8 +570,7 @@ class IosNotificationScheduler : NotificationScheduler {
     }
 
     private fun categoriesInUse(extra: List<NotificationAction>): Set<UNNotificationCategory> =
-        (store.all().map { it.actions } + listOf(extra))
-            .filter { it.isNotEmpty() }
+        store.actionSets(extra)
             .associateBy { NotificationActionRules.categoryIdentifier(it) }
             .map { (identifier, actions) -> buildCategory(identifier, actions) }
             .toSet()

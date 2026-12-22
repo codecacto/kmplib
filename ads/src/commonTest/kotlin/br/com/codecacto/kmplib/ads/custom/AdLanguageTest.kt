@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.ads.custom
 
+import br.com.codecacto.kmplib.core.locale.FactoryLocales
+import br.com.codecacto.kmplib.core.locale.KmpLibLocales
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
@@ -18,6 +20,18 @@ class AdLanguageTest {
         assertEquals("pt-PT", resolveAdLanguage("pt_PT", global))
         assertEquals("pt-BR", resolveAdLanguage("pt-BR", global))
         assertEquals("pt-BR", resolveAdLanguage("pt", global))
+    }
+
+    @Test
+    fun `reserva do app em ingles vale para o anuncio se ele tem arte em ingles`() {
+        KmpLibLocales.configure(FactoryLocales.ALL, fallback = FactoryLocales.EN)
+        try {
+            assertEquals("en", resolveAdLanguage("fr-FR", global))
+            assertEquals("pt-BR", resolveAdLanguage("fr-FR", setOf("pt-BR", "es")))
+        } finally {
+            KmpLibLocales.reset()
+        }
+        assertEquals("pt-BR", resolveAdLanguage("fr-FR", global))
     }
 
     @Test

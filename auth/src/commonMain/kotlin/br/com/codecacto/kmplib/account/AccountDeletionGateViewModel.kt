@@ -29,7 +29,7 @@ data class AccountDeletionGateState(
 }
 
 /**
- * Falha da restauração. [message] = o motivo do servidor (recusa 4xx, ou 503 com código próprio) ou da
+ * Falha da restauração. [message] = o motivo do servidor (recusa 4xx, ou 503 de código conhecido ou traduzido pelo app) ou da
  * rede; `null` = usar o texto padrão do gate ("Não foi possível restaurar…"). Sai no idioma da tela,
  * exceto a frase de um código que a lib não conhece: traduza-o pelo [serverCode].
  *
@@ -196,7 +196,7 @@ class AccountDeletionGateViewModel(
  * A falha do "Restaurar conta" como estado da tela (2.302.0) — `null` = nada a mostrar (a pessoa
  * fechou o pedido de senha). Puro e testado.
  *
- * - recusa explicada pelo servidor (4xx, ou 503 com código próprio) → o motivo dele, traduzido pelo código
+ * - recusa explicada pelo servidor (4xx, ou 503 de código conhecido ou traduzido pelo app) → o motivo dele, traduzido pelo código
  *   quando é conhecido; sem rede → a frase local; 5xx/ilegível → o texto padrão;
  * - 401 `REAUTH_REQUIRED` que sobrou (sem `RecentAuthCoordinator`, ou ele não tinha como pedir a
  *   credencial) e sessão que acabou durante o pedido → [AccountDeletionGateError.needsSignIn];

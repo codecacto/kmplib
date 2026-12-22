@@ -87,9 +87,9 @@ internal class IosScheduleRegistryPreferences(
         get() = ids(KEY_CHANGED)
         set(value) = setIds(KEY_CHANGED, value)
 
-    override var pendingDiscard: Boolean
-        get() = defaults.boolForKey(KEY_DISCARD)
-        set(value) = setFlag(KEY_DISCARD, value)
+    override var generation: Int
+        get() = defaults.integerForKey(KEY_GENERATION).toInt()
+        set(value) = defaults.setInteger(value.toLong(), KEY_GENERATION)
 
     private fun setFlag(key: String, value: Boolean) {
         if (value) defaults.setBool(true, key) else defaults.removeObjectForKey(key)
@@ -106,7 +106,7 @@ internal class IosScheduleRegistryPreferences(
         const val KEY_UNREADABLE = "kmplib_scheduled_notifications_unreadable"
         const val KEY_CANCELLED = "kmplib_scheduled_notifications_cancelled_ids"
         const val KEY_CHANGED = "kmplib_scheduled_notifications_changed_ids"
-        const val KEY_DISCARD = "kmplib_scheduled_notifications_discard"
+        const val KEY_GENERATION = "kmplib_scheduled_notifications_generation"
     }
 }
 

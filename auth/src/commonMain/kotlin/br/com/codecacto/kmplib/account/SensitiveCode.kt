@@ -114,8 +114,8 @@ enum class SensitiveCodeErrorKind(val serverCode: String) {
  * @property kind [SensitiveCodeErrorKind.RATE_LIMITED], [SensitiveCodeErrorKind.EMAIL_REQUIRED] ou
  *   `null` (outra recusa — sessão de suporte 403, rede, servidor).
  * @property retryAfterSeconds a espera do 429 (`details.reenviarEmSegundos` ou `Retry-After`).
- * @property message a frase para a tela: a do código no idioma da tela, a do servidor quando o código é
- *   desconhecido (recusa 4xx, ou 503 com código próprio), senão a local.
+ * @property message a frase para a tela: a do código (conhecido, ou traduzido pelo app) no idioma da tela; numa
+ *   recusa 4xx de código desconhecido, a do servidor; senão a local. No 503 a frase crua nunca aparece.
  */
 class SensitiveCodeException(
     val httpCode: Int,

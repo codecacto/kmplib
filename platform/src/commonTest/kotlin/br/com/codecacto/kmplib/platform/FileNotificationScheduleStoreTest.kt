@@ -36,8 +36,17 @@ class FileNotificationScheduleStoreTest {
         override var unreadable: Boolean = false,
         override var pendingCancelled: Set<Int> = emptySet(),
         override var pendingChanged: Set<Int> = emptySet(),
-        override var pendingDiscard: Boolean = false,
-    ) : ScheduleRegistryPreferences
+        override var generation: Int = 0,
+    ) : ScheduleRegistryPreferences {
+        fun copia() = FakePreferences(legacyItems, unreadable, pendingCancelled, pendingChanged, generation)
+        fun restaurar(de: FakePreferences) {
+            legacyItems = de.legacyItems
+            unreadable = de.unreadable
+            pendingCancelled = de.pendingCancelled
+            pendingChanged = de.pendingChanged
+            generation = de.generation
+        }
+    }
 
     private object SemTrava : ScheduleRegistryLock {
         override fun <T> withLock(block: () -> T): T = block()
@@ -283,7 +292,126 @@ class FileNotificationScheduleStoreTest {
         assertTrue(store().save(item(3)))
         reabrirApp()
         assertEquals(setOf(3), store().ids())
-        assertFalse(prefs.pendingDiscard)
+    }
+
+    @Test
+    fun `fechar logo depois de gravar nao perde o novo nem traz o antigo`() {
+        listOf(1, 2).forEach { agendar(item(it)) }
+        file.undeletable = true
+        file.full = true
+        store().clear()
+        file.full = false
+        // Nada do que viria depois da gravação acontece: só o arquivo e o que já estava nas preferências ficam.
+        var retrato: FakePreferences? = null
+        file.onWrite = { retrato = prefs.copia() }
+        store().save(item(3))
+        reabrirApp()
+        prefs.restaurar(retrato!!)
+        assertEquals(setOf(3), store().ids())
+    }
+
+    @Test
+    fun `fechar logo antes de gravar nao traz o antigo`() {
+        listOf(1, 2).forEach { agendar(item(it)) }
+        file.undeletable = true
+        file.full = true
+        store().clear()
+        assertFalse(store().save(item(3)))
+        reabrirApp()
+        assertTrue(store().ids().isEmpty())
+        file.full = false
+        refresh()
+        assertTrue(store().ids().isEmpty())
+    }
+
+    @Test
+    fun `cancelar tudo trancado vale depois do desbloqueio`() {
+        listOf(1, 2).forEach { agendar(item(it)) }
+        file.locked = true
+        file.undeletable = true
+        sistema.clear()
+        store().clear()
+        assertFalse(agendar(item(3)))
+        file.locked = false
+        refresh()
+        assertEquals(setOf(3), store().ids())
+        assertEquals(setOf(3), sistema.keys)
+    }
+
+    @Test
+    fun `preferencias apagadas nao deixam o cancelar tudo sem efeito`() {
+        repeat(3) { store().clear() }
+        agendar(item(1))
+        prefs.restaurar(FakePreferences())
+        assertEquals(setOf(1), store().ids())
+        file.undeletable = true
+        file.full = true
+        store().clear()
+        assertTrue(store().ids().isEmpty())
+    }
+
+    @Test
+    fun `backup restaurado com ids velhos nas marcas nao atinge lembrete novo`() {
+        // O aparelho novo tem as marcas da cópia e nenhum arquivo.
+        prefs.restaurar(FakePreferences(pendingCancelled = setOf(1, 2), pendingChanged = setOf(3, 4), generation = 7))
+        refresh()
+        assertTrue(store().onlyInSystem.isEmpty())
+        assertEquals(emptySet(), store().armedIds())
+        listOf(1, 3, 5).forEach { assertTrue(agendar(item(it))) }
+        reabrirApp()
+        refresh()
+        assertEquals(setOf(1, 3, 5), store().ids())
+        assertEquals(setOf(1, 3, 5), sistema.keys)
+        assertTrue(prefs.pendingCancelled.isEmpty() && prefs.pendingChanged.isEmpty())
+    }
+
+    @Test
+    fun `backup restaurado com a primeira gravacao falhando guarda so o que e deste processo`() {
+        prefs.restaurar(FakePreferences(pendingCancelled = setOf(1), pendingChanged = setOf(3), generation = 7))
+        file.full = true
+        assertFalse(agendar(item(1)))
+        assertFalse(agendar(item(5)))
+        assertEquals(setOf(1, 5), store().ids())
+        file.full = false
+        refresh()
+        reabrirApp()
+        assertEquals(setOf(1, 5), store().ids())
+        assertTrue(store().onlyInSystem.isEmpty())
+    }
+
+    @Test
+    fun `a janela desconta os que so o sistema conhece`() {
+        val limite = NotificationRescheduling.IOS_PENDING_LIMIT
+        (1..limite).forEach { agendar(item(it)) }
+        file.full = true
+        agendar(item(1, at = 9_000L))
+        agendar(item(2, at = 9_500L))
+        reabrirApp()
+        file.full = false
+        assertEquals(setOf(1, 2), store().onlyInSystem)
+        assertEquals(limite - 2, store().reconcile(AGORA)!!.register.size)
+        store().save(item(limite + 1))
+        assertEquals(listOf(limite + 1), store().deferredIds(AGORA))
+        assertFalse(store().fitsInWindow(limite + 1, AGORA))
+        assertTrue(store().fitsInWindow(limite, AGORA))
+    }
+
+    @Test
+    fun `lembrete com botoes criado com o registro trancado soma os botoes aos do sistema`() {
+        val adiar = listOf(NotificationAction(id = "adiar", title = "Adiar"))
+        val tomar = listOf(NotificationAction(id = "tomar", title = "Tomei"))
+        agendar(item(1).copy(actions = adiar))
+        assertFalse(store().keepsRegisteredCategories, "o espelho sabe de todos e troca o conjunto")
+        assertEquals(listOf(adiar), store().actionSets())
+
+        file.locked = true
+        agendar(item(2).copy(actions = tomar))
+        assertEquals(listOf(tomar), store().actionSets(), "o do lembrete novo é registrado")
+        assertTrue(store().keepsRegisteredCategories, "e o do antigo não sai do sistema")
+
+        file.locked = false
+        assertFalse(store().keepsRegisteredCategories)
+        assertEquals(setOf(adiar, tomar), store().actionSets().toSet())
     }
 
     @Test

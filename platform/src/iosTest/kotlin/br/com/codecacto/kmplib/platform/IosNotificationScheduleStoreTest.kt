@@ -62,11 +62,11 @@ class IosNotificationScheduleStoreTest {
         val prefs = IosScheduleRegistryPreferences(defaults)
         prefs.pendingCancelled = setOf(3, 1)
         prefs.pendingChanged = setOf(2)
-        prefs.pendingDiscard = true
+        prefs.generation = 3
         val relidas = IosScheduleRegistryPreferences(defaults)
         assertEquals(setOf(1, 3), relidas.pendingCancelled)
         assertEquals(setOf(2), relidas.pendingChanged)
-        assertTrue(relidas.pendingDiscard)
+        assertEquals(3, relidas.generation)
         prefs.pendingCancelled = emptySet()
         assertNull(defaults.stringForKey(IosScheduleRegistryPreferences.KEY_CANCELLED))
     }

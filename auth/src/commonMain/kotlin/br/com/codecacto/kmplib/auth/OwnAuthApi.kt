@@ -630,16 +630,17 @@ class OwnAuthApi internal constructor(
 
     /**
      * O 409. No cadastro a pessoa quase nunca digita o nome de usuário (o servidor o deriva do e-mail):
-     * `USERNAME_TAKEN` sem dizer que o nome está em uso é corrida, e a saída é tentar de novo.
+     * sem o campo em `details`, `USERNAME_UNAVAILABLE` (e `USERNAME_TAKEN` sem a frase "em uso") fala desse nome
+     * derivado, que ela nunca viu, e a saída é tentar de novo.
      */
     private suspend fun conflictText(texts: OwnAuthTexts, suffix: String, envelope: ServerErrorEnvelope?): String? {
         val code = envelope?.code?.trim()?.uppercase()
-        val corridaDoUsuario = suffix == REGISTER_SUFFIX &&
+        val usuarioDerivado = suffix == REGISTER_SUFFIX &&
             envelope != null &&
-            code == OwnAuthErrorCodes.USERNAME_TAKEN &&
             "username" !in envelope.details &&
-            envelope.message?.contains("em uso", ignoreCase = true) != true
-        return codeText(texts, if (corridaDoUsuario) OwnAuthErrorCodes.CADASTRO_INDISPONIVEL else code)
+            (code == OwnAuthErrorCodes.USERNAME_UNAVAILABLE ||
+                code == OwnAuthErrorCodes.USERNAME_TAKEN && envelope.message?.contains("em uso", ignoreCase = true) != true)
+        return codeText(texts, if (usuarioDerivado) OwnAuthErrorCodes.CADASTRO_INDISPONIVEL else code)
     }
 
     /**

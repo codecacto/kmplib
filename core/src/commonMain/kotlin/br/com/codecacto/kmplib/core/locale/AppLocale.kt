@@ -27,7 +27,7 @@ object FactoryLocales {
     /** Espanhol — `values-es` (qualquer região: es-ES, es-MX, es-419…). */
     const val ES: String = "es"
 
-    /** Português de Portugal — `values-pt-rPT`. Só a região PT cai aqui; pt-AO/pt-MZ caem no pt-BR. */
+    /** Português de Portugal — `values-pt-rPT`. Só a região PT cai aqui; pt-AO/pt-MZ veem o pt-BR (ver [match]). */
     const val PT_PT: String = "pt-PT"
 
     /** Os quatro idiomas da fábrica, na ordem em que aparecem nos catálogos. */
@@ -42,12 +42,18 @@ object FactoryLocales {
      *
      * @param languageTag tag BCP 47 do aparelho (`pt-BR`, `en-US`, `es-419`, `pt_PT` também serve).
      * @param supported as tags que o app traduz. Tag sem região (`en`) casa com qualquer região.
-     * @param fallback o que a pasta `values` contém — pt-BR na fábrica.
+     * ### Português sem pasta própria (Angola, Moçambique, `pt` sem região)
+     * Vai para o **pt-BR**, mesmo com pt-PT declarado: é o que os apps da fábrica mostram (a pasta
+     * `values-pt-rPT` só serve Portugal). Com a reserva em inglês (2.404.0) a regra continua: português
+     * declarado ganha da reserva, e só sem pt-BR na lista vale o pt-PT. Ninguém que lê português cai no inglês.
+     *
+     * @param fallback o que o app mostra num idioma que não traduz. O padrão é a reserva declarada em
+     *   [KmpLibLocales.configure]: pt-BR para quem não declara.
      */
     fun match(
         languageTag: String?,
         supported: List<String> = ALL,
-        fallback: String = PT_BR,
+        fallback: String = KmpLibLocales.fallback,
     ): String {
         val (idioma, regiao) = splitLanguageTag(languageTag) ?: return fallback
         // 1. idioma + região exatos (pt-PT).
@@ -61,7 +67,12 @@ object FactoryLocales {
             val (i, r) = splitLanguageTag(tag) ?: return@firstOrNull false
             i == idioma && r == null
         }?.let { return it }
-        // 3. a pasta `values`: pt-AO, fr-FR, de-DE… veem o fallback na tela, e é ele que vale.
+        // 3. português sem pasta própria, num app cuja reserva não é português.
+        if (idioma == "pt" && splitLanguageTag(fallback)?.first != "pt") {
+            val portugueses = supported.filter { splitLanguageTag(it)?.first == "pt" }
+            (portugueses.firstOrNull { splitLanguageTag(it)?.second == "BR" } ?: portugueses.firstOrNull())?.let { return it }
+        }
+        // 4. a reserva: fr-FR, de-DE… veem o fallback na tela, e é ele que vale.
         return fallback
     }
 }
@@ -92,7 +103,7 @@ fun splitLanguageTag(tag: String?): Pair<String, String?>? {
  *   usa para escolher a pasta.
  *
  * É o idioma **do aparelho**, não o da tela: num aparelho em francês isto devolve `fr-FR`, e a tela
- * mostra pt-BR. Para o idioma da tela use [appLanguageTag].
+ * mostra a reserva ([KmpLibLocales.fallback], pt-BR por padrão). Para o idioma da tela use [appLanguageTag].
  */
 expect fun deviceLanguageTag(): String
 
@@ -109,6 +120,9 @@ fun deviceLanguage(): String = splitLanguageTag(deviceLanguageTag())?.first ?: "
  *   [KmpLibLocales.configure] (2.288.0) — os 4 da fábrica enquanto o app não declarar. Até a
  *   2.287.0 o default eram sempre os 4, e um app só pt-BR num aparelho em inglês mandava `en` ao
  *   servidor com a tela em português.
+ * @param fallback (2.404.0) o que o app mostra num idioma que não traduz; o default é o declarado.
  */
-fun appLanguageTag(supported: List<String> = KmpLibLocales.supported): String =
-    FactoryLocales.match(deviceLanguageTag(), supported)
+fun appLanguageTag(
+    supported: List<String> = KmpLibLocales.supported,
+    fallback: String = KmpLibLocales.fallback,
+): String = FactoryLocales.match(deviceLanguageTag(), supported, fallback)

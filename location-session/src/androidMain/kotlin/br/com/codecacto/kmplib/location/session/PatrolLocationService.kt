@@ -15,6 +15,7 @@ import android.os.IBinder
 import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
+import br.com.codecacto.kmplib.core.locale.kmplibTextContext
 import br.com.codecacto.kmplib.core.util.AppLogger
 import com.google.android.gms.location.FusedLocationProviderClient
 import com.google.android.gms.location.LocationCallback
@@ -123,11 +124,12 @@ class PatrolLocationService : Service() {
 
     private fun buildNotification(): Notification {
         val config = LocationSessionHolder.notification
+        val texts = kmplibTextContext()
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                config.channelName ?: getString(R.string.kmplib_patrol_channel_name),
+                config.channelName ?: texts.getString(R.string.kmplib_patrol_channel_name),
                 // LOW: fixa e silenciosa — avisa que a ronda está ativa sem tocar a cada atualização.
                 NotificationManager.IMPORTANCE_LOW,
             )
@@ -143,8 +145,8 @@ class PatrolLocationService : Service() {
         }
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(config.smallIconRes ?: android.R.drawable.ic_menu_mylocation)
-            .setContentTitle(config.title ?: getString(R.string.kmplib_patrol_notification_title))
-            .setContentText(config.text ?: getString(R.string.kmplib_patrol_notification_text))
+            .setContentTitle(config.title ?: texts.getString(R.string.kmplib_patrol_notification_title))
+            .setContentText(config.text ?: texts.getString(R.string.kmplib_patrol_notification_text))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)

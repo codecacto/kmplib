@@ -25,29 +25,44 @@ abstract class GenerateFamiliaBaseStrings : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val strings: RegularFileProperty
 
+    /** O inglês: a outra reserva que o app pode declarar (2.404.0). */
+    @get:InputFile
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val englishStrings: RegularFileProperty
+
     @get:OutputDirectory
     abstract val outputDir: DirectoryProperty
 
-    @TaskAction
-    fun generate() {
-        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(strings.get().asFile)
+    private fun read(xml: File): Map<String, String> {
+        val doc = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(xml)
         val nodes = doc.getElementsByTagName("string")
         val entries = LinkedHashMap<String, String>()
         for (i in 0 until nodes.length) {
             val el = nodes.item(i) as org.w3c.dom.Element
             require(entries.put(el.getAttribute("name"), el.textContent.replace("\\'", "'")) == null) { "string repetida" }
         }
+        return entries
+    }
+
+    private fun branches(entries: Map<String, String>): String {
+        fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("\n", "\\n")
+        return entries.entries.joinToString("\n") { (k, v) -> "    \"$k\" -> \"${esc(v)}\"" }
+    }
+
+    @TaskAction
+    fun generate() {
+        val entries = read(strings.get().asFile)
+        val english = read(englishStrings.get().asFile)
         val dir = outputDir.get().asFile
         dir.deleteRecursively()
         val file = File(dir, "br/com/codecacto/kmplib/familia/FamiliaBaseStrings.kt")
         file.parentFile.mkdirs()
-        fun esc(v: String) = v.replace("\\", "\\\\").replace("\"", "\\\"").replace("$", "\\$").replace("\n", "\\n")
-        val branches = entries.entries.joinToString("\n") { (k, v) -> "    \"$k\" -> \"${esc(v)}\"" }
         file.writeText(
-            "// GERADO por :kmplib-familia:generateFamiliaBaseStrings a partir de values/strings.xml — não editar.\n" +
+            "// GERADO por :kmplib-familia:generateFamiliaBaseStrings a partir de values e values-en — não editar.\n" +
                 "package br.com.codecacto.kmplib.familia\n\n" +
                 "internal const val FAMILIA_BASE_STRING_COUNT: Int = ${entries.size}\n\n" +
-                "internal fun familiaBaseString(key: String): String? = when (key) {\n$branches\n    else -> null\n}\n",
+                "internal fun familiaBaseString(key: String): String? = when (key) {\n${branches(entries)}\n    else -> null\n}\n\n" +
+                "internal fun familiaEnglishString(key: String): String? = when (key) {\n${branches(english)}\n    else -> null\n}\n",
             Charsets.UTF_8,
         )
     }
@@ -55,6 +70,7 @@ abstract class GenerateFamiliaBaseStrings : DefaultTask() {
 
 val generateFamiliaBaseStrings = tasks.register<GenerateFamiliaBaseStrings>("generateFamiliaBaseStrings") {
     strings.set(layout.projectDirectory.file("src/commonMain/composeResources/values/strings.xml"))
+    englishStrings.set(layout.projectDirectory.file("src/commonMain/composeResources/values-en/strings.xml"))
     outputDir.set(layout.buildDirectory.dir("generated/familiaBaseStrings/commonMain/kotlin"))
 }
 

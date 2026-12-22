@@ -2,6 +2,7 @@ package br.com.codecacto.kmplib.ui.locale
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import br.com.codecacto.kmplib.core.locale.FactoryLocales
 import br.com.codecacto.kmplib.core.locale.KmpLibLocales
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -17,7 +18,8 @@ import org.jetbrains.compose.resources.stringResource
  * `KmpLibLocales.configure` que NÃO traduz o idioma em que o aparelho está, e a lib traduz — aí a
  * pasta que o `compose-resources` escolheria para a lib (`values-en`) diverge da que ele escolhe para
  * o app (`values`, pt-BR), e a lib entrega a base pt-BR, tirada da tabela gerada do próprio
- * `values/strings.xml` (`kmplibBaseString`).
+ * `values/strings.xml` (`kmplibBaseString`). O mesmo vale para o app que declarou a reserva em inglês
+ * num aparelho em idioma que ninguém traduz: ali sai a tabela de `values-en` (2.404.0).
  *
  * Por que um resolvedor central e não "reescrever cada texto": são ~600 leituras espalhadas por 15
  * módulos, entre composables, `remember…Texts()` e os `load…Texts()` que os ViewModels chamam fora
@@ -40,14 +42,14 @@ import org.jetbrains.compose.resources.stringResource
  */
 @Composable
 fun kmpStringResource(resource: StringResource): String {
-    if (rememberUsesBaseTexts()) kmplibBaseString(resource.key)?.let { return it }
+    rememberOverrideTag()?.let { kmplibTextIn(it, resource.key) }?.let { return it }
     return stringResource(resource)
 }
 
 /** `stringResource(resource, *formatArgs)` da lib — `%1$s`/`%1$d` substituídos como no Compose. */
 @Composable
 fun kmpStringResource(resource: StringResource, vararg formatArgs: Any): String {
-    if (rememberUsesBaseTexts()) kmplibBaseString(resource.key)?.let { return formatResourceArgs(it, formatArgs) }
+    rememberOverrideTag()?.let { kmplibTextIn(it, resource.key) }?.let { return formatResourceArgs(it, formatArgs) }
     return stringResource(resource, *formatArgs)
 }
 
@@ -56,27 +58,32 @@ fun kmpStringResource(resource: StringResource, vararg formatArgs: Any): String 
  * de compra montada no ViewModel). Mesma regra do [kmpStringResource].
  */
 suspend fun kmpGetString(resource: StringResource): String {
-    if (KmpLibLocales.shouldUseBaseTexts()) kmplibBaseString(resource.key)?.let { return it }
+    KmpLibLocales.overrideLanguageTag()?.let { kmplibTextIn(it, resource.key) }?.let { return it }
     return getString(resource)
 }
 
 /** `getString(resource, *formatArgs)` da lib. */
 suspend fun kmpGetString(resource: StringResource, vararg formatArgs: Any): String {
-    if (KmpLibLocales.shouldUseBaseTexts()) kmplibBaseString(resource.key)?.let { return formatResourceArgs(it, formatArgs) }
+    KmpLibLocales.overrideLanguageTag()?.let { kmplibTextIn(it, resource.key) }?.let { return formatResourceArgs(it, formatArgs) }
     return getString(resource, *formatArgs)
 }
 
 /**
- * A decisão de usar a base, lembrada por ambiente de recurso: o `rememberResourceEnvironment()` é o
- * mesmo gatilho com que o `stringResource` se recompõe quando o idioma muda (Android 13+ por app),
- * então a decisão acompanha — e não se refaz a cada recomposição das ~600 leituras.
+ * O idioma a impor (`null` = a pasta serve), lembrado por ambiente de recurso: o `rememberResourceEnvironment()`
+ * é o mesmo gatilho com que o `stringResource` se recompõe quando o idioma muda (Android 13+ por app), então a
+ * decisão acompanha — e não se refaz a cada recomposição das ~600 leituras.
  */
 @Composable
-private fun rememberUsesBaseTexts(): Boolean {
+private fun rememberOverrideTag(): String? {
     val environment = rememberResourceEnvironment()
     val supported = KmpLibLocales.supported
-    return remember(environment, supported) { KmpLibLocales.shouldUseBaseTexts() }
+    val fallback = KmpLibLocales.fallback
+    return remember(environment, supported, fallback) { KmpLibLocales.overrideLanguageTag() }
 }
+
+/** O texto da chave [key] em [tag], das tabelas geradas dos XML da lib. */
+private fun kmplibTextIn(tag: String, key: String): String? =
+    if (tag == FactoryLocales.EN) kmplibEnglishString(key) else kmplibBaseString(key)
 
 private val SIMPLE_FORMAT = Regex("""%(\d+)\$[ds]""")
 

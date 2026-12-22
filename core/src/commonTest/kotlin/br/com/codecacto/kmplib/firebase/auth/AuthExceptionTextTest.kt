@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.firebase.auth
 
+import br.com.codecacto.kmplib.core.locale.FactoryLocales
+import br.com.codecacto.kmplib.core.locale.KmpLibLocales
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -36,6 +38,17 @@ class AuthExceptionTextTest {
         assertEquals("Email ou senha incorretos", authExceptionText(AuthException.InvalidCredentials, "pt-BR"))
         assertEquals("Muitas tentativas. Tente novamente mais tarde", authExceptionText(AuthException.TooManyRequests, "pt-BR"))
         assertEquals("Erro de conexão. Verifique sua internet", authExceptionText(AuthException.NetworkError, "fr-FR"))
+    }
+
+    @Test
+    fun `idioma sem traducao segue a reserva do app`() {
+        KmpLibLocales.configure(FactoryLocales.ALL, fallback = FactoryLocales.EN)
+        try {
+            assertEquals("This email is already in use", authExceptionText(AuthException.EmailAlreadyInUse, "fr-FR"))
+            assertEquals(authUnknownErrorText("en"), authUnknownErrorText("de-DE"))
+        } finally {
+            KmpLibLocales.reset()
+        }
     }
 
     @Test
