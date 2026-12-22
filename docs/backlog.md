@@ -3,6 +3,25 @@
 > Dono: lib-mobile. Itens para fazer a kmplib crescer. Priorizar o que serve a ≥2 apps.
 > Processo: skill `lib-evolution`. Detecção em massa: comando `/lib-audit`.
 
+### Registrado em 21/dez/2026 — origem: **mutirão de 51 apps** (`docs/tarefas/2026-12-21-mutirao-51-apps.md` e `2026-11-12-seis-apps-simples.md` no studio)
+
+- [ ] **`AudioRecorder`: gravação interrompida é descartada e o teto é de 1 h.** iOS
+      `media/src/iosMain/…/AudioRecorder.ios.kt:172` (ligação/Siri) e Android `AudioRecorder.android.kt:77-79` (erro do
+      `MediaRecorder`) chamam `cancelarInterno(INTERRUPTED)`, que apaga o arquivo; `AudioRecorder.kt:28` recusa
+      `maxDurationMillis` acima de 3.600.000. Está documentado (`AudioRecorder.kt:130`): mudar o padrão muda contrato.
+      Proposta aditiva: `AudioRecorderConfig(keepOnInterruption = false)`; ligado, a interrupção encerra e guarda o
+      trecho, entregue pelo `stop()` com `RecordedAudio.interrupted = true` (iOS fecha o arquivo; Android trata também a
+      perda de foco de áudio). Antes de subir o teto: `levels` ganha uma amostra a cada intervalo e a lista inteira é
+      copiada a cada uma (`ios:158`, `android:101`), custo quadrático em gravação longa; decimar a onda.
+- [ ] **Compra direta pelo `PurchaseManager.repository`** (sem `EntitlementProvider`/`PaywallHost`) não passa pela
+      conferência de `PAID_WITHOUT_ACCESS`: `PurchaseResult.Success` não garante assinatura ativa. Migrar ao tocar.
+- [ ] `whatsAppPhoneNumber` supõe DDI 55 em número sem DDI; aceitar a região.
+- [ ] Campo de escolha com busca e campo de data no desenho do `familia`; ícones de ofício em `FamilyIcons`.
+- [ ] `pdf`: paginação automática sobre o `pdf.canvas`; bytes de fonte; PDF de várias páginas de imagem.
+- [ ] `sync`: apagar de verdade no banco local (`secure_delete`/`VACUUM`); preferências do iOS fora do backup do iCloud.
+- [ ] `LocalRepository.replaceAll`; `GallerySaver.save(bytes)`; ajuda para navegação por abas.
+- [ ] `platform`: `shareFile` no Desktop engole a falha; `clearKmpLibTemporaryFiles` no iOS só devolve a contagem.
+
 ### Registrado em 14/dez/2026 — origem: **VazãoCerta + GotaScan** (design de campo: sol, luva, uma mão; `VazaoCerta/docs/design/05-especificacao-e-integracao.md` §3 e `GotaScan/docs/design/05-especificacao-e-integracao.md` §3). 3 consumidores: os dois apps + módulos no CampoRaiz → proposta de módulo **`kmplib-campo`**
 
 - [ ] **`NumericKeypad`** — teclado numérico NA TELA (teclas 64–72 dp, vírgula/ponto pela região, apagar, toque longo apaga

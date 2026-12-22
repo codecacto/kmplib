@@ -5,6 +5,41 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.403.0 — NÃO PUBLICADA, falta compilar: defeitos do kit achados no mutirão de 51 apps
+
+> Escrita sem compilação (branch `mutirao-kit`). Número provisório. Textos do catálogo, do mapa e dos pisos em
+> `docs/mutirao-kit-pendente.md`.
+
+Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
+
+- **platform, notificações:** `NotificationScheduler.currentPermission()` (iOS: a resposta certa já na 1ª chamada; o
+  `hasPermission()` lê a última resposta conhecida, agora do processo e guardada); `cancelNotifications(ids)`; nome do
+  canal padrão nos 4 idiomas; ícone pelo meta-data `br.com.codecacto.kmplib.notification_icon` (cai no do FCM); os
+  agendamentos se refazem quando a pessoa libera o alarme exato; `scheduleRegistryState()` +
+  `acknowledgeUnreadableRegistry()`.
+- **platform, resto:** `ShareHandler.shareImageWithText` e `ShareImageOptions.text`; `cleanUpSharedFiles()` diz o que
+  sobrou; no iOS `shareFile` falha quando o arquivo não pôde ser gravado; `TtsController.lastFailure`.
+- **monetization:** compra concluída sem assinatura ativa deixou de virar "ativada": relê a loja sem cache
+  (`EntitlementProvider.refreshFromStore()`) e devolve `PurchaseErrorCode.PAID_WITHOUT_ACCESS`, tratada como espera;
+  "Verificar agora" com compra pendente também relê sem cache; o cartão de erro do paywall fica fora da rolagem.
+  **Atenção:** `when` exaustivo sobre `PurchaseErrorCode` no app precisa do ramo novo.
+- **core:** `AppPreferences.removeConfirmed(key)` e `clearConfirmed()` devolvem se a remoção foi gravada.
+- **mask:** `InternationalPhoneOutputTransformation(defaultRegion)`, a máscara de exibição que faltava ao par.
+- **central:** `DeveloperInfoService.fetchAppsOrNull()` separa falha (`null`) de lista vazia.
+- **widget:** `Widgets.scheduleDailyRefresh(enabled, extraTimes)`.
+- **familia:**
+  - boas-vindas rolam quando não cabem, com os botões à vista, e o voltar do sistema volta à 1ª página;
+  - `FamilySheet`/`FamilyDialog(footer = …)`: miolo rola, botões fixos; já usado nas folhas e no diálogo do kit;
+  - Configurações: `notificationsBlocked` (com `rememberFamilyNotificationsBlocked()`) mostra o aviso e os lembretes
+    desligados; tema e lembretes anunciam o estado ao leitor de tela (`FamilyRow(selected)`);
+  - hora no relógio da região (`familyReminderTimeLabel`); `formatReminderTime` segue 24 h, para id e chave;
+  - `FamilyShareSheet(onCopied)`: copiar deixa de contar como compartilhar; `FamilySharePayload.shareText`;
+  - "Outros apps" com erro e vazio (`loadFamilyOtherAppsOrNull`); `FamilyTranslationScreen(state, onRetry)`;
+  - aviso com tipo e ação (`FamilyToastKind`, `show(message, kind, actionLabel, onAction)`);
+  - `FamilyBackupMessages.saveFailed`; "Limpar" traduzido na busca; barras crescem com a letra;
+  - `FamilyPhoneField` com máscara fora do Brasil; `premiumSubtitle` no Mais e em Configurações;
+    `FamilyPremiumScreen(note)`; o cartão de compra pendente diz qual é a espera.
+
 ## 2.402.0 — `kmplib-camera`: análise por quadro na câmera guiada (aditivo, desligado por padrão)
 
 Pedido do GotaScan (plano B da captura do papel hidrossensível): dicas ao vivo e disparo automático precisavam de
