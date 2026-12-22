@@ -32,6 +32,9 @@ class EraseDeletedContentTest {
         override fun updatedAtOf(model: Nota): String? = null
     }
 
+    // Ver SqlDelightObserveDistinctTest: o DriverManager pode ter sido iniciado fora do Robolectric.
+    init { Class.forName("org.sqlite.JDBC") }
+
     private val segredo = "SEGREDO-INTIMO-DO-DIARIO"
 
     private fun ondeAparece(banco: File): List<String> = listOf("", "-wal", "-shm", "-journal")

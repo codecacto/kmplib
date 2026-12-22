@@ -9,10 +9,9 @@
 
 > Conferência de segurança: conforme na 2ª rodada (22/12), nas duas partes.
 >
-> **Provado** (no servidor, 22/12): 3.653 testes de unidade em core, auth, firebase, platform, sync, ui, familia, ads e backup, 0
-> falhas e 15 pulados (de tela, já pulados antes); os 12 módulos tocados e o umbrella compilam em Android e `iosArm64`, e
-> os testes dos 12 compilam para iPhone. Depois dos ajustes da 2ª conferência, só auth, sync e platform rodaram de novo
-> (1.460 testes, 0 falhas), com core, auth, sync e platform compilando em Android e `iosArm64`. **Não provado:** aparelho, link do framework e troca de conta num app de verdade
+> **Provado** (no servidor, 22/12, as duas partes juntas): a suíte inteira, 6.522 testes de unidade no Android e 3.381 no
+> desktop, 0 falhas e 15 pulados em cada (de tela, já pulados antes); todos os módulos e o umbrella compilam em Android e
+> `iosArm64`, e os testes deles compilam para iPhone. **Não provado:** aparelho, link do framework e troca de conta num app de verdade
 > (`docs/mutirao-kit-pendente.md`).
 >
 > **Bloqueio, envio e limpeza:** Robolectric (Android de verdade, janelas reais) para o bloqueio, o envio, a biometria e o

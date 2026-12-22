@@ -51,6 +51,12 @@ class ExposeTestTagsAsResourceIdTest {
     )
     private val religa = Regex("""exposeTestTagsAsResourceId\(\)|WithTestTagsAsResourceId\s*\{""")
 
+    /**
+     * Janelas sem nada a procurar dentro, com quantas são: a cobertura do bloqueio é uma cor lisa, em
+     * `android.app.Dialog`, sem Compose. O botão "Desbloquear" mora na `AppLockActivity`.
+     */
+    private val semConteudo = mapOf("AppLockShield.android.kt" to 1)
+
     private fun semComentario(fonte: String): String = fonte.lines()
         .filterNot { val t = it.trimStart(); t.startsWith("*") || t.startsWith("//") || t.startsWith("/*") || t.startsWith("import ") }
         .joinToString("\n") { it.substringBefore("//") }
@@ -70,7 +76,7 @@ class ExposeTestTagsAsResourceIdTest {
 
         val faltando = fontes.mapNotNull { arquivo ->
             val codigo = semComentario(arquivo.readText())
-            val janelas = abreJanela.findAll(codigo).count()
+            val janelas = abreJanela.findAll(codigo).count() - (semConteudo[arquivo.name] ?: 0)
             val religadas = religa.findAll(codigo).count()
             if (janelas > religadas) "${arquivo.relativeTo(raiz)}: $janelas janela(s), $religadas religada(s)" else null
         }
