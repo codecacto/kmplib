@@ -5,6 +5,50 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## PRÓXIMA VERSÃO — bloqueio do app, envio com resultado e limpeza definitiva (número na publicação)
+
+Testes: Robolectric (Android de verdade, janelas reais) para o bloqueio, o envio, a biometria e o banco em arquivo; portão no
+desktop; Android, iOS (`compileKotlinIosArm64`) e desktop de todos os módulos compilados. Em aparelho, falta ver o iPhone
+(folha, teclado, VoiceOver, Face ID) e o Android 9.
+
+Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
+
+- **ui/security, `AppLockGate` — corrige brecha:** folha, diálogo e menu têm janela própria e ficavam **visíveis e
+  utilizáveis com o app trancado**. A cobertura agora é uma janela acima de todas, inclusive das que abrirem depois: no
+  Android a `AppLockActivity` da lib (já no manifesto dela; o app não declara nada), no iPhone uma `UIWindow` acima do
+  nível de alerta (cobre também seletor de arquivo e folha de compartilhar; o teclado é recolhido). O conteúdo continua
+  composto: quem escrevia não perde o texto. Na abertura do app, ele só é composto depois do primeiro destrancar.
+- **`AppLockGate` — o botão "Desbloquear" não respondia ao toque** (a cobertura consumia o evento antes dele).
+- **`AppLockGate(graceMillis = 0)`:** girar o aparelho, abrir outra `Activity` do próprio app e destrancar não trancam de
+  novo; ida ao seletor de arquivo, à câmera e à folha de compartilhar tranca, e o resultado do seletor não se perde. O
+  padrão continua 60 s (KDoc: quem pega o aparelho nesse minuto entra).
+- **platform, `BiometricAuth`:** no Android 9 a senha do aparelho não era reconhecida e o portão **se destrancava
+  sozinho**; a pergunta agora é `KeyguardManager.isDeviceSecure` com o contexto da aplicação, e a combinação de
+  autenticadores alternativa vale para 9 e 10. Novo `deviceLockState()`: `SECURED`/`NOT_SECURED`/`UNKNOWN`; o portão só
+  abre sozinho em `NOT_SECURED`. `isDeviceSecured()` continua. No iPhone a resposta chega na thread principal.
+- **platform/privacy:** `HideFromRecents(blockScreenshots = false)` (e `AppLockGate(blockScreenshots = false)`) esconde só
+  a miniatura e deixa o print livre, do Android 13 em diante. **Antes do 13 não esconde nada**; pergunte a
+  `PrivacyScreen.canHideWithoutBlockingScreenshots`.
+- **platform, `ShareHandler.shareFileForResult`** e **backup, `BackupFileActions.send(file) { resultado -> }`:** dizem como
+  o envio terminou (`ShareFileResult`), para só então fechar a folha e largar os bytes. iPhone: `SENT`/`CANCELLED`/
+  `FAILED`. Android: `HANDED_OFF` quando a pessoa escolhe um app, `UNKNOWN` quando volta sem escolher, `FAILED` se a folha
+  não abriu; o sistema não informa a conclusão.
+- **platform, `ShareHandler`:** falha ao compartilhar texto, link ou imagem registra no log só a classe do erro.
+- **platform, `NotificationScheduler`, iPhone — corrige:** aviso agendado por instante (e o adiamento) tocava pela hora local
+  do novo lugar quando a pessoa viajava. Agora vai em UTC, como já era no Android. Seguem na hora do
+  lugar o diário, o semanal, o `scheduleRollingDaily` e o `scheduleMonthly` sem `timeZoneId`.
+- **platform, iPhone:** `clearKmpLibTemporaryFiles` e a abertura seguinte do `rememberFileSaver` limpam `kmplib_export`,
+  menos o salvamento em andamento. Cancelar dentro de uma opção da folha não apaga mais o arquivo com a folha aberta.
+- **sync:** `DELETE` deixa o texto legível no arquivo do banco. `createSyncDatabase(secureDelete = true)` (padrão `false`)
+  sobrescreve o apagado; `SyncStore.eraseDeletedContent()` faz a limpeza definitiva do "Apagar tudo" (`VACUUM` +
+  `wal_checkpoint(TRUNCATE)`) e devolve se conseguiu; banco próprio: `eraseDeletedDatabaseContent(driver)`.
+- **backup:** `AppBackupManager.inspect` não lança mais com arquivo truncado ou estranho (`CORRUPT`, com
+  `Rejected.reason` para log); `BackupSource.unreadableCount()` → `BackupFile.leftOut` (quantos registros ilegíveis ficaram
+  de fora); **sync, `LocalRepository.replaceAll(models)`**: a troca da restauração, numa transação, que não apaga o ilegível.
+- **familia:** `FamilyBackupReadySheet(notice)` mostra o aviso dentro da folha (o da tela fica atrás dela) e
+  `FamilyRestoreConfirmDialog(notice)` aceita o aviso extra.
+- **Só em teste:** Robolectric 4.16 em ui, platform e sync.
+
 ## 2.403.0 — defeitos do kit achados no mutirão de 51 apps (2026-12-22)
 
 > **Provado** (no servidor, código do commit `4c4cc7b2`): Android e `iosArm64` compilam; os testes do iPhone compilam em
