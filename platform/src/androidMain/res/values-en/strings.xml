@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kmplib_notification_channel_default">Notifications</string>
+    <string name="kmplib_notification_channel_default_description">General app notifications</string>
+    <string name="kmplib_notification_channel_critical">Important notifications</string>
+    <string name="kmplib_notification_channel_critical_description">Urgent notifications that may bypass Do Not Disturb</string>
+</resources>

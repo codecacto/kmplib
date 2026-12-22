@@ -26,6 +26,10 @@ import br.com.codecacto.kmplib.core.util.AppLogger
  * - `QUICKBOOT_POWERON` / `com.htc.intent.action.QUICKBOOT_POWERON` — variantes de fabricante
  *   (HTC e derivados de MIUI/EMUI usam o "quick boot" em vez do broadcast padrão). Escutar as duas
  *   é a mitigação recomendada, e é inofensivo onde não existem.
+ * - `SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED` (Android 12+) — a pessoa acabou de conceder
+ *   "alarmes e lembretes". O que estava armado como inexato é rearmado como exato, sem esperar a
+ *   próxima abertura do app. (Na revogação o sistema encerra o app e cancela os exatos, e este
+ *   broadcast não chega; quem rearma é o [NotificationScheduler.refreshScheduledNotifications] da abertura.)
  *
  * Não escutamos `LOCKED_BOOT_COMPLETED` de propósito: ele chega **antes** do desbloqueio, quando o
  * armazenamento de credencial do usuário (onde vive o `SharedPreferences` do registro) ainda não
@@ -61,14 +65,16 @@ class BootCompletedReceiver : BroadcastReceiver() {
         }
     }
 
-    private companion object {
-        const val TAG = "BootCompletedReceiver"
+    internal companion object {
+        private const val TAG = "BootCompletedReceiver"
 
         val HANDLED_ACTIONS = setOf(
             Intent.ACTION_BOOT_COMPLETED,
             Intent.ACTION_MY_PACKAGE_REPLACED,
             "android.intent.action.QUICKBOOT_POWERON",
             "com.htc.intent.action.QUICKBOOT_POWERON",
+            // AlarmManager.ACTION_SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED (constante só na API 31).
+            "android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED",
         )
     }
 }

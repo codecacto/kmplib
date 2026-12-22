@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="kmplib_notification_channel_default">Notificações</string>
+    <string name="kmplib_notification_channel_default_description">Notificações gerais do aplicativo</string>
+    <string name="kmplib_notification_channel_critical">Notificações importantes</string>
+    <string name="kmplib_notification_channel_critical_description">Notificações urgentes que podem ignorar o modo não perturbe</string>
+</resources>

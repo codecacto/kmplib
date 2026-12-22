@@ -30,7 +30,7 @@ internal object NotificationPresenter {
     fun show(ctx: Context, item: ScheduledNotification, fixa: Boolean = false) {
         val channelId = item.channelId ?: AndroidNotificationScheduler.DEFAULT_CHANNEL_ID
         val builder = NotificationCompat.Builder(ctx, channelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(NotificationSmallIcon.resolve(ctx))
             .setContentTitle(item.title)
             .setContentText(item.body)
             .setContentIntent(contentPendingIntent(ctx, item.id, item.data))

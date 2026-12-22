@@ -107,6 +107,10 @@ class AndroidNotificationScheduler : NotificationScheduler {
         createDefaultChannels()
     }
 
+    /**
+     * Nomes no idioma do aparelho (`res/values*`). Recriar um canal existente só atualiza nome e
+     * descrição. App que quer outro nome declara a string de mesmo nome no `res` dele, que vence a da lib.
+     */
     private fun createDefaultChannels() {
         val ctx = context ?: return
 
@@ -116,20 +120,20 @@ class AndroidNotificationScheduler : NotificationScheduler {
             // Canal padrão
             val defaultChannel = NotificationChannel(
                 DEFAULT_CHANNEL_ID,
-                "Notificações",
+                ctx.getString(R.string.kmplib_notification_channel_default),
                 NotificationManager.IMPORTANCE_DEFAULT
             ).apply {
-                description = "Notificações gerais do aplicativo"
+                description = ctx.getString(R.string.kmplib_notification_channel_default_description)
             }
             notificationManager.createNotificationChannel(defaultChannel)
 
             // Canal crítico (tenta bypassar DND)
             val criticalChannel = NotificationChannel(
                 CRITICAL_CHANNEL_ID,
-                "Notificações Importantes",
+                ctx.getString(R.string.kmplib_notification_channel_critical),
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Notificações urgentes que podem ignorar o modo não perturbe"
+                description = ctx.getString(R.string.kmplib_notification_channel_critical_description)
                 setBypassDnd(true)
             }
             notificationManager.createNotificationChannel(criticalChannel)
