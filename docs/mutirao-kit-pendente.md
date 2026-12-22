@@ -12,4 +12,13 @@ defeito: corrige numa versão nova. Este arquivo sai quando a lista fechar.
 - [ ] Troca e saída de conta com assinante (Android e iOS): o premium da conta anterior some, sem anúncio piscar.
 - [ ] iPhone: a 1ª leitura de `NotificationScheduler.currentPermission()` num processo novo, com a permissão já dada.
 
+## Próxima versão: bloqueio do app, envio e limpeza do banco
+
+- [ ] iPhone: folha, diálogo, teclado, VoiceOver e Face ID com a janela de bloqueio; destrancar devolve o foco à tela.
+- [ ] iPhone: `SyncStore.eraseDeletedContent()` devolve `true` e o texto apagado some do arquivo do banco (`VACUUM` e checkpoint).
+- [ ] iPhone: cancelar dentro de uma opção da folha de compartilhar e depois fechá-la entrega o resultado (`ShareHandler.ios.kt`).
+- [ ] Android 9 e 10: senha do aparelho em tela cheia a partir da `AppLockActivity`, ida e volta, com `graceMillis = 0`.
+- [ ] Android 10 ou mais novo: escolher um arquivo que abre diálogo na volta, trancado; o diálogo não pisca antes da tela de bloqueio
+      e aparece ao destrancar.
+
 A migração dos apps com paywall próprio está no catálogo (`kmplib-catalog`, `references/monetization.md`).

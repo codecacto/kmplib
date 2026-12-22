@@ -18,6 +18,12 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   Android a `AppLockActivity` da lib (já no manifesto dela; o app não declara nada), no iPhone uma `UIWindow` acima do
   nível de alerta (cobre também seletor de arquivo e folha de compartilhar; o teclado é recolhido). O conteúdo continua
   composto: quem escrevia não perde o texto. Na abertura do app, ele só é composto depois do primeiro destrancar.
+  Trancado, **som, leitura em voz alta e contagem continuam**: se isso revelar algo, pare-os no app ao sair da frente.
+  Diálogo que abre depois da cobertura (resultado do seletor de arquivo, link) fica escondido até destrancar. Se a tela de
+  bloqueio não chegar, a lib pede de novo e, na falta, tranca dentro da própria tela, com o botão.
+- **platform/privacy, Android — corrige brecha:** `kmpLibPlatformOnResume` apagava o `FLAG_SECURE` que o próprio app tinha
+  ligado, mesmo sem ninguém usar o modo discreto: print e miniatura voltavam no primeiro `onResume`. A lib agora só
+  desliga, tela por tela, o que ela mesma ligou. **Atinge FotuNex e Todos a Bordo.**
 - **`AppLockGate` — o botão "Desbloquear" não respondia ao toque** (a cobertura consumia o evento antes dele).
 - **`AppLockGate(graceMillis = 0)`:** girar o aparelho, abrir outra `Activity` do próprio app e destrancar não trancam de
   novo; ida ao seletor de arquivo, à câmera e à folha de compartilhar tranca, e o resultado do seletor não se perde. O
@@ -44,7 +50,9 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   `wal_checkpoint(TRUNCATE)`) e devolve se conseguiu; banco próprio: `eraseDeletedDatabaseContent(driver)`.
 - **backup:** `AppBackupManager.inspect` não lança mais com arquivo truncado ou estranho (`CORRUPT`, com
   `Rejected.reason` para log); `BackupSource.unreadableCount()` → `BackupFile.leftOut` (quantos registros ilegíveis ficaram
-  de fora); **sync, `LocalRepository.replaceAll(models)`**: a troca da restauração, numa transação, que não apaga o ilegível.
+  de fora), gravado no manifesto e lido na restauração por `BackupReadResult.Ready.leftOut`. **O app precisa implementar
+  `unreadableCount()`**: o padrão `null` quer dizer "não informado", e a cópia incompleta segue sem aviso. Arquivos antigos e
+  novos se leem nas duas versões; **sync, `LocalRepository.replaceAll(models)`**: a troca da restauração, numa transação, que não apaga o ilegível.
 - **familia:** `FamilyBackupReadySheet(notice)` mostra o aviso dentro da folha (o da tela fica atrás dela) e
   `FamilyRestoreConfirmDialog(notice)` aceita o aviso extra.
 - **Só em teste:** Robolectric 4.16 em ui, platform e sync.

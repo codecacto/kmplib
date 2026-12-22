@@ -54,6 +54,11 @@ pisos:
   # - versao: X.Y.Z
   #   motivo: "app trancado deixava folha e diálogo visíveis e utilizáveis; no Android 9 o bloqueio se abria sozinho; o botão Desbloquear não respondia"
   #   simbolos: [AppLockGate]
+  # Mesmo número. Hoje atinge FotuNex e Todos a Bordo (ligam o FLAG_SECURE por conta própria).
+  # - versao: X.Y.Z
+  #   motivo: "a proteção contra print ligada pelo próprio app era apagada na volta à tela (onResume)"
+  #   padrao: '(addFlags|setFlags)\(.*FLAG_SECURE'
+  #   rotulo: "FLAG_SECURE ligado pelo app"
 
   - versao: 2.403.0
     motivo: "compra concluída sem o acesso aparecer era mostrada como assinatura ativada"
