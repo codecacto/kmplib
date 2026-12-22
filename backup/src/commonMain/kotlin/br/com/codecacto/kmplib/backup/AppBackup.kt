@@ -24,6 +24,11 @@ data class BackupManifest(
     @SerialName("versao_app") val appVersion: String,
     /** Versão do FORMATO do arquivo (não do banco). */
     @SerialName("formato") val format: Int = BackupArchive.FORMAT_VERSION,
+    /**
+     * Quantos registros ficaram DE FORA por estarem ilegíveis. `null` = o app não informou (ou a cópia é
+     * de antes deste campo): **não** é o mesmo que zero. Versão antiga da lib ignora o campo.
+     */
+    @SerialName("registros_de_fora") val leftOut: Int? = null,
 ) {
     /** O instante de [generatedAt], se legível. */
     val generatedInstant: Instant? get() = runCatching { Instant.parse(generatedAt) }.getOrNull()
@@ -89,7 +94,9 @@ object BackupArchive {
  *   novo, ou nada muda. Lançar exceção aqui = restauração falhou, nada foi alterado.
  *
  * - [unreadableCount]: quantos registros gravados o app NÃO consegue ler (`LocalRepository.unreadableIds()`).
- *   Eles não entram na cópia, e [BackupFile.leftOut] conta à pessoa. No [replaceAll], **não os apague**: a
+ *   Eles não entram na cópia; o número vai no manifesto e chega à pessoa por [BackupFile.leftOut], ao gerar, e
+ *   por [BackupReadResult.Ready.leftOut], ao restaurar em qualquer aparelho. **Implemente**: o padrão `null`
+ *   quer dizer "não informado", e a cópia incompleta passa sem aviso. No [replaceAll], **não os apague**: a
  *   cópia não os tem (`LocalRepository.replaceAll` já os poupa).
  *
  * O que a regra do app manda NÃO guardar (ex.: marcas da Confissão) simplesmente não entra no export.
@@ -101,18 +108,21 @@ interface BackupSource {
 
     suspend fun exportData(): String
     suspend fun exportAttachments(): Map<String, ByteArray> = emptyMap()
-    suspend fun unreadableCount(): Int = 0
+    suspend fun unreadableCount(): Int? = null
     suspend fun migrate(data: String, fromSchema: Int): String = data
     suspend fun replaceAll(data: String, attachments: Map<String, ByteArray>)
 }
 
 /**
  * Uma cópia gerada: o nome proposto e os bytes.
- *
- * @property leftOut quantos registros ficaram DE FORA por estarem ilegíveis ([BackupSource.unreadableCount]).
- *   Maior que zero: avise antes de entregar o arquivo como cópia completa.
  */
-class BackupFile(val fileName: String, val bytes: ByteArray, val manifest: BackupManifest, val leftOut: Int = 0)
+class BackupFile(val fileName: String, val bytes: ByteArray, val manifest: BackupManifest) {
+    /**
+     * Quantos registros ficaram DE FORA por estarem ilegíveis ([BackupSource.unreadableCount]); `null` = o
+     * app não informou. Maior que zero: avise antes de entregar o arquivo como cópia completa.
+     */
+    val leftOut: Int? get() = manifest.leftOut
+}
 
 /** Por que a restauração não aconteceu (nada foi alterado em nenhum dos casos). */
 enum class BackupRestoreError {
@@ -131,7 +141,13 @@ enum class BackupRestoreError {
 
 /** Resultado da leitura prévia (antes de confirmar) e da restauração. */
 sealed interface BackupReadResult {
-    data class Ready(val content: BackupContent) : BackupReadResult
+    data class Ready(val content: BackupContent) : BackupReadResult {
+        /**
+         * Quantos registros ilegíveis ficaram de fora quando a cópia foi feita: diga antes de restaurar.
+         * `null` = a cópia não informa.
+         */
+        val leftOut: Int? get() = content.manifest.leftOut
+    }
     data class Rejected(val error: BackupRestoreError) : BackupReadResult {
         /** O motivo técnico, para log (nunca traz conteúdo da cópia); a frase da tela sai de [error]. Fora do `equals`. */
         var reason: String? = null
@@ -157,10 +173,9 @@ class AppBackupManager(
     /** Gera a cópia de agora. */
     suspend fun create(): BackupFile {
         val now = clock.now()
-        val manifest = BackupManifest(source.appSlug, source.schemaVersion, now.toString(), source.appVersion)
-        val leftOut = source.unreadableCount()
+        val manifest = BackupManifest(source.appSlug, source.schemaVersion, now.toString(), source.appVersion, leftOut = source.unreadableCount())
         val bytes = BackupArchive.write(BackupContent(manifest, source.exportData(), source.exportAttachments()))
-        return BackupFile(BackupArchive.fileName(source.appSlug, now.toLocalDateTime(timeZone()).date), bytes, manifest, leftOut)
+        return BackupFile(BackupArchive.fileName(source.appSlug, now.toLocalDateTime(timeZone()).date), bytes, manifest)
     }
 
     /**
