@@ -52,6 +52,7 @@ import br.com.codecacto.kmplib.familia.components.FamilyScaffold
 import br.com.codecacto.kmplib.familia.components.FamilySkeleton
 import br.com.codecacto.kmplib.familia.components.FamilySpinner
 import br.com.codecacto.kmplib.familia.components.FamilySubTopBar
+import br.com.codecacto.kmplib.familia.components.FamilyToastKind
 import br.com.codecacto.kmplib.familia.components.FamilyToastState
 import br.com.codecacto.kmplib.familia.components.rememberFamilyToastState
 import br.com.codecacto.kmplib.familia.familiaString
@@ -94,6 +95,8 @@ import kotlinx.datetime.toLocalDateTime
  * @param adsRemovedBenefit `true` = "Sem anúncios" é o 1º benefício e o aviso de ativação diz "Os
  *   anúncios sumiram"; `false` = só [extras] e o aviso neutro "Premium ativado. Tudo liberado." (4
  *   idiomas). Default = [br.com.codecacto.kmplib.familia.theme.FamilyAppIdentity.showsAds] (2.359.0).
+ * @param note a frase do app sob o título da oferta (o que o Premium muda ali); some para quem já assina.
+ *   Id `premium-nota`.
  */
 @Composable
 fun FamilyPremiumScreen(
@@ -106,6 +109,7 @@ fun FamilyPremiumScreen(
     onOpenUrl: (String) -> Unit = { getUrlLauncher().openUrl(it) },
     onManageSubscription: () -> Unit = { getUrlLauncher().openSubscriptionManagement() },
     adsRemovedBenefit: Boolean = FamilyTheme.identity.showsAds,
+    note: String? = null,
 ) {
     val host by viewModel.state.collectAsStateWithLifecycle()
     val state = host.paywall
@@ -138,7 +142,7 @@ fun FamilyPremiumScreen(
     LaunchedEffect(state.error, state.plans.isNotEmpty(), state.pendingPurchasePlanId) {
         val e = state.error
         if (e != null && state.plans.isNotEmpty() && state.pendingPurchasePlanId == null) {
-            toastState.show(e)
+            toastState.show(e, FamilyToastKind.ERROR)
             viewModel.dispatch(PaywallHostAction.Paywall(PaywallAction.DismissError))
         }
     }
@@ -153,7 +157,7 @@ fun FamilyPremiumScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             if (state.isPremium) PremiumActive(state, appName, benefits) { viewModel.dispatch(PaywallHostAction.Paywall(PaywallAction.ManageSubscription)) }
-            else PremiumOffer(state, appName, benefits, viewModel)
+            else PremiumOffer(state, appName, benefits, note, viewModel)
         }
     }
     if (state.isPurchasing && state.purchasingPlanId != null) FamilyProgressDialog(familiaString(Res.string.familia_opening_store), testTag = "premium-abrindo-loja")
@@ -176,11 +180,14 @@ private fun Benefits(benefits: List<String>, active: Boolean) {
 }
 
 @Composable
-private fun PremiumOffer(state: PaywallState, appName: String, benefits: List<String>, vm: PaywallViewModel) {
+private fun PremiumOffer(state: PaywallState, appName: String, benefits: List<String>, note: String?, vm: PaywallViewModel) {
     val c = FamilyTheme.colors
     Column(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         FamilyBadge(FamilyIcons.StarFilled, size = 76.dp, round = true, iconSize = 36.dp, background = c.ac, contentColor = c.aci)
         Text(familiaString(Res.string.familia_premium_title, appName), style = FamilyTheme.type.h1.copy(textAlign = TextAlign.Center), color = c.fg)
+        if (!note.isNullOrBlank()) {
+            Text(note, style = FamilyTheme.type.body.copy(textAlign = TextAlign.Center), color = c.mu, modifier = Modifier.testTag("premium-nota"))
+        }
     }
     Benefits(benefits, active = false)
 
@@ -203,7 +210,8 @@ private fun PremiumOffer(state: PaywallState, appName: String, benefits: List<St
                 FamilySpinner(size = 26.dp, strokeWidth = 3.dp)
                 Text(familiaString(Res.string.familia_pending_title), style = FamilyTheme.type.h2, color = c.fg)
             }
-            Text(familiaString(Res.string.familia_pending_text), style = FamilyTheme.type.body, color = c.fg)
+            // O paywall diz QUAL espera é (aguardando a loja, ou paga e ainda sem liberar: "Restaurar compra").
+            Text(state.error ?: familiaString(Res.string.familia_pending_text), style = FamilyTheme.type.body, color = c.fg)
             FamilyButton(familiaString(Res.string.familia_check_now), { vm.dispatch(PaywallHostAction.Refresh) }, variant = FamilyButtonVariant.OUTLINE, testTag = "premium-btn-verificar")
         }
         plans.isEmpty() -> FamilyCard(large = true, modifier = Modifier.testTag("premium-loja-indisponivel")) {
