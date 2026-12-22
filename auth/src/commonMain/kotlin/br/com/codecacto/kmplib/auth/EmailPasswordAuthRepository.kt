@@ -293,7 +293,7 @@ class EmailPasswordAuthRepository(
         val token = tokenManager.session.value?.accessToken ?: return
         api.me(token)
             .onSuccess { tokenManager.applyProfile(it) }
-            .onFailure { AppLogger.d(TAG, "Leitura do perfil após o login falhou: ${it.message}") }
+            .onFailure { AppLogger.d(TAG, "Leitura do perfil após o login falhou (${it::class.simpleName})") }
     }
 
     /** `IAuthRepository.sendPasswordResetEmail` mapeia para `password/forgot` (mesma mecânica). */

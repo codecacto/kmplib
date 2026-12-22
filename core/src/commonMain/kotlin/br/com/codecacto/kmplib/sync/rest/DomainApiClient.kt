@@ -2,6 +2,7 @@ package br.com.codecacto.kmplib.sync.rest
 
 import br.com.codecacto.kmplib.core.network.ReauthRequiredException
 import br.com.codecacto.kmplib.core.network.RecentAuthChallenge
+import br.com.codecacto.kmplib.core.network.redactUrlQueries
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.firebase.auth.IAuthRepository
 import br.com.codecacto.kmplib.monetization.access.SUBSCRIPTION_BLOCK_STATUS
@@ -738,7 +739,11 @@ class DomainApiClient(
             // uma chamada.
             throw e
         } catch (e: Exception) {
-            AppLogger.w(TAG, "Falha de transporte em requisição de domínio: ${e.message}")
+            AppLogger.w(
+                TAG,
+                "Falha de transporte em requisição de domínio (${e::class.simpleName}): " +
+                    redactUrlQueries(e.message.orEmpty()),
+            )
             DomainResult.Error(code = DomainResult.OFFLINE_CODE, message = currentTexts().offline)
         }
     }

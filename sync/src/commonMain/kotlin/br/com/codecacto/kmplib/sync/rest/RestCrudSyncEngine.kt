@@ -191,7 +191,7 @@ class RestCrudSyncEngine(
                 }
             },
             onFailure = {
-                AppLogger.w(TAG, "Ciclo de sync falhou (outbox preservada): ${it.message}")
+                AppLogger.w(TAG, "Ciclo de sync falhou (outbox preservada, ${it::class.simpleName})")
                 _state.value = SyncState.Error(it.message ?: "Falha de sincronização.")
                 false
             },

@@ -6,26 +6,30 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
 
 class ApiCallFailureLogTest {
 
     @Test
-    fun `descreve a excecao e as causas com tipo e mensagem`() {
+    fun `descreve a excecao e as causas só pelo tipo`() {
         val e = IllegalStateException("corpo interrompido", IOException("stream was reset: CANCEL"))
         assertEquals(
-            "IllegalStateException: corpo interrompido ← causa: IOException: stream was reset: CANCEL",
+            "IllegalStateException ← causa: IOException",
             describeFailureChain(e),
         )
     }
 
     @Test
-    fun `corta a query de URL — filtro pode carregar dado pessoal`() {
-        val e = IOException("falhou em https://api.codecacto.com.br/locaki/v1/clientes?busca=joana&cpf=123 depois de 10ms")
+    fun `trecho do corpo citado pelo erro do JSON fica fora do log`() {
+        val e = IllegalStateException("leitura", IllegalArgumentException("JSON input: {\"nome\":\"joana\"}"))
         val d = describeFailureChain(e)
-        assertTrue(d.contains("https://api.codecacto.com.br/locaki/v1/clientes?…"), d)
-        assertFalse(d.contains("joana"), d)
-        assertFalse(d.contains("cpf"), d)
+        assertFalse("joana" in d, d)
+        assertFalse("leitura" in d, d)
+    }
+
+    @Test
+    fun `corta a query de URL — filtro pode carregar dado pessoal`() {
+        val d = redactUrlQueries("falhou em https://api.codecacto.com.br/locaki/v1/clientes?busca=joana&cpf=123 depois de 10ms")
+        assertEquals("falhou em https://api.codecacto.com.br/locaki/v1/clientes?… depois de 10ms", d)
     }
 
     @Test

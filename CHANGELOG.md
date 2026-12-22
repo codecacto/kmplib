@@ -72,6 +72,10 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   mantém a contagem e a fila offline e passa a ser o dia corrente (antes, qualquer data diferente devolvia a cota). App
   que entregava datas fictícias a partir de 1970 para obter esse efeito não precisa mais do contorno; ao trocar para a
   data real, ela avança e a contagem zera uma vez.
+- **auth:** resposta aceita que não dá para ler (login, cadastro, renovação, troca de senha, perfil, nonce social) vira
+  `OwnAuthException` com o texto da lib, no lugar do erro do JSON, que cita trechos do corpo (token inclusive).
+- **log sem texto de exceção:** falha de chamada, perfil após o login, notificação ilegível, registro de downloads e ciclo
+  de sync registram só o tipo; a falha de transporte do `DomainApiClient` corta a query das URLs.
 - **portão de pais:** três respostas erradas ligam uma espera de 30 s, com o tempo restante na tela e o teclado
   desligado; fechar e abrir o portão não a encurta, e cancelar não conta como erro. Portão desenhado pelo app chama
   `ParentalGate.registerWrongAnswer()` e lê `lockRemainingMs`. Flow de teste que erra 3 vezes seguidas passa a esperar.

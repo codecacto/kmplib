@@ -67,6 +67,18 @@ class OwnAuthApiTest {
     }
 
     @Test
+    fun `resposta de login ilegivel vira OwnAuthException sem trecho do corpo`() = runTest {
+        val (api, _) = mockOwnAuthApi { _, _ -> HttpStatusCode.OK to "{\"accessToken\":\"segredo-1\",\"email\":\"ana@x.com\"" }
+        for (result in listOf(api.login("ana@x.com", "p"), api.refresh("r1"), api.firstAccessPasswordChange("n", "t"))) {
+            val e = result.exceptionOrNull()
+            assertIs<OwnAuthException.Server>(e)
+            assertFalse(e.isClientError, "não derruba a sessão")
+            assertEquals(null, e.cause)
+            assertFalse("segredo-1" in e.toString() || "ana@x.com" in e.toString(), e.toString())
+        }
+    }
+
+    @Test
     fun `login 401 vira InvalidCredentials`() = runTest {
         val (api, _) = mockOwnAuthApi { _, _ -> HttpStatusCode.Unauthorized to "" }
         val e = api.login("a@x.com", "p").exceptionOrNull()

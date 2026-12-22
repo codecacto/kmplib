@@ -125,7 +125,7 @@ class PreferencesMediaDownloadStore(
         if (cru.isBlank()) return emptyList()
         return runCatching { json.decodeFromString<List<MediaDownloadRecord>>(cru) }
             .getOrElse {
-                AppLogger.w(DOWNLOAD_TAG, "Registro de downloads ilegível — recomeçando vazio: ${it.message}")
+                AppLogger.w(DOWNLOAD_TAG, "Registro de downloads ilegível — recomeçando vazio (${it::class.simpleName})")
                 emptyList()
             }
     }
@@ -147,7 +147,7 @@ class PreferencesMediaDownloadStore(
 
     private suspend fun gravar(registros: List<MediaDownloadRecord>) {
         runCatching { prefs.setString(key, json.encodeToString(registros)) }
-            .onFailure { AppLogger.e(DOWNLOAD_TAG, "Falha ao gravar o registro de downloads: ${it.message}") }
+            .onFailure { AppLogger.e(DOWNLOAD_TAG, "Falha ao gravar o registro de downloads (${it::class.simpleName})") }
     }
 
     companion object {

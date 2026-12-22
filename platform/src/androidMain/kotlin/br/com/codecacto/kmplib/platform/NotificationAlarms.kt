@@ -129,7 +129,7 @@ internal object NotificationAlarms {
     fun decode(raw: String?): ScheduledNotification? {
         if (raw.isNullOrBlank()) return null
         return runCatching { notificationScheduleJson.decodeFromString<ScheduledNotification>(raw) }
-            .onFailure { AppLogger.w(TAG, "Payload de notificação ilegível: ${it.message}") }
+            .onFailure { AppLogger.w(TAG, "Payload de notificação ilegível (${it::class.simpleName})") }
             .getOrNull()
     }
 

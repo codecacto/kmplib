@@ -61,23 +61,21 @@ suspend inline fun <T> handleApiCall(
  * uma frase genérica para a tela e a exceção sumia: no LocAki, `list()` voltava "Não foi possível
  * falar com o servidor" logo depois de um `RESPONSE: 200` no log, e não havia como saber por quê.
  *
- * Sai no `AppLogger` (tag [API_CALL_LOG_TAG], aviso): classe + mensagem da exceção e de até 3 causas.
- * Nada de cabeçalho nem corpo (não estão na exceção), e a query de qualquer URL que a mensagem traga
- * é cortada — ela pode carregar filtro com dado pessoal.
+ * Sai no `AppLogger` (tag [API_CALL_LOG_TAG], aviso): só o **tipo** da exceção e de até 3 causas (2.403.0).
+ * A mensagem fica fora: a do JSON cita trechos do corpo da resposta, e a do transporte, a URL.
  */
 @PublishedApi
 internal fun logApiCallFailure(error: Throwable) {
     AppLogger.w(API_CALL_LOG_TAG, "Falha sem resposta HTTP: ${describeFailureChain(error)}")
 }
 
-/** "Tipo: mensagem ← causa: Tipo: mensagem …", sem query de URL, no máximo 3 causas. */
+/** "Tipo ← causa: Tipo …", no máximo 3 causas. */
 internal fun describeFailureChain(error: Throwable): String = buildString {
     var atual: Throwable? = error
     var nivel = 0
     while (atual != null && nivel <= MAX_LOGGED_CAUSES) {
         if (nivel > 0) append(" ← causa: ")
         append(atual::class.simpleName ?: "Throwable")
-        atual.message?.takeIf { it.isNotBlank() }?.let { append(": ").append(redactUrlQueries(it).take(200)) }
         if (atual.cause === atual) break
         atual = atual.cause
         nivel++

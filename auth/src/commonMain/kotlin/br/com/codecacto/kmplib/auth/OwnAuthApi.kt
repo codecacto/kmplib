@@ -19,6 +19,8 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
 import io.ktor.http.encodeURLParameter
+import kotlinx.coroutines.CancellationException
+import kotlinx.serialization.KSerializer
 
 /**
  * Cliente REST **puro/sem estado** dos endpoints da autenticação própria (senha, social e, desde a
@@ -115,9 +117,7 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
                 setBody(json.encodeToString(FirstAccessBody(newPassword)))
             }
-        }.mapCatching { response ->
-            json.decodeFromString(OwnAuthTokens.serializer(), response.bodyAsText())
-        }
+        }.decoded("password/first-access", OwnAuthTokens.serializer())
 
     /**
      * `password/change` (backlib-auth-local ≥ 0.46.0) — a **troca voluntária**, com a sessão aberta.
@@ -157,9 +157,7 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
             client.get(config.url(ME_SUFFIX)) {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
             }
-        }.mapCatching { response ->
-            json.decodeFromString(OwnAuthProfile.serializer(), response.bodyAsText())
-        }
+        }.decoded(ME_SUFFIX, OwnAuthProfile.serializer())
 
     /**
      * `PATCH {authBasePath}/me` (backlib-auth-local ≥ 0.140.0) — o titular edita o **próprio**
@@ -189,9 +187,7 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
                 header(HttpHeaders.Authorization, "Bearer $accessToken")
                 setBody(json.encodeToString(UpdateMeBody.serializer(), UpdateMeBody(name, username)))
             }
-        }.mapCatching { response ->
-            json.decodeFromString(OwnAuthProfile.serializer(), response.bodyAsText())
-        }
+        }.decoded(ME_SUFFIX, OwnAuthProfile.serializer())
 
     suspend fun refresh(refreshToken: String): Result<OwnAuthTokens> =
         postForTokens("refresh", json.encodeToString(RefreshBody(refreshToken)))
@@ -221,9 +217,7 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
             .getOrDefault(OwnAuthIdentifierConfig.Default)
 
     suspend fun socialNonce(): Result<SocialNonce> =
-        executeGet(config.socialNonceSuffix).mapCatching { response ->
-            json.decodeFromString(SocialNonce.serializer(), response.bodyAsText())
-        }
+        executeGet(config.socialNonceSuffix).decoded(config.socialNonceSuffix, SocialNonce.serializer())
 
     /**
      * `POST {authBasePath}/social` — troca o `idToken` do provedor pelo par de tokens **próprio**,
@@ -358,9 +352,7 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
             json.encodeToString(SocialReauthNonceBody.serializer(), SocialReauthNonceBody(provider.wire, platform)),
             accessToken,
             provider,
-        ).mapCatching { response ->
-            json.decodeFromString(SocialNonce.serializer(), response.bodyAsText())
-        }
+        ).decoded(config.socialReauthNonceSuffix, SocialNonce.serializer())
 
     private suspend fun sendWithBearer(
         suffix: String,
@@ -400,10 +392,31 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
     // ---- núcleo ----------------------------------------------------------
 
     private suspend fun postForTokens(suffix: String, body: String): Result<OwnAuthTokens> =
-        execute(suffix, body).mapCatching { response ->
-            val text = response.bodyAsText()
-            json.decodeFromString(OwnAuthTokens.serializer(), text)
+        execute(suffix, body).decoded(suffix, OwnAuthTokens.serializer())
+
+    /**
+     * Lê a resposta aceita (2xx). Falha vira [OwnAuthException] com o texto da lib (2.403.0): o erro do JSON
+     * cita trechos do corpo, que aqui tem token e dado da conta, e a tela mostraria isso.
+     */
+    private suspend fun <T> Result<HttpResponse>.decoded(suffix: String, serializer: KSerializer<T>): Result<T> {
+        val response = getOrElse { return Result.failure(it) }
+        val text = try {
+            response.bodyAsText()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLogger.w(TAG, "Resposta de $suffix interrompida (${e::class.simpleName})")
+            return Result.failure(OwnAuthException.Network(texts().network))
         }
+        return try {
+            Result.success(json.decodeFromString(serializer, text))
+        } catch (e: IllegalArgumentException) {
+            // SerializationException é deste tipo.
+            AppLogger.w(TAG, "Resposta de $suffix ilegível (${e::class.simpleName})")
+            val status = response.status.value
+            Result.failure(OwnAuthException.Server(texts().server(status), status))
+        }
+    }
 
     private suspend fun postForUnit(suffix: String, body: String): Result<Unit> =
         execute(suffix, body).map { }
@@ -429,7 +442,7 @@ class OwnAuthApi(private val config: OwnAuthConfig) {
         val response = try {
             call()
         } catch (e: Exception) {
-            AppLogger.w(TAG, "Falha de transporte em $suffix: ${e.message}")
+            AppLogger.w(TAG, "Falha de transporte em $suffix (${e::class.simpleName})")
             return Result.failure(OwnAuthException.Network(texts().network))
         }
         val status = response.status.value
