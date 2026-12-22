@@ -125,6 +125,21 @@ class PromoPurchaseGateTest {
     }
 
     @Test
+    fun itemAvulsoNoInfantilTambemPassaPeloPortao() = runTest {
+        kids()
+        for (passed in listOf(false, true)) {
+            started = 0
+            val purchase = async { promo(isSubscription = false) }
+            runCurrent()
+            assertEquals(0, started, "a folha não abre antes do adulto")
+            ParentalGate.resolve(assertNotNull(ParentalGate.pending.value), passed = passed)
+            assertEquals(if (passed) PurchaseOutcome.Ativado else null, purchase.await())
+            assertEquals(if (passed) 1 else 0, started)
+        }
+        assertNull(memory.load(), "item avulso não deixa marca")
+    }
+
+    @Test
     fun infantilSemHostNegaEDescarta() = runTest {
         KmpLibAudience.configure(AppAudience.KIDS)
         assertNull(promo())
