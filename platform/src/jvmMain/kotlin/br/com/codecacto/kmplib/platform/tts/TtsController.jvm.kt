@@ -10,8 +10,12 @@ internal class DesktopTtsController : TtsController {
     private val _state = MutableStateFlow(TtsState.Idle)
     override val state: StateFlow<TtsState> = _state.asStateFlow()
 
+    private val _lastFailure = MutableStateFlow<TtsFailureReason?>(null)
+    override val lastFailure: StateFlow<TtsFailureReason?> = _lastFailure.asStateFlow()
+
     override suspend fun speak(text: String, langTag: String, rate: Float) {
         AppLogger.w("TtsController", "síntese de voz indisponível no desktop")
+        _lastFailure.value = TtsFailureReason.EngineUnavailable
         _state.value = TtsState.Error
     }
 

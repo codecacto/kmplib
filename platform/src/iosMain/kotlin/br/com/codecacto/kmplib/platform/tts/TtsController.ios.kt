@@ -38,6 +38,9 @@ class IosTtsController : TtsController {
     private val _state = MutableStateFlow(TtsState.Idle)
     override val state: StateFlow<TtsState> = _state.asStateFlow()
 
+    private val _lastFailure = MutableStateFlow<TtsFailureReason?>(null)
+    override val lastFailure: StateFlow<TtsFailureReason?> = _lastFailure.asStateFlow()
+
     private var currentRate: Float = 1f
     private var voiceGender: TtsVoiceGender = TtsVoiceGender.Female
     /** Voz fixada por [setVoice] (`identifier`); `null` = automática pelo gênero. */
@@ -92,6 +95,7 @@ class IosTtsController : TtsController {
 
     override suspend fun speak(text: String, langTag: String, rate: Float) {
         if (released) return
+        _lastFailure.value = null
         val effectiveRate = resolveTtsSpeakRate(rate, currentRate)
         currentRate = effectiveRate
         try {
@@ -101,7 +105,8 @@ class IosTtsController : TtsController {
             val voice = pickIosVoice(normalized, voiceGender)
                 ?: AVSpeechSynthesisVoice.voiceWithLanguage(normalized)
             if (voice == null) {
-                // Voz indisponível NUNCA bloqueia: apenas não fala.
+                // Voz indisponível NUNCA bloqueia: não fala, e diz por quê em [lastFailure].
+                _lastFailure.value = TtsFailureReason.LanguageNotSupported
                 if (_state.value == TtsState.Speaking) _state.value = TtsState.Idle
                 return
             }
@@ -115,6 +120,7 @@ class IosTtsController : TtsController {
             synthesizer.speakUtterance(utterance)
         } catch (e: Exception) {
             AppLogger.w(TAG, "Falha ao falar: ${e.message}")
+            _lastFailure.value = TtsFailureReason.PlaybackFailed
             _state.value = TtsState.Error
         }
     }
@@ -128,10 +134,15 @@ class IosTtsController : TtsController {
     /** Fila inteira na fila do `AVSpeechSynthesizer` (segue em 2º plano com `UIBackgroundModes audio`). */
     override fun speakQueue(chunks: List<String>, langTag: String, rate: Float, startIndex: Int) {
         if (released || chunks.isEmpty()) return
+        _lastFailure.value = null
         val effectiveRate = resolveTtsSpeakRate(rate, currentRate)
         currentRate = effectiveRate
         val normalized = normalizeTtsLangTag(langTag)
-        val voice = pickIosVoice(normalized, voiceGender) ?: AVSpeechSynthesisVoice.voiceWithLanguage(normalized) ?: return
+        val voice = pickIosVoice(normalized, voiceGender) ?: AVSpeechSynthesisVoice.voiceWithLanguage(normalized)
+        if (voice == null) {
+            _lastFailure.value = TtsFailureReason.LanguageNotSupported
+            return
+        }
         if (synthesizer.speaking) synthesizer.stopSpeakingAtBoundary(AVSpeechBoundary.AVSpeechBoundaryImmediate)
         val from = startIndex.coerceIn(0, chunks.lastIndex)
         queueOffset = from

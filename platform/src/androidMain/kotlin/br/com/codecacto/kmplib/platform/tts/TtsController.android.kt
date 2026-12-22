@@ -70,6 +70,9 @@ class AndroidTtsController : TtsController {
     private val _state = MutableStateFlow(TtsState.Idle)
     override val state: StateFlow<TtsState> = _state.asStateFlow()
 
+    private val _lastFailure = MutableStateFlow<TtsFailureReason?>(null)
+    override val lastFailure: StateFlow<TtsFailureReason?> = _lastFailure.asStateFlow()
+
     private var currentRate: Float = 1f
     private var voiceGender: TtsVoiceGender = TtsVoiceGender.Female
     /** Voz fixada por [setVoice] (`Voice.name`); `null` = automática pelo gênero. */
@@ -140,6 +143,7 @@ class AndroidTtsController : TtsController {
                     synthDone[utteranceId]?.complete(false)
                     return
                 }
+                _lastFailure.value = TtsFailureReason.PlaybackFailed
                 _state.value = TtsState.Error
             }
 
@@ -148,6 +152,7 @@ class AndroidTtsController : TtsController {
                     synthDone[utteranceId]?.complete(false)
                     return
                 }
+                _lastFailure.value = TtsFailureReason.PlaybackFailed
                 _state.value = TtsState.Error
             }
         })
@@ -165,7 +170,12 @@ class AndroidTtsController : TtsController {
     }
 
     override suspend fun speak(text: String, langTag: String, rate: Float) {
-        val engine = engine() ?: return
+        _lastFailure.value = null
+        val engine = engine()
+        if (engine == null) {
+            _lastFailure.value = TtsFailureReason.EngineUnavailable
+            return
+        }
         val effectiveRate = resolveTtsSpeakRate(rate, currentRate)
         currentRate = effectiveRate
         // Só com a amplificação ligada explicitamente ([setVolumeBoost]) o app mexe no volume do
@@ -173,11 +183,10 @@ class AndroidTtsController : TtsController {
         if (volumeBoost) maximizeMediaVolume()
         try {
             val locale = localeOf(langTag)
-            val availability = ttsAvailabilityFromAndroidCode(engine.isLanguageAvailable(locale))
-            if (availability == TtsVoiceAvailability.NotSupported ||
-                availability == TtsVoiceAvailability.MissingData
-            ) {
-                // Voz indisponível NUNCA bloqueia: apenas não fala.
+            val unavailable = ttsFailureReasonOf(ttsAvailabilityFromAndroidCode(engine.isLanguageAvailable(locale)))
+            if (unavailable != null) {
+                // Voz indisponível NUNCA bloqueia: não fala, e diz por quê em [lastFailure].
+                _lastFailure.value = unavailable
                 if (_state.value == TtsState.Speaking) _state.value = TtsState.Idle
                 return
             }
@@ -199,6 +208,7 @@ class AndroidTtsController : TtsController {
             }
         } catch (e: Exception) {
             AppLogger.w(TAG, "Falha ao falar: ${e.message}")
+            _lastFailure.value = TtsFailureReason.PlaybackFailed
             _state.value = TtsState.Error
         }
     }
@@ -250,6 +260,7 @@ class AndroidTtsController : TtsController {
                 releasePlayer()
             }
             mp.setOnErrorListener { _, _, _ ->
+                _lastFailure.value = TtsFailureReason.PlaybackFailed
                 _state.value = TtsState.Error
                 releasePlayer()
                 true
@@ -286,12 +297,24 @@ class AndroidTtsController : TtsController {
         queueLang = langTag
         val from = startIndex.coerceIn(0, chunks.lastIndex)
         _queue.value = TtsQueueProgress(index = from, total = chunks.size)
+        _lastFailure.value = null
         queueScope.launch {
-            val engine = engine() ?: return@launch
+            val engine = engine()
+            if (engine == null) {
+                failQueue(TtsFailureReason.EngineUnavailable)
+                return@launch
+            }
             val effectiveRate = resolveTtsSpeakRate(rate, currentRate)
             currentRate = effectiveRate
             try {
                 val locale = localeOf(langTag)
+                // A mesma checagem do [speak]: sem ela a fila saía na voz de outro idioma, ou muda.
+                val unavailable = ttsFailureReasonOf(ttsAvailabilityFromAndroidCode(engine.isLanguageAvailable(locale)))
+                if (unavailable != null) {
+                    engine.stop()
+                    failQueue(unavailable)
+                    return@launch
+                }
                 engine.language = locale
                 applyVoiceGender(engine, langTag)
                 engine.setSpeechRate(effectiveRate)
@@ -303,9 +326,17 @@ class AndroidTtsController : TtsController {
                 }
             } catch (e: Exception) {
                 AppLogger.w(TAG, "Falha ao ler a fila: ${e::class.simpleName}")
+                _lastFailure.value = TtsFailureReason.PlaybackFailed
                 _state.value = TtsState.Error
             }
         }
+    }
+
+    /** A fila não começou: sem progresso na tela, e com o motivo. */
+    private fun failQueue(reason: TtsFailureReason) {
+        _lastFailure.value = reason
+        _queue.value = null
+        if (_state.value == TtsState.Speaking) _state.value = TtsState.Idle
     }
 
     override fun pauseQueue() {

@@ -213,6 +213,13 @@ class TtsControllerTest {
     }
 
     @Test
+    fun voz_ausente_tem_motivo_e_voz_presente_nao() {
+        assertEquals(TtsFailureReason.VoiceDataMissing, ttsFailureReasonOf(TtsVoiceAvailability.MissingData))
+        assertEquals(TtsFailureReason.LanguageNotSupported, ttsFailureReasonOf(TtsVoiceAvailability.NotSupported))
+        assertNull(ttsFailureReasonOf(TtsVoiceAvailability.Available))
+    }
+
+    @Test
     fun samsung_smt_indica_genero() {
         assertEquals(TtsVoiceGender.Male, ttsVoiceGenderHint("pt-BR-SMTm00"))
         assertEquals(TtsVoiceGender.Female, ttsVoiceGenderHint("pt-BR-SMTf00"))

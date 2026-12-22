@@ -76,6 +76,28 @@ enum class TtsVoiceAvailability {
     NotSupported
 }
 
+/** Por que a última fala não saiu ([TtsController.lastFailure]). */
+enum class TtsFailureReason {
+    /** O motor de voz do aparelho não iniciou (ausente, desativado) — ou a plataforma não tem um. */
+    EngineUnavailable,
+
+    /** O idioma existe, mas a voz não está instalada: ofereça as configurações de voz do sistema. */
+    VoiceDataMissing,
+
+    /** O motor não fala o idioma pedido. */
+    LanguageNotSupported,
+
+    /** O motor aceitou o texto e falhou ao falar. */
+    PlaybackFailed,
+}
+
+/** O motivo que corresponde à disponibilidade; `null` quando dá para falar. Puro. */
+fun ttsFailureReasonOf(availability: TtsVoiceAvailability): TtsFailureReason? = when (availability) {
+    TtsVoiceAvailability.Available -> null
+    TtsVoiceAvailability.MissingData -> TtsFailureReason.VoiceDataMissing
+    TtsVoiceAvailability.NotSupported -> TtsFailureReason.LanguageNotSupported
+}
+
 /**
  * Controlador de **síntese de voz** (text-to-speech) nativa, multiplataforma.
  *
@@ -106,6 +128,13 @@ interface TtsController {
 
     /** Estado atual da síntese. */
     val state: StateFlow<TtsState>
+
+    /**
+     * Por que a última fala (ou fila) **não saiu**; `null` = saiu, ou nenhuma foi pedida. Voz ausente
+     * continua não sendo [TtsState.Error] — é aqui que a tela descobre que o toque em "Ouvir" não
+     * produziu nada, e pode dizer o que fazer. Zera a cada nova fala pedida.
+     */
+    val lastFailure: StateFlow<TtsFailureReason?> get() = NoTtsFailure
 
     /**
      * Fala [text] no idioma [langTag] (BCP-47: `pt-BR`, `pt-PT`, `en-US`, `es-ES`).
@@ -225,6 +254,8 @@ data class TtsQueueProgress(
     val isPaused: Boolean = false,
     val isFinished: Boolean = false,
 )
+
+private val NoTtsFailure: StateFlow<TtsFailureReason?> = kotlinx.coroutines.flow.MutableStateFlow(null)
 
 private val NoTtsQueue: StateFlow<TtsQueueProgress?> = kotlinx.coroutines.flow.MutableStateFlow(null)
 

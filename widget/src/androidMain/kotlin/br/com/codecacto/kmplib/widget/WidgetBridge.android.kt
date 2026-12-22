@@ -62,7 +62,7 @@ actual object Widgets {
         scope.launch { runRefresher(ctx) }
     }
 
-    actual fun scheduleDailyRefresh(enabled: Boolean) = scheduleDailyRefresh(enabled, emptyList())
+    actual fun scheduleDailyRefresh(enabled: Boolean): Unit = scheduleDailyRefresh(enabled, emptyList())
 
     actual fun scheduleDailyRefresh(enabled: Boolean, extraTimes: List<LocalTime>) {
         val ctx = AndroidAppContext.get() ?: return
