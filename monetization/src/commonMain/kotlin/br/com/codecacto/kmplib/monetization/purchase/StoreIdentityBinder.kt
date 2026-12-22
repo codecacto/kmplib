@@ -3,12 +3,18 @@ package br.com.codecacto.kmplib.monetization.purchase
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertKind
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertReporter
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
@@ -120,6 +126,9 @@ internal interface StoreIdentityGateway {
  * - **A porta da compra compara IGUALDADE** ([ensureForPurchase]), não "não é anônimo": se o reset do
  *   logout e o identify do login seguinte falharem em sequência, a loja continua sendo a **conta
  *   anterior** do aparelho — não anônima —, e a compra (ou a restauração) iria para outra pessoa.
+ * - **Resposta atrasada não vale mais que a sessão** (2.403.0): o SDK não cancela uma troca que passou do
+ *   prazo, e ela pode concluir depois de a pessoa ter saído ou trocado de conta. Quando a resposta chega, a
+ *   loja é comparada com o sujeito corrente e, diferente, corrigida.
  * - **Nunca lança e nunca trava a tela.** Falha de `identify` vira alerta de pagamento
  *   ([PaymentAlertKind.IdentificacaoNaLojaFalhou]) — exceto rede (transitória, tenta de novo na porta
  *   da compra) e build sem loja (estado válido). O `detalhe` do alerta é só o motivo tipado: o id é do
@@ -250,15 +259,12 @@ class StoreIdentityBinder internal constructor(
     }
 
     /**
-     * Reaplica o sujeito corrente — chamado quando a loja passa a existir (inicialização tardia,
-     * depois do login): sem isto, o sujeito que chegou antes da loja só seria aplicado na compra.
-     */
-    /**
      * Reaplica o estado corrente na loja (2.305.1) — chame ao **voltar ao primeiro plano**
      * (`ON_RESUME`/`ON_START` da raiz) via `MonetizationManager.reconcileIdentity()`. Refaz o `identify`
      * da conta que não pegou e, em [StoreSubject.Anonymous], o reset que falhou: sem isto, um reset que
      * falhou na entrada da sessão só seria tentado de novo na porta da compra. Idempotente: com a loja
-     * já no estado certo, não chama nada. A lib não observa o ciclo de vida sozinha neste módulo.
+     * já no estado certo, não chama nada. A lib também chama quando a loja passa a existir depois do login
+     * (inicialização tardia). A lib não observa o ciclo de vida sozinha neste módulo.
      */
     suspend fun reconcile() {
         lock.withLock {
@@ -284,7 +290,7 @@ class StoreIdentityBinder internal constructor(
     private suspend fun identifyLocked(id: String): PurchaseIdentityError? {
         val current = store.currentAppUserId() ?: return null // sem loja: nada a identificar
         if (current == id) return null
-        val result = withTimeoutOrNull(StoreDeadlines.READ_MS) { store.identify(id) }
+        val result = askStore { store.identify(id) }
         if (result == null) {
             // Sem prazo, a trava ficaria presa e nenhuma compra nem troca de conta andaria.
             AppLogger.w(TAG, "identify sem resposta da loja")
@@ -299,6 +305,34 @@ class StoreIdentityBinder internal constructor(
         return reason
     }
 
+    /**
+     * A troca de identidade, com prazo para quem espera e **sem** prazo para a chamada: o SDK a conclui de
+     * qualquer jeito. A resposta que chega depois passa por [settleLate]. `null` = passou do prazo.
+     */
+    private suspend fun askStore(call: suspend () -> Result<Unit>): Result<Unit>? {
+        val scope = CoroutineScope(currentCoroutineContext().minusKey(Job) + SupervisorJob())
+        val answer = scope.async { call() }
+        return try {
+            withTimeoutOrNull(StoreDeadlines.READ_MS) { answer.await() }
+        } finally {
+            // Prazo vencido, ou quem chamou foi cancelado (tela fechada no meio).
+            if (!answer.isCompleted) {
+                scope.launch {
+                    answer.join()
+                    settleLate()
+                }
+            }
+        }
+    }
+
+    /** Deixa a loja com o sujeito de AGORA. Sem ninguém logado, a conta que entrou atrasada sai. */
+    private suspend fun settleLate() = lock.withLock {
+        if (!isManaged) return@withLock
+        val id = _subject.value
+        if (id != null) identifyLocked(id) else resetLocked()
+        Unit
+    }
+
     private fun normalize(subject: StoreSubject): StoreSubject =
         if (subject is StoreSubject.Account) StoreSubject.of(subject.id) else subject
 
@@ -306,7 +340,7 @@ class StoreIdentityBinder internal constructor(
         val current = store.currentAppUserId() ?: return
         if (PurchaseIdentity.isAnonymous(current)) return
         // Não-fatal: a porta da compra compara igualdade, então a conta anterior não vende.
-        val result = withTimeoutOrNull(StoreDeadlines.READ_MS) { store.resetIdentity() }
+        val result = askStore { store.resetIdentity() }
         if (result == null) {
             AppLogger.w(TAG, "resetIdentity sem resposta da loja")
         } else {

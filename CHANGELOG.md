@@ -57,6 +57,8 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
 - **monetization, app infantil:** restaurar passa pelo portão de pais, como a compra; recusa = `USER_CANCELLED`, sem erro na
   tela. O prazo de 60 s só conta depois da resposta do adulto. `ParentalGate.awaitPassOrRecent()` aceita a passagem dos
   últimos 2 minutos (só em memória; nunca para compra), para a rota que já exigiu o portão não perguntar duas vezes.
+- **monetization, identidade da loja:** troca de conta que a loja só conclui depois dos 15 s é comparada com quem está
+  logado agora; diferente, a loja volta para a conta corrente (ou para anônima, se a pessoa saiu).
 - **monetization, `DailyQuotaStore` (mudança de comportamento):** a contagem só zera quando a data AVANÇA. Data que recua
   mantém a contagem e a fila offline e passa a ser o dia corrente (antes, qualquer data diferente devolvia a cota). App
   que entregava datas fictícias a partir de 1970 para obter esse efeito não precisa mais do contorno; ao trocar para a

@@ -38,6 +38,7 @@ private class RecordingStore(
     var resetFails = false
     /** Segura o `identify` até o teste soltar — para provar a serialização. */
     var identifyGate: CompletableDeferred<Unit>? = null
+    var resetGate: CompletableDeferred<Unit>? = null
 
     override suspend fun identify(appUserId: String): Result<Unit> {
         calls += "identify:$appUserId"
@@ -49,6 +50,7 @@ private class RecordingStore(
 
     override suspend fun resetIdentity(): Result<Unit> {
         calls += "reset"
+        resetGate?.await()
         if (resetFails) return Result.failure(PurchaseIdentityException(PurchaseIdentityError.STORE, "simulado"))
         appUserId = PurchaseIdentity.ANONYMOUS_ID_PREFIX + "b"
         return Result.success(Unit)
@@ -401,6 +403,86 @@ class StoreIdentityBinderTest {
         store.identifyGate = null
         assertEquals(StoreIdentityStatus.BOUND, binder.ensureForPurchase())
         bind.cancel()
+    }
+
+    /** Deixa o `identify` de u1 passar dos 15 s; devolve o que o solta. */
+    private suspend fun lateIdentify(store: RecordingStore, binder: StoreIdentityBinder): CompletableDeferred<Unit> {
+        val gate = CompletableDeferred<Unit>()
+        store.identifyGate = gate
+        binder.sync("u1")
+        store.identifyGate = null
+        return gate
+    }
+
+    @Test
+    fun `resposta atrasada da conta que saiu e desfeita`() = runTest {
+        val store = RecordingStore()
+        val binder = StoreIdentityBinder(store)
+        val gate = lateIdentify(store, binder)
+        binder.sync(null)
+        assertEquals(listOf("identify:u1"), store.calls, "a loja ainda está anônima")
+
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("identify:u1", "reset"), store.calls)
+        assertTrue(PurchaseIdentity.isAnonymous(store.appUserId))
+    }
+
+    @Test
+    fun `resposta atrasada da conta anterior volta para a conta corrente`() = runTest {
+        val store = RecordingStore()
+        val binder = StoreIdentityBinder(store)
+        val gate = lateIdentify(store, binder)
+        binder.sync("u2")
+        assertEquals("u2", store.appUserId)
+
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("identify:u1", "identify:u2", "identify:u2"), store.calls)
+        assertEquals("u2", store.appUserId)
+    }
+
+    @Test
+    fun `resposta atrasada da propria conta nao chama a loja de novo`() = runTest {
+        val store = RecordingStore()
+        val binder = StoreIdentityBinder(store)
+        val gate = lateIdentify(store, binder)
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("identify:u1"), store.calls)
+        assertEquals("u1", store.appUserId)
+    }
+
+    @Test
+    fun `reset atrasado nao deixa anonima a conta que entrou depois`() = runTest {
+        val store = RecordingStore()
+        val binder = StoreIdentityBinder(store)
+        binder.sync("u1")
+        val gate = CompletableDeferred<Unit>()
+        store.resetGate = gate
+        binder.sync(null)
+        store.resetGate = null
+        binder.sync("u2")
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals("u2", store.appUserId)
+    }
+
+    @Test
+    fun `tela fechada no meio do identify tambem reconcilia`() = runTest {
+        val store = RecordingStore()
+        val binder = StoreIdentityBinder(store)
+        val gate = CompletableDeferred<Unit>()
+        store.identifyGate = gate
+        val screen = launch { binder.sync("u1") }
+        testScheduler.runCurrent()
+        screen.cancel()
+        testScheduler.runCurrent()
+        store.identifyGate = null
+        binder.sync(null)
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertTrue(PurchaseIdentity.isAnonymous(store.appUserId))
     }
 
     // ------------------------------------------------------------------ MonetizationManager
