@@ -5,9 +5,9 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
-## 2.405.0 — a compra confere a loja antes de vender, e a dúvida é da conta que comprou (não publicada)
+## 2.405.0 — a compra confere a loja antes de vender, e a dúvida é da conta que comprou (2026-12-22)
 
-> O `VERSION_NAME` sobe na publicação.
+> Conferência de segurança: conforme (22/12).
 >
 > **Provado** (no servidor, 22/12, já com a 2.404.0): a suíte inteira, 6.564 testes de unidade no Android e 3.381 no
 > desktop, 0 falhas e 15 pulados em cada (de tela, já pulados antes); todos os módulos e o umbrella compilam em Android e
@@ -31,8 +31,8 @@ Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja 
   a apaga; cada conta guarda a sua. Compra anônima passa a ser da primeira conta que entra. Dúvida gravada por versão
   anterior, sem conta, continua valendo para todas.
 - **monetization, troca de conta no meio:** mudou antes de a folha abrir (portão de pais ou leitura lenta), a compra não
-  abre, inclusive a de item avulso e consumível, que volta como cancelada; mudou com ela aberta, o resultado da compra ou
-  da restauração não aparece para quem entrou. Confirmação que chega depois, na abertura ou com a tela aberta, só libera
+  abre, inclusive a de item avulso e consumível, que volta como cancelada (**falta** a compra promovida da App Store,
+  abaixo); mudou com ela aberta, o resultado da compra ou da restauração não aparece para quem entrou. Confirmação que chega depois, na abertura ou com a tela aberta, só libera
   com a loja na conta logada.
 - **monetization, por que a loja não respondeu:** `readSubscriptionAtStore()` devolve `StoreSubscriptionRead` com o
   `StoreReadFailure` (`NO_NETWORK`, `STORE_UNAVAILABLE`, `TIMEOUT`, `ACCOUNT_CHANGED`); repositório próprio pode dizer o
@@ -46,6 +46,10 @@ Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja 
   `BackupArchive.MAX_ATTACHMENTS` anexos.
 - **ui, bloqueio no Android:** com a tela de bloqueio recusada pelo sistema e a de um SDK translúcido na frente (compra da
   loja), sair e voltar pela segunda vez punha sobre ela uma cobertura sem botão. Não põe mais.
+
+**Ainda não coberto:** na compra promovida da App Store, a regra "mudou de conta antes de a folha abrir, a compra não
+abre" não vale: trocar de conta com o portão de pais aberto ainda pode abrir a folha para quem entrou, em assinatura, item
+avulso e consumível. Fica para a próxima versão.
 
 **O que cada app remove ao adotar** (até lá funciona, e só lê a loja duas vezes):
 
@@ -61,7 +65,7 @@ Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja 
 - Nos quatro últimos, a conferência de conta que sair do provider tem de estar no `identityGate`.
 - Teste de app que comprava com `FakePurchaseRepository` já ativo, sem degraus, passa a ver a assinatura em vez da compra.
 
-## 2.404.0 — bloqueio do app acima de todas as janelas, fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
+## 2.404.0 — bloqueio do app acima de todas as janelas, fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (2026-12-22)
 
 > Conferência de segurança: conforme na 2ª rodada (22/12), nas duas partes.
 >

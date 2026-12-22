@@ -66,6 +66,8 @@ Falta provar no Mac ou num aparelho, na sandbox das duas lojas:
 
 ### Candidato à versão seguinte
 
+- [ ] **Compra promovida da App Store** (`guardPromoPurchase`): ler a conta no início e descartar se mudou antes de `start()`, na
+      assinatura e no ramo de item avulso e consumível.
 - [ ] `DirectUploadOutbox`: conferir também a credencial que sai (`boundTo(job.accountId)`). Pede antes garantir que
       `accountId` do app e `sessionAccount` devolvem o mesmo id; diferentes, o vídeo nunca subiria.
 - [ ] `PlanoConferido.kt`, copiado em Esquecido, Call Recorder e Chamada Fácil: "não consegui conferir a sua assinatura",
