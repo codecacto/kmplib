@@ -122,12 +122,23 @@ internal class IosScheduleRegistryFile(private val directory: String? = defaultD
 
     private val fileManager = NSFileManager.defaultManager
     private val path: String? = directory?.let { "$it/schedule.json" }
-    private var excludedFromBackup = false
+    private val folder = ScheduleRegistryFolder(
+        exists = { directory != null && fileManager.fileExistsAtPath(directory) },
+        create = {
+            directory != null && fileManager.createDirectoryAtPath(
+                path = directory,
+                withIntermediateDirectories = true,
+                attributes = null,
+                error = null,
+            )
+        },
+        excludeFromBackup = ::markOutOfBackup,
+    )
 
     override fun read(): ScheduleFileContent {
         val path = path ?: return ScheduleFileContent.Missing
         if (!fileManager.fileExistsAtPath(path)) return ScheduleFileContent.Missing
-        excludeFromBackup()
+        folder.keepOutOfBackup()
         val data = NSData.dataWithContentsOfFile(path) ?: return ScheduleFileContent.Locked
         val bytes = ByteArray(data.length.toInt())
         if (bytes.isNotEmpty()) bytes.usePinned { memcpy(it.addressOf(0), data.bytes, data.length) }
@@ -136,7 +147,7 @@ internal class IosScheduleRegistryFile(private val directory: String? = defaultD
 
     override fun write(text: String): Boolean {
         val path = path ?: return false
-        if (!ensureDirectory()) return false
+        if (!folder.prepareForWriting()) return false
         val bytes = text.encodeToByteArray()
         if (bytes.isEmpty()) return false
         val data = bytes.usePinned { NSData.create(bytes = it.addressOf(0), length = bytes.size.toULong()) }
@@ -153,25 +164,12 @@ internal class IosScheduleRegistryFile(private val directory: String? = defaultD
         return !fileManager.fileExistsAtPath(path) || fileManager.removeItemAtPath(path, null)
     }
 
-    private fun ensureDirectory(): Boolean {
+    private fun markOutOfBackup(): Boolean {
         val dir = directory ?: return false
-        val pronto = fileManager.fileExistsAtPath(dir) || fileManager.createDirectoryAtPath(
-            path = dir,
-            withIntermediateDirectories = true,
-            attributes = null,
-            error = null,
-        )
-        if (pronto) excludeFromBackup()
-        return pronto
-    }
-
-    /** Uma vez por instância, e de novo se falhar. */
-    private fun excludeFromBackup() {
-        val dir = directory ?: return
-        if (excludedFromBackup) return
-        excludedFromBackup = NSURL.fileURLWithPath(dir, isDirectory = true)
+        val marcada = NSURL.fileURLWithPath(dir, isDirectory = true)
             .setResourceValue(NSNumber(bool = true), NSURLIsExcludedFromBackupKey, null)
-        if (!excludedFromBackup) AppLogger.e(TAG, "não foi possível tirar os lembretes da cópia de segurança")
+        if (!marcada) AppLogger.e(TAG, "não foi possível tirar os lembretes da cópia de segurança")
+        return marcada
     }
 
     private companion object {

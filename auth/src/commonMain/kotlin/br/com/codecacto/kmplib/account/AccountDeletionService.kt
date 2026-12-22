@@ -263,11 +263,23 @@ class AccountDeletionService(
         //    Em own-auth a credencial saiu junto no passo 1: resta encerrar a sessão local, e o
         //    resultado é COMPLETO (nada ficou pendente).
         val resultado = if (credencialSaiNoWipe) {
-            auth.signOut()
+            // Falhar aqui não desfaz a exclusão nem pula o passo 3: a credencial já não existe no servidor.
+            try {
+                auth.signOut()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                AppLogger.w(TAG, "Conta excluída; signOut local falhou", e)
+            }
             AccountDeletionResult.Completed
         } else {
-            val exclusao = auth.deleteAccount()
-            val falha = exclusao.exceptionOrNull()
+            val falha = try {
+                auth.deleteAccount().exceptionOrNull()
+            } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                e
+            }
             when {
                 falha == null -> AccountDeletionResult.Completed
                 falha is AuthException.RequiresRecentLogin -> {

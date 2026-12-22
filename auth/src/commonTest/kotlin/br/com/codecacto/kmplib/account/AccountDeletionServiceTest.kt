@@ -295,6 +295,37 @@ class AccountDeletionServiceTest {
     }
 
     @Test
+    fun `sair da sessao falha depois do wipe - a limpeza do aparelho roda mesmo assim`() = runTest {
+        val eventos = mutableListOf<String>()
+        val service = AccountDeletionService(
+            api = api { _, _ -> HttpStatusCode.NoContent to "" },
+            auth = object : IAuthRepository by FakeAuth(user) {
+                override suspend fun signOut() { error("cofre indisponivel") }
+            },
+            credencialSaiNoWipe = true,
+            localData = Purger(eventos),
+        )
+
+        assertEquals(AccountDeletionResult.Completed, service.deleteAccountAndData().getOrNull())
+        assertTrue("purge:conta-a" in eventos, "$eventos")
+    }
+
+    @Test
+    fun `excluir a conta lanca depois do wipe - a limpeza do aparelho roda mesmo assim`() = runTest {
+        val eventos = mutableListOf<String>()
+        val service = AccountDeletionService(
+            api = api { _, _ -> HttpStatusCode.NoContent to "" },
+            auth = object : IAuthRepository by FakeAuth(user) {
+                override suspend fun deleteAccount(password: String?): Result<Unit> = error("sdk indisponivel")
+            },
+            localData = Purger(eventos),
+        )
+
+        assertEquals(AccountDeletionResult.DataWipedAccountPending, service.deleteAccountAndData().getOrNull())
+        assertTrue("purge:conta-a" in eventos, "$eventos")
+    }
+
+    @Test
     fun `espelho sem titular - a limpeza local e recusada e o wipe segue`() = runTest {
         val eventos = mutableListOf<String>()
         val service = AccountDeletionService(

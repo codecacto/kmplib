@@ -284,11 +284,9 @@ internal class FileNotificationScheduleStore(
             preferences.legacyItems = null
             return true
         }
+        // Nem ainda sem migrar se escreve no lugar antigo: ele entra na cópia de segurança. A mudança vira pendência.
         AppLogger.e(TAG, "Registro de notificações não pôde ser gravado em arquivo")
-        // Ainda sem migrar, o lugar antigo é o que se lê: a mudança vale nele. Fora disso ele não volta a ser usado.
-        if (preferences.legacyItems == null || file.read() !is ScheduleFileContent.Missing) return false
-        preferences.legacyItems = raw
-        return true
+        return false
     }
 
     /** As pendências entraram no registro. As de conteúdo desconhecido continuam: só o sistema as tem. */

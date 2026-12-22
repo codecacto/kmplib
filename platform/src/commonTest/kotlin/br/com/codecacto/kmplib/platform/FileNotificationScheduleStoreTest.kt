@@ -52,6 +52,17 @@ class FileNotificationScheduleStoreTest {
         override fun <T> withLock(block: () -> T): T = block()
     }
 
+    /** A pasta de verdade por cima do arquivo falso: só grava se a marca de fora do backup pegar. */
+    private class FileInFolder(private val inner: FakeFile) : ScheduleRegistryFile {
+        var existe = false
+        var marca = true
+        var tentativas = 0
+        private val pasta = ScheduleRegistryFolder({ existe }, { existe = true; true }, { tentativas++; marca })
+        override fun read() = inner.read().also { if (it !is ScheduleFileContent.Missing) pasta.keepOutOfBackup() }
+        override fun write(text: String) = pasta.prepareForWriting() && inner.write(text)
+        override fun delete() = inner.delete()
+    }
+
     private val file = FakeFile()
     private val prefs = FakePreferences()
     private var memory = ScheduleRegistryMemory()
@@ -94,6 +105,42 @@ class FileNotificationScheduleStoreTest {
         assertNull(prefs.legacyItems)
         assertEquals(setOf(1, 2, 3), store().ids(), "agora lê do arquivo")
         assertFalse(store().wasUnreadable)
+    }
+
+    @Test
+    fun `sem a marca de fora do backup nenhum texto e gravado e o lembrete fica`() {
+        val naPasta = FileInFolder(file)
+        fun store() = FileNotificationScheduleStore(naPasta, prefs, SemTrava, memory)
+        naPasta.marca = false
+        assertFalse(store().save(item(1)))
+        assertNull(file.text)
+        assertEquals(setOf(1), store().ids(), "segue valendo neste processo")
+        assertTrue(naPasta.tentativas >= 2, "tenta marcar de novo")
+
+        naPasta.marca = true
+        assertEquals(setOf(1), store().ids())
+        assertTrue("Remédio 1" in file.text.orEmpty(), "a pendencia entra assim que a marca pega")
+        val depoisDeMarcar = naPasta.tentativas
+        store().save(item(2))
+        assertEquals(depoisDeMarcar, naPasta.tentativas)
+
+        naPasta.existe = false // a pasta foi apagada e nasce outra, sem a marca
+        naPasta.marca = false
+        assertFalse(store().save(item(3)))
+        assertFalse("Remédio 3" in file.text.orEmpty())
+        assertEquals(setOf(1, 2, 3), store().ids())
+    }
+
+    @Test
+    fun `lembrete novo nao vai para o lugar antigo quando o arquivo nao grava`() {
+        prefs.legacyItems = json(1)
+        file.full = true
+        assertFalse(agendar(item(2)))
+        assertFalse("Remédio 2" in prefs.legacyItems.orEmpty(), "o lugar antigo entra na copia de seguranca")
+        assertEquals(setOf(1, 2), store().ids())
+        file.full = false
+        assertEquals(setOf(1, 2), store().ids())
+        assertNull(prefs.legacyItems)
     }
 
     @Test
