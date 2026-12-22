@@ -7,6 +7,7 @@ import br.com.codecacto.kmplib.sync.SyncStore
 import br.com.codecacto.kmplib.sync.db.Synced_entity
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOn
@@ -136,7 +137,9 @@ data class RestPage<T>(
  *
  * | Falha | O que acontece com a escrita |
  * |---|---|
- * | transporte / 5xx / 408 / 429 / 401 pós-refresh | vai para a **outbox** e retenta (devolve `Success`) |
+ * | transporte / 5xx / 408 / 401 pós-refresh | vai para a **outbox** e retenta (devolve `Success`) |
+ * | 429 | vai para a **outbox** sem contar tentativa, e a fila inteira espera o `Retry-After` (2.404.0) |
+ * | sessão de outra conta | o pedido não sai ([DomainApiClient.boundTo]); a fila fica como está (2.404.0) |
  * | 4xx de validação / 403 / 404 | `OnlineFirst`: nada persistido, devolve `Error` (o formulário corrige) · `LocalFirst`: linha fica [RestRowState.Failed], com o erro **preservado e visível** |
  * | **402** | `DomainResult.Quota` (Paywall) — semântica intacta |
  *
@@ -197,6 +200,7 @@ data class RestPage<T>(
  *   página do backend** (senão o servidor clampa e a parada por "página incompleta" dispararia cedo).
  * @param writeMode caminho da escrita — ver [RestWriteMode]. Default [RestWriteMode.OnlineFirst]
  *   (compatível). Use [RestWriteMode.LocalFirst] quando o toque do usuário **é o registro**.
+ * @param nowMillis relógio (injetável para teste).
  */
 open class OfflineFirstRestRepository<T : Any>(
     protected val api: DomainApiClient,
@@ -207,7 +211,13 @@ open class OfflineFirstRestRepository<T : Any>(
     private val clientIdFactory: () -> String = ::newRestClientId,
     protected val refreshPageSize: Int = DEFAULT_REFRESH_PAGE_SIZE,
     protected val writeMode: RestWriteMode = RestWriteMode.OnlineFirst,
+    nowMillis: () -> Long = ::currentTimeMillis,
 ) : RestCrudSyncParticipant {
+
+    /** Limite de requisições do servidor (429): para a fila inteira, sem contar tentativa (2.404.0). */
+    private val rateLimit = RateLimitGate(nowMillis)
+
+    override val pause: StateFlow<RestSyncPause?> get() = rateLimit.pause
 
     /** Espelho local da entidade — exposto para os endpoints custom do app reconciliarem o cache. */
     val mirror: RestEntityMirror<T> = RestEntityMirror(
@@ -380,7 +390,7 @@ open class OfflineFirstRestRepository<T : Any>(
     /** Cache-first: se não estiver no espelho, busca por `GET {collection}/{id}`. */
     suspend fun getById(id: String): DomainResult<T?> {
         mirror.get(id)?.let { return DomainResult.Success(it) }
-        return when (val r = api.getJson(itemPath(canonicalId(id)))) {
+        return when (val r = api.forOwner(accountNow()).getJson(itemPath(canonicalId(id)))) {
             is DomainResult.Success -> DomainResult.Success(decodeOrNull(r.data))
             is DomainResult.Quota -> r
             is DomainResult.Error -> if (r.code == 404) DomainResult.Success(null) else r
@@ -398,23 +408,39 @@ open class OfflineFirstRestRepository<T : Any>(
     suspend fun create(model: T): DomainResult<T> =
         if (writeMode == RestWriteMode.LocalFirst) createLocalFirst(model) else createOnlineFirst(model)
 
-    private suspend fun createOnlineFirst(model: T): DomainResult<T> =
-        when (val r = api.postJson(collection, descriptor.encodeBody(model))) {
+    private suspend fun createOnlineFirst(model: T): DomainResult<T> {
+        val titular = accountNow()
+        return when (val r = api.forOwner(titular).postJson(collection, descriptor.encodeBody(model))) {
             is DomainResult.Success -> {
+                rateLimit.onAccepted()
                 val saved = decodeOrNull(r.data) ?: return DomainResult.Error(INVALID_RESPONSE_CODE, INVALID_RESPONSE_MESSAGE)
-                mirror.putClean(saved); DomainResult.Success(saved)
+                // O servidor já aceitou; só não se grava no espelho de quem entrou no meio do caminho.
+                if (aindaTitular(titular)) mirror.putClean(saved)
+                DomainResult.Success(saved)
             }
             is DomainResult.Quota -> r
-            is DomainResult.Error -> if (classifyRestFailure(r.code).isRetryable) {
+            is DomainResult.Error -> if (podeEnfileirar(r, titular)) {
                 // Rede ausente OU servidor instável: a escrita vai para a outbox e converge sozinha.
                 val local = descriptor.withLocalId(model, clientIdFactory())
                 mirror.putDirty(local, SyncOpType.CREATE)
-                if (!r.isOffline) mirror.bumpAttempt(descriptor.idOf(local), r.message)
+                contarFalha(descriptor.idOf(local), titular, r)
                 DomainResult.Success(local)
             } else {
                 r // terminal/402: nada persistido — o formulário mostra o erro e corrige.
             }
         }
+    }
+
+    /** A escrita que falhou com [erro] entra na outbox? Nunca se a conta mudou: seria a fila de outra pessoa. */
+    private fun podeEnfileirar(erro: DomainResult.Error, titular: String): Boolean =
+        !erro.isAccountChanged && classifyRestFailure(erro.code).isRetryable && aindaTitular(titular)
+
+    /** Falha retentável de uma escrita direta: o 429 pausa a fila; sem rede não conta; o resto conta tentativa. */
+    private fun contarFalha(id: String, titular: String, erro: DomainResult.Error) = when {
+        erro.isRateLimited -> rateLimit.onRateLimited(titular, erro)
+        erro.isOffline -> Unit
+        else -> mirror.bumpAttempt(id, erro.message)
+    }
 
     private suspend fun createLocalFirst(model: T): DomainResult<T> {
         val local = descriptor.withLocalId(model, clientIdFactory())
@@ -429,7 +455,11 @@ open class OfflineFirstRestRepository<T : Any>(
      * recusa terminal/402 ⇒ a linha vira `Failed` e a chamada devolve o erro.
      */
     private suspend fun writeThrough(handle: String, local: T): DomainResult<T> {
-        val desfecho = sendLock.withLock { sendRow(handle, SendContext(accountNow(), emptyMap())) }
+        val desfecho = sendLock.withLock {
+            val ctx = SendContext(accountNow(), emptyMap())
+            // Servidor pediu para esperar: a escrita já está na fila e sobe com ela.
+            if (rateLimit.isPaused(ctx.titular)) SendOutcome.RateLimited else sendRow(handle, ctx)
+        }
         return when (desfecho) {
             is SendOutcome.Sent -> DomainResult.Success(desfecho.model ?: local)
             is SendOutcome.Refused -> desfecho.result
@@ -467,15 +497,22 @@ open class OfflineFirstRestRepository<T : Any>(
     }
 
     private suspend fun updateOnlineFirst(model: T): DomainResult<T> = sendLock.withLock {
-        when (val r = api.putJson(itemPath(descriptor.idOf(model)), descriptor.encodeBody(model))) {
+        val titular = accountNow()
+        val id = descriptor.idOf(model)
+        val existia = mirror.rowFor(id) != null
+        // Grava no aparelho? Não, se a conta mudou ou se a linha saiu do espelho durante o envio (limpeza).
+        fun cabeGravar() = aindaTitular(titular) && (!existia || mirror.rowFor(id) != null)
+        when (val r = api.forOwner(titular).putJson(itemPath(id), descriptor.encodeBody(model))) {
             is DomainResult.Success -> {
+                rateLimit.onAccepted()
                 val saved = decodeOrNull(r.data) ?: model
-                mirror.confirm(saved); DomainResult.Success(saved)
+                if (cabeGravar()) mirror.confirm(saved)
+                DomainResult.Success(saved)
             }
             is DomainResult.Quota -> r
-            is DomainResult.Error -> if (classifyRestFailure(r.code).isRetryable) {
+            is DomainResult.Error -> if (podeEnfileirar(r, titular) && cabeGravar()) {
                 mirror.putDirty(model, SyncOpType.UPDATE)
-                if (!r.isOffline) mirror.bumpAttempt(descriptor.idOf(model), r.message)
+                contarFalha(id, titular, r)
                 DomainResult.Success(model)
             } else {
                 r
@@ -505,9 +542,17 @@ open class OfflineFirstRestRepository<T : Any>(
             mirror.removeHard(handle)
             return@withLock DomainResult.Success(Unit)
         }
+        val titular = accountNow()
         val id = canonicalId(handle)
-        if (writeMode == RestWriteMode.LocalFirst) mirror.tombstone(id)
-        when (val r = api.delete(itemPath(id))) {
+        if (writeMode == RestWriteMode.LocalFirst) {
+            mirror.tombstone(id)
+            // Servidor pediu para esperar: a exclusão já está na fila.
+            if (rateLimit.isPaused(titular)) return@withLock DomainResult.Success(Unit)
+        }
+        val r = api.forOwner(titular).delete(itemPath(id))
+        // A conta mudou durante o pedido: nada se escreve no espelho de quem entrou.
+        if (!aindaTitular(titular)) return@withLock if (r is DomainResult.Error && r.code == 404) DomainResult.Success(Unit) else r
+        when (r) {
             is DomainResult.Success -> { mirror.removeHard(id); DomainResult.Success(Unit) }
             is DomainResult.Quota -> {
                 if (writeMode == RestWriteMode.LocalFirst) mirror.markFailed(id, 402, quotaMessage(r))
@@ -515,9 +560,11 @@ open class OfflineFirstRestRepository<T : Any>(
             }
             is DomainResult.Error -> when {
                 r.code == 404 -> { mirror.removeHard(id); DomainResult.Success(Unit) }
+                // Sessão de outra conta: o pedido não saiu. Em local-first a exclusão já está na fila do dono.
+                r.isAccountChanged -> if (writeMode == RestWriteMode.LocalFirst) DomainResult.Success(Unit) else r
                 classifyRestFailure(r.code).isRetryable -> {
                     mirror.tombstone(id)
-                    if (!r.isOffline) mirror.bumpAttempt(id, r.message)
+                    contarFalha(id, titular, r)
                     DomainResult.Success(Unit)
                 }
                 else -> {
@@ -546,13 +593,20 @@ open class OfflineFirstRestRepository<T : Any>(
      * Parada: página vazia, **página incompleta** (`items.size < size`), `total` alcançado
      * (`page*size >= total`, quando o envelope o expõe), ou **nenhum id novo** (salvaguarda contra
      * backend que ignora `?page=` e repete a lista). Limite duro [MAX_REFRESH_PAGES] anti-loop.
+     *
+     * O que o servidor confirmou **depois** de a leitura começar (salvar no formulário durante o download) não é
+     * removido nem trocado pela versão da lista (2.404.0): resolve-se na leitura seguinte.
      */
-    override suspend fun refresh(): Boolean {
+    override suspend fun refresh(): Boolean = mirror.readingList { leitura -> baixarTudo(leitura) }
+
+    private suspend fun baixarTudo(leitura: RestListRead): Boolean {
         val titular = accountNow()
+        // Cada página sai com a credencial do titular, ou não sai: a lista de outra conta nem chega aqui.
+        val leitor = api.forOwner(titular)
         val accumulated = LinkedHashMap<String, T>()
         var page = 1
         while (page <= MAX_REFRESH_PAGES) {
-            when (val r = api.getJson(pagedPath(page, refreshPageSize))) {
+            when (val r = leitor.getJson(pagedPath(page, refreshPageSize))) {
                 is DomainResult.Success -> {
                     val decoded = runCatching { descriptor.decodePage(r.data) }.getOrNull() ?: return false
                     val before = accumulated.size
@@ -570,7 +624,7 @@ open class OfflineFirstRestRepository<T : Any>(
         // O titular pode ter mudado entre o GET e a escrita: reconciliar agora gravaria o dado de
         // quem saiu dentro do bucket de quem entrou.
         if (!aindaTitular(titular)) return false
-        mirror.reconcile(accumulated.values.toList())
+        mirror.reconcile(accumulated.values.toList(), leitura)
         return true
     }
 
@@ -582,16 +636,19 @@ open class OfflineFirstRestRepository<T : Any>(
      * + metadados) para a UI paginar (`hasNextPage`). Distinto do [refresh] (dataset completo + reconcile).
      * Candidato C-02 do ReciboFácil.
      */
-    suspend fun refreshPage(page: Int = 1, size: Int = refreshPageSize): DomainResult<RestPage<T>> {
+    suspend fun refreshPage(page: Int = 1, size: Int = refreshPageSize): DomainResult<RestPage<T>> =
+        mirror.readingList { leitura -> baixarPagina(page, size, leitura) }
+
+    private suspend fun baixarPagina(page: Int, size: Int, leitura: RestListRead): DomainResult<RestPage<T>> {
         val titular = accountNow()
-        return when (val r = api.getJson(pagedPath(page, size))) {
+        return when (val r = api.forOwner(titular).getJson(pagedPath(page, size))) {
             is DomainResult.Success -> {
                 val decoded = runCatching { descriptor.decodePage(r.data) }.getOrNull()
                     ?: return DomainResult.Error(INVALID_RESPONSE_CODE, INVALID_RESPONSE_MESSAGE)
                 if (!aindaTitular(titular)) {
                     DomainResult.Error(ACCOUNT_CHANGED_CODE, ACCOUNT_CHANGED_MESSAGE)
                 } else {
-                    mirror.mergeClean(decoded.items)
+                    mirror.mergeClean(decoded.items, leitura)
                     DomainResult.Success(decoded)
                 }
             }
@@ -629,6 +686,7 @@ open class OfflineFirstRestRepository<T : Any>(
      */
     override suspend fun drainOutbox(parentRemap: Map<String, String>): Map<String, String> {
         val ctx = SendContext(accountNow(), parentRemap)
+        if (rateLimit.isPaused(ctx.titular)) return ctx.added
         var fila = mirror.drainableRows().map { it.local_id }
         // Linha segurada por apontar para um pai ainda não criado ganha outra volta se, nesta mesma
         // drenagem, algum pai foi criado — é o que resolve pai e filho da MESMA entidade num ciclo só,
@@ -641,6 +699,7 @@ open class OfflineFirstRestRepository<T : Any>(
                 when (sendLock.withLock { sendRow(localId, ctx) }) {
                     SendOutcome.OwnerChanged -> return abortarPush(ctx.added)
                     SendOutcome.Offline -> return ctx.added // sem rede: o resto também não vai
+                    SendOutcome.RateLimited -> return ctx.added // 429: o resto levaria o mesmo não
                     SendOutcome.Held -> seguradas += localId
                     else -> Unit
                 }
@@ -653,6 +712,9 @@ open class OfflineFirstRestRepository<T : Any>(
     /** Estado de um envio (drenagem ou escrita direta): titular, remap do ciclo e pais pendentes. */
     private inner class SendContext(val titular: String, val parentRemap: Map<String, String>) {
         val added = mutableMapOf<String, String>()
+
+        /** O cliente que só fala em nome do titular deste envio. */
+        val envio: DomainApiClient = api.forOwner(titular)
 
         /** Cache do ciclo: um id resolvido uma vez não volta ao banco (nem repete o "não migrou"). */
         private val cache = HashMap<String, String?>()
@@ -726,12 +788,13 @@ open class OfflineFirstRestRepository<T : Any>(
         val enviado = row.payload_json
         return when (op) {
             SyncOpType.CREATE -> {
-                val r = api.postJson(collection, ctx.bodyOf(model))
+                val r = ctx.envio.postJson(collection, ctx.bodyOf(model))
                 // A resposta chegou DEPOIS de um login/logout: escrever agora criaria o registro
                 // de quem saiu dentro do espelho de quem entrou. Fail-closed — ver [abortarPush].
                 if (!aindaTitular(ctx.titular)) return SendOutcome.OwnerChanged
                 when (r) {
                     is DomainResult.Success -> {
+                        rateLimit.onAccepted()
                         val saved = decodeOrNull(r.data)
                         if (saved == null) {
                             // Aceito, resposta ilegível: retentar duplicaria o registro no servidor.
@@ -750,35 +813,37 @@ open class OfflineFirstRestRepository<T : Any>(
                             SendOutcome.Sent(saved)
                         }
                     }
-                    is DomainResult.Error -> failure(row, enviado, r)
+                    is DomainResult.Error -> failure(row, enviado, r, ctx)
                     is DomainResult.Quota -> refuse(row, enviado, 402, quotaMessage(r), r)
                 }
             }
             // A URL usa o id do SERVIDOR da linha (a chave que ele conhece), não o id que por
             // acaso está dentro do payload — que pode ser um handle antigo.
             SyncOpType.UPDATE -> {
-                val r = api.putJson(itemPath(row.server_id ?: descriptor.idOf(model)), ctx.bodyOf(model))
+                val r = ctx.envio.putJson(itemPath(row.server_id ?: descriptor.idOf(model)), ctx.bodyOf(model))
                 if (!aindaTitular(ctx.titular)) return SendOutcome.OwnerChanged
                 when (r) {
                     is DomainResult.Success -> {
+                        rateLimit.onAccepted()
                         val saved = decodeOrNull(r.data) ?: model
                         mirror.settleSent(row.local_id, enviado, saved, descriptor::withId)
                         SendOutcome.Sent(saved)
                     }
-                    is DomainResult.Error -> failure(row, enviado, r)
+                    is DomainResult.Error -> failure(row, enviado, r, ctx)
                     is DomainResult.Quota -> refuse(row, enviado, 402, quotaMessage(r), r)
                 }
             }
             SyncOpType.DELETE -> {
-                val r = api.delete(itemPath(row.server_id ?: descriptor.idOf(model)))
+                val r = ctx.envio.delete(itemPath(row.server_id ?: descriptor.idOf(model)))
                 if (!aindaTitular(ctx.titular)) return SendOutcome.OwnerChanged
                 when {
                     r is DomainResult.Success || (r is DomainResult.Error && r.code == 404) -> {
+                        rateLimit.onAccepted()
                         // 404: já não existe lá. Só sai do aparelho se continua excluída aqui.
                         if (mirror.rowFor(row.local_id)?.deleted != 0L) mirror.removeHard(row.local_id)
                         SendOutcome.Sent(null)
                     }
-                    r is DomainResult.Error -> failure(row, enviado, r)
+                    r is DomainResult.Error -> failure(row, enviado, r, ctx)
                     r is DomainResult.Quota -> refuse(row, enviado, 402, quotaMessage(r), r)
                     else -> SendOutcome.Skipped
                 }
@@ -790,9 +855,14 @@ open class OfflineFirstRestRepository<T : Any>(
     private fun aindaIgual(row: Synced_entity, enviado: String): Boolean =
         mirror.rowFor(row.local_id)?.payload_json == enviado
 
-    /** Falha de envio: rede → pausa; retentável → conta tentativa; terminal → recusa. */
-    private fun failure(row: Synced_entity, enviado: String, error: DomainResult.Error): SendOutcome<T> =
-        when (classifyRestFailure(error.code)) {
+    /** Falha de envio: rede, 429 e sessão de outra conta → pausa; retentável → conta tentativa; terminal → recusa. */
+    private fun failure(row: Synced_entity, enviado: String, error: DomainResult.Error, ctx: SendContext): SendOutcome<T> =
+        if (error.isAccountChanged) {
+            SendOutcome.OwnerChanged
+        } else if (error.isRateLimited) {
+            rateLimit.onRateLimited(ctx.titular, error)
+            SendOutcome.RateLimited
+        } else when (classifyRestFailure(error.code)) {
             RestFailureClass.Offline -> SendOutcome.Offline
             RestFailureClass.Retryable -> { mirror.bumpAttempt(row.local_id, error.message); SendOutcome.Retryable }
             RestFailureClass.Terminal, RestFailureClass.Quota -> refuse(row, enviado, error.code, error.message, error)
@@ -874,7 +944,7 @@ open class OfflineFirstRestRepository<T : Any>(
          * Sentinela: a conta dona do espelho mudou no meio da operação (login/logout). Nada foi
          * escrito — o dado lido pertence a quem saiu, e gravá-lo agora o colocaria na conta errada.
          */
-        const val ACCOUNT_CHANGED_CODE: Int = -4
+        const val ACCOUNT_CHANGED_CODE: Int = DomainResult.ACCOUNT_CHANGED_CODE
         const val ACCOUNT_CHANGED_MESSAGE: String = "A conta mudou durante a sincronização."
     }
 }
@@ -893,6 +963,9 @@ fun newRestClientId(): String =
 
 private var restClientIdCounter: Long = 0L
 
+/** O cliente em nome do dono do espelho; sem escopo de conta (app de uma conta só), o próprio cliente. */
+internal fun DomainApiClient.forOwner(account: String): DomainApiClient = if (account.isBlank()) this else boundTo(account)
+
 /** Desfecho do envio de UMA linha da outbox (2.328.0). */
 private sealed class SendOutcome<out M> {
     /** Aceito. [model] = a versão do servidor (`null` numa exclusão). */
@@ -907,10 +980,13 @@ private sealed class SendOutcome<out M> {
     /** Sem rede: a drenagem para (o resto também não iria). */
     data object Offline : SendOutcome<Nothing>()
 
-    /** Falha retentável (5xx/408/429/401): fica na outbox, com a tentativa contada. */
+    /** O servidor pediu para esperar (429): a fila para, sem contar tentativa. */
+    data object RateLimited : SendOutcome<Nothing>()
+
+    /** Falha retentável (5xx/408/401): fica na outbox, com a tentativa contada. */
     data object Retryable : SendOutcome<Nothing>()
 
-    /** O titular do espelho mudou durante o envio: nada é escrito. */
+    /** O titular do espelho mudou durante o envio, ou a sessão já é de outra conta: nada é escrito. */
     data object OwnerChanged : SendOutcome<Nothing>()
 
     /** Recusa terminal ou 402 da versão enviada (a linha virou `Failed`). */

@@ -80,14 +80,28 @@ import kotlinx.serialization.json.jsonObject
  * no `kmplib-ui`). App com mais de um idioma passa [textsProvider] — `{ loadDomainApiTexts() }` do
  * `kmplib-ui` lê os 4 idiomas da fábrica no idioma da tela, **a cada erro** (troca de idioma com o
  * processo vivo não deixa mensagem velha). Com [textsProvider], [texts] é ignorado.
+ *
+ * ### Dono do pedido (2.404.0)
+ * O token é lido da sessão ATUAL a cada pedido. Se uma conta sai e outra entra com a sincronização em curso, o que
+ * era da primeira subiria com a credencial da segunda. [sessionAccount] diz de quem é cada token, e [boundTo] devolve
+ * a visão deste cliente que só fala em nome de uma conta. Sem [sessionAccount], tudo segue como antes, com aviso no
+ * log na primeira vez que a fila pedir a conferência.
+ *
+ * @param sessionAccount de quem é o token que está saindo. [DomainSessionAccount.fromToken] serve a own-auth e
+ *   Firebase quando o escopo do espelho é o id da conta.
  */
 class DomainApiClient(
     private val httpClient: HttpClient,
     private val tokenProvider: DomainTokenProvider,
-    baseUrl: String,
+    private val baseUrl: String,
     private val texts: DomainApiTexts = DomainApiTexts(),
     private val textsProvider: (suspend () -> DomainApiTexts)? = null,
+    private val sessionAccount: DomainSessionAccount? = null,
 ) {
+    /** A única conta em nome de quem esta visão fala; `null` = a da sessão, qualquer que seja. */
+    private var boundAccount: String? = null
+    private var unguardedLogged = false
+
     private val root: String = baseUrl.trimEnd('/')
     private val host: String = runCatching { Url(root).host }.getOrDefault("")
 
@@ -98,7 +112,41 @@ class DomainApiClient(
         baseUrl: String,
         texts: DomainApiTexts = DomainApiTexts(),
         textsProvider: (suspend () -> DomainApiTexts)? = null,
-    ) : this(httpClient, auth.asDomainTokenProvider(), baseUrl, texts, textsProvider)
+        sessionAccount: DomainSessionAccount? = null,
+    ) : this(httpClient, auth.asDomainTokenProvider(), baseUrl, texts, textsProvider, sessionAccount)
+
+    /** `true` se este cliente sabe de quem é cada token — sem isso [boundTo] não tem o que conferir. */
+    val checksSessionAccount: Boolean get() = sessionAccount != null
+
+    /**
+     * Este cliente falando **só em nome de [accountId]** (2.404.0): antes de cada pedido, e de novo na repetição
+     * depois de um 401, confere que a credencial que vai sair é dessa conta. Não sendo (ou sem ninguém logado), o
+     * pedido **não sai** e volta [DomainResult.Error.isAccountChanged].
+     *
+     * As filas da lib já o usam com o dono do espelho. Use também no endpoint próprio que envia dado guardado:
+     * `api.boundTo(store.accountScope.value).patchJson(...)`. Sem `sessionAccount` no construtor, devolve um cliente
+     * que se comporta como este.
+     */
+    fun boundTo(accountId: String): DomainApiClient {
+        if (sessionAccount == null && !unguardedLogged) {
+            unguardedLogged = true
+            AppLogger.w(TAG, "DomainApiClient sem sessionAccount: a fila não confere de quem é a credencial do envio.")
+        }
+        return DomainApiClient(httpClient, tokenProvider, baseUrl, texts, textsProvider, sessionAccount)
+            .also { it.boundAccount = accountId }
+    }
+
+    /** A credencial [token] pode sair nesta visão? */
+    private suspend fun ownsRequest(token: String?): Boolean {
+        val dono = boundAccount ?: return true
+        val quem = sessionAccount ?: return true
+        return quem.accountIdOf(token) == dono
+    }
+
+    private suspend fun accountChanged(): DomainResult.Error {
+        AppLogger.w(TAG, "Pedido não enviado: a conta da sessão não é a dona do que seria enviado.")
+        return DomainResult.Error(DomainResult.ACCOUNT_CHANGED_CODE, currentTexts().sessionExpired)
+    }
 
     /** Os textos da vez: o do provedor (idioma da tela) ou os fixos. Provedor que falha cai nos fixos. */
     private suspend fun currentTexts(): DomainApiTexts =
@@ -721,6 +769,7 @@ class DomainApiClient(
         }
         return try {
             val token = tokenProvider.token(forceRefresh = false)
+            if (!ownsRequest(token)) return accountChanged()
             val response = block(token)
             when {
                 response.status.value != 401 -> classify(response, notModifiedIsSuccess)
@@ -730,6 +779,7 @@ class DomainApiClient(
                 isReauthChallenge(response) -> classify(response, notModifiedIsSuccess)
                 else -> {
                     val fresh = tokenProvider.token(forceRefresh = true)
+                    if (!ownsRequest(fresh)) return accountChanged()
                     classify(block(fresh), notModifiedIsSuccess)
                 }
             }
@@ -1188,6 +1238,9 @@ sealed class DomainResult<out T> {
             get() = (details[RETRY_AFTER_DETAIL] ?: (detail(RETRY_AFTER_DETAIL) as? JsonPrimitive)?.contentOrNull)
                 ?.trim()?.toLongOrNull()?.takeIf { it >= 0 }
 
+        /** `true` se o pedido **não saiu** porque a sessão já é de outra conta (2.404.0) — ver [DomainApiClient.boundTo]. */
+        val isAccountChanged: Boolean get() = code == ACCOUNT_CHANGED_CODE
+
         /**
          * `true` no 402 de **conta bloqueada por assinatura** (2.300.0) — `TRIAL_EXPIRED` ou
          * `SUBSCRIPTION_REQUIRED`. Não é erro da tela: o `SubscriptionBlockGate` já a cobriu (com o
@@ -1230,6 +1283,9 @@ sealed class DomainResult<out T> {
     companion object {
         /** Código sentinela de "sem conexão / falha de transporte" (não é um status HTTP). */
         const val OFFLINE_CODE: Int = -1
+
+        /** Código sentinela de "a sessão é de outra conta" — [Error.isAccountChanged]. */
+        const val ACCOUNT_CHANGED_CODE: Int = -4
 
         /** Chave de `details` com o recuo em segundos ([Error.retryAfterSeconds]). */
         const val RETRY_AFTER_DETAIL: String = "retryAfterSeconds"

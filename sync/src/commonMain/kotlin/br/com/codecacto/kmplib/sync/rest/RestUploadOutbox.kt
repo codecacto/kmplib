@@ -7,6 +7,7 @@ import br.com.codecacto.kmplib.core.util.currentTimeMillis
 import br.com.codecacto.kmplib.sync.SyncOpType
 import br.com.codecacto.kmplib.sync.SyncStore
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -131,6 +132,11 @@ class RestUploadOutbox(
      * limpeza feita de dentro de [withDrainPaused] não espera a si mesma.
      */
     private val drainMutex = ReentrantSyncLock()
+
+    /** Limite de requisições do servidor (429): para a fila inteira, sem contar tentativa (2.404.0). */
+    private val rateLimit = RateLimitGate(nowMillis)
+
+    override val pause: StateFlow<RestSyncPause?> get() = rateLimit.pause
 
     // -- Leitura / estado para a UI ----------------------------------------
 
@@ -320,12 +326,12 @@ class RestUploadOutbox(
      * Retry **explícito** de um upload recusado: volta à fila drenável e **zera o recuo** (o usuário
      * pediu agora). Devolve `false` se não havia upload recusado com esse id.
      */
-    suspend fun requeue(uploadId: String): Boolean {
-        val linha = mirror.rowFor(uploadId) ?: return false
-        if (linha.failed == 0L) return false
+    suspend fun requeue(uploadId: String): Boolean = writeMutex.withLock {
+        val linha = mirror.rowFor(uploadId) ?: return@withLock false
+        if (linha.failed == 0L) return@withLock false
         mirror.clearFailure(uploadId)
-        mirror.decode(linha.payload_json)?.let { mirror.patch(it.copy(nextAttemptAtMillis = 0L)) }
-        return true
+        mirror.decode(linha.payload_json)?.let { mirror.patchIfPresent(it.copy(nextAttemptAtMillis = 0L)) }
+        true
     }
 
     /**
@@ -335,7 +341,7 @@ class RestUploadOutbox(
     suspend fun setWifiOnly(uploadId: String, wifiOnly: Boolean): Boolean = writeMutex.withLock {
         val linha = mirror.rowFor(uploadId) ?: return@withLock false
         val upload = mirror.decode(linha.payload_json) ?: return@withLock false
-        if (upload.wifiOnly != wifiOnly) mirror.patch(upload.copy(wifiOnly = wifiOnly))
+        if (upload.wifiOnly != wifiOnly) mirror.patchIfPresent(upload.copy(wifiOnly = wifiOnly))
         true
     }
 
@@ -458,12 +464,18 @@ class RestUploadOutbox(
      * recuo; falhar de forma retentável (fica na fila, com recuo); ou ser recusado (fica visível, com
      * o binário preservado). Perder a rede **pausa** a fila inteira — não adianta insistir, e a
      * outbox fica intacta.
+     *
+     * Param a fila sem contar tentativa nem marcar falha (2.404.0): o **429** — as fotos seguintes levariam o mesmo
+     * não; [pause] diz quanto esperar, e o [RestCrudSyncEngine] volta sozinho — e a **conta da sessão que não é a
+     * dona da fila** (ver [DomainApiClient.boundTo]).
      */
     suspend fun drainNow(parentRemap: Map<String, String> = emptyMap()): UploadDrainSummary =
         drainMutex.withLock { executarDrenagem(parentRemap) }
 
     private suspend fun executarDrenagem(parentRemap: Map<String, String>): UploadDrainSummary {
         val titular = store.accountScope.value
+        if (rateLimit.isPaused(titular)) return UploadDrainSummary(deferred = mirror.drainableRows().size, paused = true)
+        val envio = api.forOwner(titular)
         val agora = nowMillis()
         var enviados = 0
         var aguardando = 0
@@ -520,8 +532,8 @@ class RestUploadOutbox(
                         continue
                     }
                     val resposta = when (upload.method) {
-                        UploadMethod.POST -> api.postMultipartParts(alvo.path, parts, upload.formFields)
-                        UploadMethod.PUT -> api.putMultipartParts(alvo.path, parts, upload.formFields)
+                        UploadMethod.POST -> envio.postMultipartParts(alvo.path, parts, upload.formFields)
+                        UploadMethod.PUT -> envio.putMultipartParts(alvo.path, parts, upload.formFields)
                     }
                     if (store.accountScope.value != titular) {
                         AppLogger.w(TAG, "Resposta de upload descartada: o titular do espelho mudou.")
@@ -529,6 +541,7 @@ class RestUploadOutbox(
                     }
                     when (resposta) {
                         is DomainResult.Success -> {
+                            rateLimit.onAccepted()
                             concluir(upload, resposta.data)
                             enviados++
                         }
@@ -536,7 +549,10 @@ class RestUploadOutbox(
                             mirror.markFailed(upload.id, 402, QUOTA_MESSAGE)
                             recusados++
                         }
-                        is DomainResult.Error -> when (classifyRestFailure(resposta.code)) {
+                        is DomainResult.Error -> if (resposta.isAccountChanged || resposta.isRateLimited) {
+                            if (resposta.isRateLimited) rateLimit.onRateLimited(titular, resposta)
+                            return UploadDrainSummary(enviados, aguardando, adiados, recusados, paused = true, waitingUnmetered = aguardandoWifi)
+                        } else when (classifyRestFailure(resposta.code)) {
                             RestFailureClass.Offline -> {
                                 // Sem rede: o resto da fila também não vai. Preserva tudo e para.
                                 return UploadDrainSummary(enviados, aguardando, adiados, recusados, paused = true, waitingUnmetered = aguardandoWifi)
@@ -562,20 +578,23 @@ class RestUploadOutbox(
      * política, vira falha **visível** — retentar para sempre em silêncio esconde do usuário uma foto
      * que nunca vai subir. @return `true` se virou recusa.
      */
-    private fun agendarNovaTentativa(
+    private suspend fun agendarNovaTentativa(
         tentativasAnteriores: Int,
         upload: PendingUpload,
         erro: DomainResult.Error,
-    ): Boolean {
+    ): Boolean = writeMutex.withLock {
+        // Relida sob a trava do descarte (2.404.0): a pessoa pode ter descartado a foto durante o envio — regravar a
+        // linha a traria de volta — ou trocado o "só no Wi-Fi", que não pode ser desfeito daqui.
+        val atual = mirror.rowFor(upload.id)?.let { mirror.decode(it.payload_json) } ?: return@withLock false
         val tentativas = tentativasAnteriores + 1
         mirror.bumpAttempt(upload.id, erro.message)
         if (retry.isExhausted(tentativas)) {
             mirror.markFailed(upload.id, RETRY_EXHAUSTED_CODE, erro.message ?: RETRY_EXHAUSTED_MESSAGE)
-            return true
+            return@withLock true
         }
         val proxima = nowMillis() + uploadRetryDelayMillis(tentativas, retry)
-        mirror.patch(upload.copy(nextAttemptAtMillis = proxima))
-        return false
+        mirror.patchIfPresent(atual.copy(nextAttemptAtMillis = proxima))
+        false
     }
 
     /** Chave do alvo de um PUT: o mesmo endpoint do mesmo dono (handle traduzido para o id canônico). */
@@ -727,7 +746,7 @@ class UploadContent(
  * @param waitingOwner esperando o registro dono migrar para o id do servidor — **não é falha**.
  * @param deferred adiados pelo recuo (falharam antes e ainda não é hora).
  * @param rejected recusados, agora visíveis na UI com o binário preservado.
- * @param paused a fila parou no meio (sem rede, ou troca de conta) e será retomada.
+ * @param paused a fila parou no meio (sem rede, limite de requisições do servidor ou troca de conta) e será retomada.
  * @param waitingUnmetered (2.328.0) "só no Wi-Fi" esperando rede não tarifada — **não é falha**.
  */
 data class UploadDrainSummary(

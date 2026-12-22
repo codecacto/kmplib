@@ -9,9 +9,11 @@ import br.com.codecacto.kmplib.sync.SyncStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.launchIn
 import kotlinx.coroutines.flow.onEach
@@ -31,6 +33,12 @@ interface RestCrudSyncParticipant {
 
     /** Reconcilia o espelho local com o servidor (GET de lista). `true` se aplicou com sucesso. */
     suspend fun refresh(): Boolean
+
+    /**
+     * A espera pedida pelo servidor (429), quando há (2.404.0). O [RestCrudSyncEngine] iniciado por `start()` observa
+     * e roda um novo ciclo ao fim dela. `null` = este participante não informa.
+     */
+    val pause: StateFlow<RestSyncPause?>? get() = null
 }
 
 /**
@@ -118,6 +126,18 @@ class RestCrudSyncEngine(
                 if (deTarifadaParaWifi) syncNow()
             }
             .launchIn(scope)
+        // 429 (2.404.0): a fila parou a pedido do servidor. Volta sozinha ao fim da espera, enquanto o app viver. O
+        // ciclo roda em outra corrotina: ele mesmo muda a pausa, e o `collectLatest` o cancelaria no meio.
+        participants.forEach { participante ->
+            val pausa = participante.pause ?: return@forEach
+            scope.launch {
+                pausa.collectLatest { espera ->
+                    if (espera == null) return@collectLatest
+                    delay(espera.waitMillis)
+                    scope.launch { syncNow() }
+                }
+            }
+        }
     }
 
     /**

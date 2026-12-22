@@ -40,13 +40,13 @@ object FactoryLocales {
      * depois **só o idioma** (`en` serve `en-GB`), e por fim o [fallback] — a pasta `values`. Um
      * aparelho em francês recebe pt-BR aqui porque é pt-BR que ele vê na tela.
      *
-     * @param languageTag tag BCP 47 do aparelho (`pt-BR`, `en-US`, `es-419`, `pt_PT` também serve).
-     * @param supported as tags que o app traduz. Tag sem região (`en`) casa com qualquer região.
      * ### Português sem pasta própria (Angola, Moçambique, `pt` sem região)
      * Vai para o **pt-BR**, mesmo com pt-PT declarado: é o que os apps da fábrica mostram (a pasta
      * `values-pt-rPT` só serve Portugal). Com a reserva em inglês (2.404.0) a regra continua: português
      * declarado ganha da reserva, e só sem pt-BR na lista vale o pt-PT. Ninguém que lê português cai no inglês.
      *
+     * @param languageTag tag BCP 47 do aparelho (`pt-BR`, `en-US`, `es-419`, `pt_PT` também serve).
+     * @param supported as tags que o app traduz. Tag sem região (`en`) casa com qualquer região.
      * @param fallback o que o app mostra num idioma que não traduz. O padrão é a reserva declarada em
      *   [KmpLibLocales.configure]: pt-BR para quem não declara.
      */

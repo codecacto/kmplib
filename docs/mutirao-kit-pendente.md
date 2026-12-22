@@ -12,13 +12,11 @@ defeito: corrige numa versão nova. Este arquivo sai quando a lista fechar.
 - [ ] Troca e saída de conta com assinante (Android e iOS): o premium da conta anterior some, sem anúncio piscar.
 - [ ] iPhone: a 1ª leitura de `NotificationScheduler.currentPermission()` num processo novo, com a permissão já dada.
 
-## 2.404.0: tudo por provar
+## 2.404.0: o que falta provar
 
-Escrita sem nenhuma compilação. Antes de publicar:
-
-- [ ] Compilar Android e `iosArm64` de core, auth, firebase e platform, conferindo que nada saiu `SKIPPED`.
-- [ ] `testDebugUnitTest` de core, auth, firebase e platform; compilar os testes do iPhone.
-- [ ] Nova passada da segurança sobre as correções da revisão (pendências do registro de lembretes, 503).
+- [ ] Conferência de segurança: dono da fila (`DomainApiClient.boundTo`, `DomainSessionAccount`, `OfflineFirstRestRepository`,
+      `RestUploadOutbox`), registro de lembretes, 503.
+- [ ] Dois aparelhos ou duas contas de teste, num app com fila: sair de A e entrar em B com envio em curso; nada de A em B.
 - [ ] No Mac: `IosNotificationScheduleStoreTest` (migração e pasta fora do backup, com arquivo de verdade).
 - [ ] iPhone com lembretes agendados na 2.403.0: atualizar por cima e conferir que nenhum sumiu e que os de repetição tocam.
 - [ ] iPhone: cancelar e alterar lembrete com o disco cheio, reabrir o app e conferir que o antigo não voltou.
@@ -29,7 +27,17 @@ Escrita sem nenhuma compilação. Antes de publicar:
 
 - [ ] Quem usa `registerWithPassword`: conferir `isEmailConflict` antes de marcar o campo de e-mail num
       `OwnAuthException.EmailAlreadyInUse`.
+- [ ] **Todo app com fila offline e login:** `DomainApiClient(..., sessionAccount = DomainSessionAccount.fromToken)` quando
+      `setAccountScope` recebe o id da conta; escopo diferente pede a própria tradução. Sem isso, a fila não confere de
+      quem é a credencial. Primeiro o Acervo, onde o defeito foi achado.
+- [ ] Endpoint próprio que envia dado guardado: `api.boundTo(store.accountScope.value)`.
+- [ ] Quem baixa a lista por conta própria e chama `mirror.reconcile`: envolver em `mirror.readingList`.
 - [ ] App com lembrete e "apagar meus dados" por `AppPreferences.clear()`: chamar também `cancelAllNotifications()`.
+
+### Candidato à versão seguinte
+
+- [ ] `PlanoConferido.kt`, copiado em Esquecido, Call Recorder e Chamada Fácil: "não consegui conferir a sua assinatura",
+      com "Tentar de novo", quando a loja não responde para quem está no limite do plano grátis.
 
 Fora do mutirão, para quando forem tocados:
 

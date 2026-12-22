@@ -5,13 +5,35 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
-## 2.404.0 — erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
+## 2.404.0 — fila de sincronização por dono, 429, erros no idioma da tela e lembretes fora do backup do iPhone (não publicada)
 
-> **Nada foi compilado nem testado ainda**: o código e os testes estão escritos, sem nenhuma rodada de Gradle. O
-> `VERSION_NAME` sobe na publicação. Falta a revisão de segurança (auth, exclusão de conta).
+> O `VERSION_NAME` sobe na publicação. Falta a conferência de segurança (auth, exclusão de conta, dono da fila).
 
 Aditivo: parâmetro novo tem padrão e entra no fim.
 
+- **sync/rest, dono da fila (segurança):** o token é lido da sessão atual a cada pedido; se A saía e B entrava com um
+  ciclo de A em curso, um item de A podia ser criado na conta de B. Agora cada pedido da fila (itens, fotos, envio pela
+  tela, repetição depois do 401 e o download da lista) confere de quem é a credencial **que está saindo**. Não sendo do
+  dono do espelho, o pedido não sai, o ciclo para, nada conta tentativa nem vira falha.
+  - **Como ligar** (sem isto, tudo segue como antes, com aviso no log):
+    `DomainApiClient(http, auth, baseUrl, sessionAccount = DomainSessionAccount.fromToken)`. Serve a own-auth e Firebase
+    quando `setAccountScope` recebe o id da conta (o `sub` do token). **Escopo diferente do id da conta: não use
+    `fromToken`, ou nada mais sobe**; passe `DomainSessionAccount { ... }` devolvendo o mesmo valor do escopo.
+  - Endpoint próprio que envia dado guardado: `api.boundTo(store.accountScope.value).patchJson(...)`. A recusa é
+    `DomainResult.Error.isAccountChanged` (código -4).
+  - Resposta que chega depois da troca de conta não é mais gravada no espelho de quem entrou (criar, editar, excluir).
+- **sync/rest, limite de requisições (429):** a fila de fotos seguia para a próxima e cada uma perdia uma das 8
+  tentativas; um lote grande desistia sozinho. No 429 a fila (fotos **e** registros) para sem contar tentativa, espera o
+  `Retry-After` (de 5 s a 15 min; sem o cabeçalho, 1 min dobrando) e volta sozinha com o `RestCrudSyncEngine` iniciado
+  por `start()`. `RestCrudSyncParticipant.pause` expõe a espera. O 5xx continua contando como antes.
+- **sync/rest, foto fantasma:** foto descartada durante o envio que voltava 429/5xx reaparecia como enviada. Quem saiu do
+  espelho não volta (fotos e registros). `RestEntityMirror.patchIfPresent`.
+- **sync/rest, item que sumia:** salvar enquanto a lista baixava tirava o item do aparelho até a atualização seguinte. O
+  que o servidor confirmou depois de a leitura começar fica (criação, edição e exclusão). Leitura própria do app:
+  `mirror.readingList { leitura -> ... mirror.reconcile(lista, leitura) }`.
+- **core, idioma de reserva:** `KmpLibLocales.configure(listOf("pt-BR", "en", ...), fallback = "en")` faz os textos da lib
+  (telas, erros, notificações, anúncio) saírem em inglês no idioma que o app não traduz. Sem declarar, segue pt-BR. Só
+  pt-BR ou en, e a reserva tem de estar na lista (`IllegalArgumentException`). Quem lê português nunca cai no inglês.
 - **core, `AuthException`:** `message` sai no idioma da tela (4 idiomas), resolvida a cada leitura. App que mostra
   `e.message` não muda nada; `is`, `when` e igualdade continuam. Também: `authExceptionText(erro, idioma)` e
   `authUnknownErrorText()`. Em pt-BR as frases são as de sempre. As frases fixas do `AuthRepository` do Firebase seguem a
