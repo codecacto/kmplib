@@ -20,9 +20,11 @@ import br.com.codecacto.kmplib.monetization.purchase.userMessage
 import br.com.codecacto.kmplib.observability.CrashLevel
 import br.com.codecacto.kmplib.observability.CrashReporter
 import br.com.codecacto.kmplib.observability.CrashReporterConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
@@ -189,7 +191,7 @@ class PaywallViewModelTest {
     }
 
     private fun viewModel(
-        store: FakeStore,
+        store: EntitlementProvider,
         source: PaywallOfferSource = PaywallOfferSource.Store,
         savings: PaywallSavings? = null,
         afterActivation: PaywallAfterActivation = PaywallAfterActivation.ShowActive,
@@ -534,7 +536,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `resposta perdida da loja (STORE_ERROR) com isPremium ligado tambem vira Ativado`() {
+    fun `resposta perdida da loja (STORE_ERROR) com a assinatura ativa tambem vira Ativado`() {
         val store = lostResultStore(PurchaseErrorCode.STORE_ERROR)
         val vm = viewModel(store)
         vm.onAction(PaywallHostAction.Load)
@@ -710,6 +712,210 @@ class PaywallViewModelTest {
         vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
         assertTrue(vm.paywall.isPremium)
         assertNull(vm.paywall.error)
+    }
+
+    // ------------------------------------------------------------ compra em dúvida (2.403.0)
+
+    private fun PaywallViewModel.buy() =
+        onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
+
+    @Test
+    fun `excecao na compra destrava, rele a loja e vira falha desconhecida`() {
+        val real = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)))
+        var rereads = 0
+        val vm = viewModel(object : EntitlementProvider by real {
+            override suspend fun purchasePackage(packageId: String, withoutFreeTrial: Boolean): PurchaseOutcome =
+                throw IllegalStateException("sdk")
+            override suspend fun refreshFromStore() { rereads++ }
+        })
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        assertFalse(vm.paywall.isPurchasing)
+        assertNull(vm.paywall.purchasingPlanId)
+        assertEquals(1, rereads)
+        assertEquals(PaywallMessages().purchaseErrors.unknown, vm.paywall.error)
+        assertEquals(listOf(PaymentAlertKind.CompraFalhou.slug), crash.alertTypes)
+    }
+
+    @Test
+    fun `cancelamento da corrotina no meio da compra destrava sem mostrar erro`() {
+        val vm = viewModel(object : EntitlementProvider by FakeStore(OfferingsOutcome.Disponivel(listOf(MENSAL))) {
+            override suspend fun purchasePackage(packageId: String, withoutFreeTrial: Boolean): PurchaseOutcome =
+                throw CancellationException("fim")
+        })
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        assertFalse(vm.paywall.isPurchasing)
+        assertNull(vm.paywall.error)
+        assertTrue(crash.alertTypes.isEmpty())
+    }
+
+    @Test
+    fun `excecao na restauracao tambem destrava`() {
+        val vm = viewModel(object : EntitlementProvider by FakeStore() {
+            override suspend fun restore(): PurchaseOutcome = throw IllegalStateException("sdk")
+        })
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
+        assertFalse(vm.paywall.isPurchasing)
+        assertEquals(PaywallMessages().purchaseErrors.unknown, vm.paywall.error)
+    }
+
+    @Test
+    fun `releitura que nunca termina destrava em 15 s com a orientacao de esperar`() {
+        val vm = viewModel(object : EntitlementProvider by lostResultStore(PurchaseErrorCode.NETWORK_ERROR) {
+            override suspend fun refreshFromStore(): Unit = awaitCancellation()
+        })
+        vm.buy()
+        dispatcher.scheduler.advanceTimeBy(14_999)
+        assertTrue(vm.paywall.isPurchasing)
+        dispatcher.scheduler.advanceTimeBy(2)
+        assertFalse(vm.paywall.isPurchasing)
+        assertEquals(PaywallMessages().purchaseErrors.paidWithoutAccess, vm.paywall.error)
+        assertEquals(MENSAL.packageId, vm.paywall.pendingPurchasePlanId)
+        // O código original decide o alerta: rede do usuário não é incidente.
+        assertTrue(crash.alertTypes.isEmpty())
+    }
+
+    @Test
+    fun `restauracao que nunca termina destrava em 60 s, e a folha de compra nao tem prazo`() {
+        val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)))
+        val vm = viewModel(object : EntitlementProvider by store {
+            override suspend fun restore(): PurchaseOutcome = awaitCancellation()
+        })
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
+        dispatcher.scheduler.advanceTimeBy(59_999)
+        assertTrue(vm.paywall.isPurchasing)
+        dispatcher.scheduler.advanceTimeBy(2)
+        assertFalse(vm.paywall.isPurchasing)
+        assertTrue(crash.alertTypes.isEmpty())
+
+        store.purchaseGate = CompletableDeferred()
+        vm.buy()
+        dispatcher.scheduler.advanceTimeBy(600_000)
+        assertTrue(vm.paywall.isPurchasing, "a pessoa pode estar pagando")
+        store.purchaseGate?.complete(Unit)
+        assertTrue(vm.paywall.isPremium)
+    }
+
+    @Test
+    fun `orientacao de nao pagar de novo continua ao voltar ao app e ao reabrir a tela`() {
+        for (code in listOf(PurchaseErrorCode.PAYMENT_PENDING, PurchaseErrorCode.PAID_WITHOUT_ACCESS)) {
+            val store = lostResultStore(code)
+            val vm = viewModel(store)
+            vm.onAction(PaywallHostAction.Load)
+            vm.buy()
+            val guidance = code.userMessage(PaywallMessages().purchaseErrors)
+
+            vm.onAction(PaywallHostAction.Load) // ON_RESUME
+            assertEquals(guidance, vm.paywall.error, "code=$code")
+            assertEquals(MENSAL.packageId, vm.paywall.pendingPurchasePlanId, "code=$code")
+
+            val reopened = viewModel(store)
+            reopened.onAction(PaywallHostAction.Load)
+            assertEquals(guidance, reopened.paywall.error, "code=$code")
+            assertEquals(MENSAL.packageId, reopened.paywall.pendingPurchasePlanId, "code=$code")
+
+            // Aprovada na loja: a espera acaba.
+            store.chargeAtStore(viaFlow = false)
+            reopened.onAction(PaywallHostAction.Load)
+            assertTrue(reopened.paywall.isPremium)
+            assertNull(reopened.paywall.error)
+            assertNull(reopened.paywall.pendingPurchasePlanId)
+        }
+    }
+
+    @Test
+    fun `nova compra com a anterior em duvida nao abre a loja quando ela ja esta ativa`() {
+        for (code in listOf(PurchaseErrorCode.PAYMENT_PENDING, PurchaseErrorCode.NETWORK_ERROR)) {
+            val store = lostResultStore(code)
+            val vm = viewModel(store)
+            vm.onAction(PaywallHostAction.Load)
+            vm.buy()
+            store.chargeAtStore(viaFlow = false)
+            vm.buy()
+            assertEquals(1, store.purchaseCount, "code=$code")
+            assertTrue(vm.paywall.isPremium, "code=$code")
+        }
+    }
+
+    @Test
+    fun `nova compra com a anterior em duvida nao abre se a loja nao responde`() {
+        val real = lostResultStore(PurchaseErrorCode.PAYMENT_PENDING)
+        val vm = viewModel(object : EntitlementProvider by real {
+            override suspend fun refreshFromStore() = throw IllegalStateException("fora do ar")
+        })
+        vm.buy()
+        vm.buy()
+        assertEquals(1, real.purchaseCount)
+        assertFalse(vm.paywall.isPurchasing)
+        assertEquals(PaywallMessages().purchaseErrors.paymentPending, vm.paywall.error)
+    }
+
+    @Test
+    fun `nova compra segue quando a loja responde que nao ha assinatura`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        store.purchaseResult = PurchaseOutcome.Ativado
+        vm.buy()
+        assertEquals(2, store.purchaseCount)
+        assertTrue(vm.paywall.isPremium)
+    }
+
+    @Test
+    fun `restaurar sem compra com pagamento pendente mantem a espera`() {
+        val store = lostResultStore(PurchaseErrorCode.PAYMENT_PENDING)
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        vm.onAction(PaywallHostAction.Paywall(PaywallAction.Restore))
+        assertEquals(PaywallMessages().purchaseErrors.paymentPending, vm.paywall.error)
+        assertEquals(MENSAL.packageId, vm.paywall.pendingPurchasePlanId)
+    }
+
+    @Test
+    fun `leitura da oferta que comecou antes da compra nao sobrescreve o resultado`() {
+        val store = lostResultStore(PurchaseErrorCode.PAYMENT_DECLINED)
+        val vm = viewModel(store)
+        vm.onAction(PaywallHostAction.Load)
+        store.gate = CompletableDeferred()
+        vm.onAction(PaywallHostAction.Load)
+        vm.buy()
+        val declined = PaywallMessages().purchaseErrors.paymentDeclined
+        assertEquals(declined, vm.paywall.error)
+        store.gate?.complete(Unit)
+        assertEquals(declined, vm.paywall.error)
+        assertEquals(listOf(MENSAL.packageId), vm.paywall.plans.map { it.id })
+        assertFalse(vm.paywall.isLoadingPlans)
+    }
+
+    @Test
+    fun `acesso liberado sem assinatura da loja nao prova a compra`() {
+        val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
+        var activated = 0
+        val vm = viewModel(
+            object : EntitlementProvider by store {
+                // A central libera no meio da compra; a loja segue sem assinatura.
+                override val isPremium: StateFlow<Boolean> = MutableStateFlow(true)
+            },
+            onActivated = { activated++ },
+        )
+        vm.buy()
+        assertEquals(PaywallMessages().purchaseErrors.networkError, vm.paywall.error)
+        assertEquals(0, activated)
+    }
+
+    @Test
+    fun `duvida de uma conta nao passa para outra`() {
+        val store = FakeStore()
+        PurchaseDoubts.record(store, "conta-a", PurchaseDoubt("m", PurchaseErrorCode.PAYMENT_PENDING))
+        assertNull(PurchaseDoubts.of(store, "conta-b"))
+        assertNull(PurchaseDoubts.of(FakeStore(), "conta-a"))
+        // Conferir depois não apaga a orientação de esperar.
+        PurchaseDoubts.record(store, "conta-a", PurchaseDoubt("m", PurchaseErrorCode.NETWORK_ERROR))
+        assertEquals(PurchaseErrorCode.PAYMENT_PENDING, PurchaseDoubts.of(store, "conta-a")?.code)
+        PurchaseDoubts.clear(store)
     }
 
     // ------------------------------------------------------------ restaurar
