@@ -228,7 +228,7 @@ class HelpParsingTest {
     }
 
     @Test
-    fun `historico vai com os ultimos 5, pergunta cortada em 300 e fluxo nulo omitido`() = runTest {
+    fun `historico vai com os ultimos 5 pergunta cortada em 300 e fluxo nulo omitido`() = runTest {
         var body = ""
         val history = (1..7).map { HelpHistoryTurn("  pergunta $it  ", if (it % 2 == 0) "fluxo-$it" else null) } +
             HelpHistoryTurn("x".repeat(400), "longa")
@@ -243,7 +243,7 @@ class HelpParsingTest {
     }
 
     @Test
-    fun `erro HTTP e corpo fora do contrato viram erro, sem lancar`() = runTest {
+    fun `erro HTTP e corpo fora do contrato viram erro sem lancar`() = runTest {
         val down = MockEngine { respondError(HttpStatusCode.TooManyRequests) }
         assertIs<ApiResult.Error>(source(down).ask("como cancelo?"))
         val html = MockEngine { respond("<html>", HttpStatusCode.OK) }

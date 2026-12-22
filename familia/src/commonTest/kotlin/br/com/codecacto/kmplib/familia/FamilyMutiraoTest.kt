@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 class FamilyMutiraoTest {
 
     @Test
-    fun `aviso - o simples e de acerto, sem botao e com o tempo de sempre`() {
+    fun `aviso - o simples e de acerto sem botao e com o tempo de sempre`() {
         val state = FamilyToastState()
         state.show("Salvo.")
         val toast = assertNotNull(state.current)
@@ -54,7 +54,7 @@ class FamilyMutiraoTest {
     }
 
     @Test
-    fun `aviso - o relogio do anterior nao apaga o novo, nem depois de limpar`() {
+    fun `aviso - o relogio do anterior nao apaga o novo nem depois de limpar`() {
         val state = FamilyToastState()
         state.show("um")
         val first = assertNotNull(state.current).id
@@ -69,7 +69,7 @@ class FamilyMutiraoTest {
     }
 
     @Test
-    fun `notificacao - so recusada conta como barrada, nunca pedida nao`() {
+    fun `notificacao - so recusada conta como barrada nunca pedida nao`() {
         assertTrue(familyNotificationsBlocked(PermissionStatus.DENIED))
         assertTrue(familyNotificationsBlocked(PermissionStatus.PERMANENTLY_DENIED))
         assertFalse(familyNotificationsBlocked(PermissionStatus.GRANTED))
@@ -77,7 +77,7 @@ class FamilyMutiraoTest {
     }
 
     @Test
-    fun `horario mostrado - mesma hora do valor estavel, com volta no dia`() {
+    fun `horario mostrado - mesma hora do valor estavel com volta no dia`() {
         // A região da máquina de teste varia (7:05 AM x 07:05); os minutos, não.
         assertTrue("05" in familyReminderTimeLabel(7 * 60 + 5))
         assertEquals(familyReminderTimeLabel(5), familyReminderTimeLabel(1445))
@@ -91,7 +91,7 @@ class FamilyMutiraoTest {
     }
 
     @Test
-    fun `outros apps - catalogo sem irmaos e vazio, nao falha`() = runTest {
+    fun `outros apps - catalogo sem irmaos e vazio nao falha`() = runTest {
         assertEquals(emptyList(), loadFamilyOtherAppsOrNull(FamilyApp.BibliaAberta, listOf(FamilyApp.BibliaAberta)))
     }
 

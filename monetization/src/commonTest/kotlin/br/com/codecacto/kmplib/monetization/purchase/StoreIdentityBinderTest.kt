@@ -490,7 +490,7 @@ class StoreIdentityBinderTest {
     }
 
     @Test
-    fun `abrir sem sessao nao espera conta, sair espera a anonima`() = runTest {
+    fun `abrir sem sessao nao espera conta sair espera a anonima`() = runTest {
         val binder = StoreIdentityBinder(RecordingStore())
         binder.sync(null)
         assertEquals(ExpectedStoreAccount.Undeclared, binder.expected.value)

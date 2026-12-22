@@ -49,7 +49,7 @@ class RestoreGateTest {
 
     /** A sequência inteira num teste só: a passagem recente vive no processo e atravessaria os testes. */
     @Test
-    fun `app infantil pergunta, a recusa nao e erro e o tempo do adulto nao conta`() = runTest {
+    fun `app infantil pergunta a recusa nao e erro e o tempo do adulto nao conta`() = runTest {
         kids()
         val refused = async { withRestoreDeadline { restoreBehindParentalGate(::restoreNothing) } }
         runCurrent()

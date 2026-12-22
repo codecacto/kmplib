@@ -553,7 +553,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `resposta perdida da loja (STORE_ERROR) com a assinatura ativa tambem vira Ativado`() {
+    fun `resposta perdida da loja STORE_ERROR com a assinatura ativa tambem vira Ativado`() {
         val store = lostResultStore(PurchaseErrorCode.STORE_ERROR)
         val vm = viewModel(store)
         vm.onAction(PaywallHostAction.Load)
@@ -637,7 +637,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `compra concluida sem acesso nao diz ativado, aponta restaurar e alerta`() {
+    fun `compra concluida sem acesso nao diz ativado aponta restaurar e alerta`() {
         val store = lostResultStore(PurchaseErrorCode.PAID_WITHOUT_ACCESS)
         var activated = 0
         val vm = viewModel(store, onActivated = { activated++ })
@@ -737,7 +737,7 @@ class PaywallViewModelTest {
         onAction(PaywallHostAction.Paywall(PaywallAction.SelectPlan(MENSAL.packageId)))
 
     @Test
-    fun `excecao na compra destrava, rele a loja e vira falha desconhecida`() {
+    fun `excecao na compra destrava rele a loja e vira falha desconhecida`() {
         val real = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)))
         var rereads = 0
         val vm = viewModel(object : EntitlementProvider by real {
@@ -793,7 +793,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `restauracao que nunca termina destrava em 60 s, e a folha de compra nao tem prazo`() {
+    fun `restauracao que nunca termina destrava em 60 s e a folha de compra nao tem prazo`() {
         val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(MENSAL)))
         val vm = viewModel(object : EntitlementProvider by store {
             override suspend fun restore(): PurchaseOutcome = awaitCancellation()
@@ -868,7 +868,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `nova compra pergunta antes, e o nao retoma o plano escolhido`() {
+    fun `nova compra pergunta antes e o nao retoma o plano escolhido`() {
         val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
         val vm = viewModel(store)
         vm.onAction(PaywallHostAction.Load)
@@ -896,7 +896,7 @@ class PaywallViewModelTest {
         onAction(PaywallHostAction.AnswerPreviousPurchase(completed))
 
     @Test
-    fun `quem diz que pagou, ou fecha a pergunta, ve a orientacao e nada e vendido`() {
+    fun `quem diz que pagou ou fecha a pergunta ve a orientacao e nada e vendido`() {
         val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
         val vm = viewModel(store)
         vm.onAction(PaywallHostAction.Load)
@@ -911,7 +911,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `restaurar sem resultado nao libera, e o toque seguinte pergunta`() {
+    fun `restaurar sem resultado nao libera e o toque seguinte pergunta`() {
         val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
         val vm = viewModel(store)
         vm.onAction(PaywallHostAction.Load)
@@ -1005,7 +1005,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `sem quem mostre a pergunta ela sai no erro, e o toque depois de 2 s vende uma vez`() {
+    fun `sem quem mostre a pergunta ela sai no erro e o toque depois de 2 s vende uma vez`() {
         for (wait in listOf(2_000L, 300_000L)) {
             val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
             val vm = askedInMessage(store)
@@ -1018,7 +1018,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `toques rapidos nunca confirmam, e esperar sempre resolve`() {
+    fun `toques rapidos nunca confirmam e esperar sempre resolve`() {
         val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
         val vm = askedInMessage(store)
         // Cada toque cedo demais recomeça a contagem: 5 x 1,999 s não viram uma confirmação.
@@ -1043,7 +1043,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `outro plano, restaurar e voltar descartam a confirmacao`() {
+    fun `outro plano restaurar e voltar descartam a confirmacao`() {
         val discards = listOf<Pair<String, (PaywallViewModel) -> Unit>>(
             "outro plano" to { it.buyAfter(3_000, ANUAL) },
             "restaurar" to { it.onAction(PaywallHostAction.Paywall(PaywallAction.Restore)) },
@@ -1141,7 +1141,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `com quem mostre a pergunta, tocar de novo nao vale como resposta`() {
+    fun `com quem mostre a pergunta tocar de novo nao vale como resposta`() {
         val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
         val vm = viewModel(store)
         vm.buy()
@@ -1224,7 +1224,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `pendente ou pago sem acesso nao vende de novo, no mesmo plano nem em outro`() {
+    fun `pendente ou pago sem acesso nao vende de novo no mesmo plano nem em outro`() {
         for (code in listOf(PurchaseErrorCode.PAYMENT_PENDING, PurchaseErrorCode.PAID_WITHOUT_ACCESS)) {
             val store = lostResultStore(code)
             store.offerings = OfferingsOutcome.Disponivel(listOf(MENSAL, ANUAL))
@@ -1284,7 +1284,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `voltar ao app com a folha aberta so consulta a loja, e a assinatura ativa libera`() {
+    fun `voltar ao app com a folha aberta so consulta a loja e a assinatura ativa libera`() {
         val store = lostResultStore(PurchaseErrorCode.NETWORK_ERROR)
         val gate = CompletableDeferred<Unit>()
         store.purchaseGate = gate
@@ -1355,7 +1355,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `loja, central e trial mudos liberam a tela em 15 s com o erro de rede`() {
+    fun `loja central e trial mudos liberam a tela em 15 s com o erro de rede`() {
         val store = object : EntitlementProvider by FakeStore() {
             override suspend fun refresh(): Unit = awaitCancellation()
             override suspend fun loadOfferings(): OfferingsOutcome = awaitCancellation()
@@ -1662,7 +1662,7 @@ class PaywallViewModelTest {
     // ------------------------------------------------------------ produto sem trial por regra (2.357.0)
 
     @Test
-    fun `sem trial por regra - Android compra o plano base, mostra Assinar e alerta TrialForaDaRegra`() {
+    fun `sem trial por regra - Android compra o plano base mostra Assinar e alerta TrialForaDaRegra`() {
         val store = FakeStore(offerings = OfferingsOutcome.Disponivel(listOf(comTrial(MENSAL, TrialEligibility.ELIGIBLE))))
         val vm = viewModel(store, trialPolicy = PaywallTrialPolicy.NoTrial)
         vm.onAction(PaywallHostAction.Load)
@@ -1677,7 +1677,7 @@ class PaywallViewModelTest {
     }
 
     @Test
-    fun `sem trial por regra - iOS sem como pular mostra o trial com o termo de cobranca, nunca esconde`() {
+    fun `sem trial por regra - iOS sem como pular mostra o trial com o termo de cobranca nunca esconde`() {
         val store = FakeStore(
             offerings = OfferingsOutcome.Disponivel(listOf(comTrial(MENSAL, TrialEligibility.ELIGIBLE, canSkip = false))),
         )

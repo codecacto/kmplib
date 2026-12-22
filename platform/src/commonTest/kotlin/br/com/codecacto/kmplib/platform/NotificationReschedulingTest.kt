@@ -359,7 +359,7 @@ class NotificationReschedulingTest {
     }
 
     @Test
-    fun `ids armados - o guardado vale, o registro lido supre, o ilegivel nao`() {
+    fun `ids armados - o guardado vale o registro lido supre o ilegivel nao`() {
         assertEquals(setOf(1, 2), knownArmedIds(saved = setOf(1, 2), registered = setOf(2), wasUnreadable = true))
         assertEquals(setOf(2), knownArmedIds(saved = null, registered = setOf(2), wasUnreadable = false))
         assertEquals(null, knownArmedIds(saved = null, registered = setOf(2), wasUnreadable = true))

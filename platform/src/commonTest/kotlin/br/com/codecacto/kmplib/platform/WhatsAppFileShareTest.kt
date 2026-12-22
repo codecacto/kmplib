@@ -26,7 +26,7 @@ class WhatsAppFileShareTest {
     }
 
     @Test
-    fun `plataforma que nao mira app (ios) vai na folha mesmo com whatsapp`() {
+    fun `plataforma que nao mira app ios vai na folha mesmo com whatsapp`() {
         val plan = planWhatsAppFileShare(platformAllowsDirect = false) { true }
         assertEquals(WhatsAppFileSharePlan.ShareSheet(WhatsAppShareSheetReason.PLATFORM_REQUIRES_SHARE_SHEET), plan)
     }

@@ -69,7 +69,7 @@ class WelcomeAnnouncementTest {
     // ── conta nova / antiga ──────────────────────────────────────────────────────────────────────
 
     @Test
-    fun `conta de ate 7 dias e nova, mais antiga nao`() {
+    fun `conta de ate 7 dias e nova mais antiga nao`() {
         assertTrue(isNewAccount("2026-11-18T11:00:00Z", now))
         assertTrue(isNewAccount("2026-11-11T12:00:00Z", now))
         assertFalse(isNewAccount("2026-11-11T11:59:59Z", now))
@@ -79,7 +79,7 @@ class WelcomeAnnouncementTest {
     }
 
     @Test
-    fun `sem data, ilegivel ou no futuro alem de 1 dia nao e nova`() {
+    fun `sem data ilegivel ou no futuro alem de 1 dia nao e nova`() {
         assertFalse(isNewAccount(null as String?, now))
         assertFalse(isNewAccount("", now))
         assertFalse(isNewAccount("ontem", now))
@@ -90,7 +90,7 @@ class WelcomeAnnouncementTest {
     // ── loader ───────────────────────────────────────────────────────────────────────────────────
 
     @Test
-    fun `conta nova que nao viu recebe a boas-vindas mais nova, uma vez`() = runTest {
+    fun `conta nova que nao viu recebe a boas-vindas mais nova uma vez`() = runTest {
         val urls = mutableListOf<Url>()
         val store = FakeStore()
         val a = loader(store, "2026-11-17T12:00:00Z", urls).load(platform = "android", locale = "pt-BR")
@@ -114,7 +114,7 @@ class WelcomeAnnouncementTest {
     }
 
     @Test
-    fun `sem data de criacao, sem store ou desligado nao mostra`() = runTest {
+    fun `sem data de criacao sem store ou desligado nao mostra`() = runTest {
         val urls = mutableListOf<Url>()
         assertNull(loader(FakeStore(), null, urls).load("android", "pt-BR"))
         assertNull(loader(null, "2026-11-17T12:00:00Z", urls).load("android", "pt-BR"))
@@ -137,7 +137,7 @@ class WelcomeAnnouncementTest {
     }
 
     @Test
-    fun `marca welcome na conta uma vez so, e so para o tipo welcome`() = runTest {
+    fun `marca welcome na conta uma vez so e so para o tipo welcome`() = runTest {
         val store = FakeStore()
         val l = loader(store, "2026-11-17T12:00:00Z")
         val a = l.load("android", "pt-BR")!!

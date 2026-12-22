@@ -31,7 +31,7 @@ class FamilyNoAdsTest {
     private val scheme = FamilyColorScheme(light = palette(), dark = palette())
 
     @Test
-    fun `identidade - os 12 cristaos e a de fora mostram anuncio por default, showsAds false desliga`() {
+    fun `identidade - os 12 cristaos e a de fora mostram anuncio por default showsAds false desliga`() {
         assertTrue(FamilyApp.entries.all { it.showsAds })
         assertTrue(FamilyAppIdentity("x", "X", icon, scheme).showsAds)
         val semAnuncio = FamilyAppIdentity("chegou-aqui", "Chegou Aqui", icon, scheme, showsAds = false)
@@ -76,7 +76,7 @@ class FamilyNoAdsTest {
     }
 
     @Test
-    fun `Mais - itens do app entram no slot pedido, na ordem do app, sem repetir id, nunca depois de feedback`() {
+    fun `Mais - itens do app entram no slot pedido na ordem do app sem repetir id nunca depois de feedback`() {
         val extras = listOf(
             item("dados"),
             item("exportar", FamilyMoreSlot.AFTER_SETTINGS),

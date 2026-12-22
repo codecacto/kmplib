@@ -141,7 +141,7 @@ class AccountSwitchPremiumTest {
     }
 
     @Test
-    fun `sem resposta da conta nova o teto resolve, e a anterior nao o desfaz`() = runBlocking<Unit> {
+    fun `sem resposta da conta nova o teto resolve e a anterior nao o desfaz`() = runBlocking<Unit> {
         val store = AccountStore(premium = setOf("A"))
         startWithPremium(store, timeout = 200.milliseconds)
         store.resetGate = CompletableDeferred()
@@ -168,8 +168,9 @@ class AccountSwitchPremiumTest {
         assertEquals<PremiumStatus>(PremiumStatus.Premium, MonetizationManager.premiumStatus.value)
     }
 
+    /** Teto folgado: o primeiro teste paga a partida da JVM, e a máquina pode estar cheia. */
     private suspend fun eventually(condition: () -> Boolean): Boolean = withContext(Dispatchers.Default) {
-        withTimeoutOrNull(3_000) {
+        withTimeoutOrNull(20_000) {
             while (!condition()) delay(10)
             true
         } ?: false

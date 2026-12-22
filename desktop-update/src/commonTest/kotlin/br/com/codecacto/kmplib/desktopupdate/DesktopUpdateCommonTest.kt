@@ -151,7 +151,7 @@ class UpdateMomentPolicyTest {
     ) = UpdateMomentInput(urgency, idle, quitting, busy, minute)
 
     @Test
-    fun `fila ocupada sempre espera, ate no hard e ao sair`() {
+    fun `fila ocupada sempre espera ate no hard e ao sair`() {
         val p = UpdateMomentPolicy()
         assertEquals(UpdateMoment.WAIT, p.decide(input(busy = true)))
         assertEquals(UpdateMoment.WAIT, p.decide(input(urgency = DesktopUpdateUrgency.HARD, busy = true)))
@@ -159,7 +159,7 @@ class UpdateMomentPolicyTest {
     }
 
     @Test
-    fun `ao sair aplica, a nao ser que o app desligue isso`() {
+    fun `ao sair aplica a nao ser que o app desligue isso`() {
         assertEquals(UpdateMoment.APPLY_NOW, UpdateMomentPolicy().decide(input(idle = false, quitting = true)))
         assertEquals(UpdateMoment.WAIT, UpdateMomentPolicy(applyOnQuit = false).decide(input(quitting = true)))
     }
@@ -171,7 +171,7 @@ class UpdateMomentPolicyTest {
     }
 
     @Test
-    fun `colaborador - ocioso aplica, em uso fica para o sair`() {
+    fun `colaborador - ocioso aplica em uso fica para o sair`() {
         val p = UpdateMomentPolicy()
         assertEquals(UpdateMoment.APPLY_NOW, p.decide(input(idle = true)))
         assertEquals(UpdateMoment.ON_QUIT, p.decide(input(idle = false)))
@@ -279,7 +279,7 @@ class DesktopUpdateLaunchArgsTest {
     }
 
     @Test
-    fun `log do msiexec sem PII - propriedades, dominio, SID, e-mail e nome do computador`() {
+    fun `log do msiexec sem PII - propriedades dominio SID e-mail e nome do computador`() {
         val log = listOf(
             "MSI (c) (A8:5C) [10:00:01:001]: Product: StatusHub -- Installation failed.",
             "Property(C): LogonUser = joao.silva",
@@ -318,7 +318,7 @@ class DesktopUpdateLaunchArgsTest {
     }
 
     @Test
-    fun `dominio barra usuario solto e mascarado, caminho nao`() {
+    fun `dominio barra usuario solto e mascarado caminho nao`() {
         assertEquals("conta …\\… falhou", redactInstallerLog("conta ACME\\maria falhou"))
         assertEquals("""pasta x\y\z""", redactInstallerLog("""pasta x\y\z"""))
         assertEquals("""em C:\Windows""", redactInstallerLog("""em C:\Windows"""))

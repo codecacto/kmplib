@@ -221,7 +221,7 @@ class PurchaseWithoutAccessTest {
     }
 
     @Test
-    fun `compra direta ativa, recusada ou cancelada nao rele a loja`() = runTest {
+    fun `compra direta ativa recusada ou cancelada nao rele a loja`() = runTest {
         for (result in listOf(
             PurchaseResult.Success(active),
             PurchaseResult.Error("sdk", PurchaseErrorCode.PAYMENT_DECLINED),

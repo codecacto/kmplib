@@ -228,7 +228,7 @@ class ImageRejectionTest {
     }
 
     @Test
-    fun `roteador - onRejected recebe tudo, antigo so o que tem par, resto fica pendente`() {
+    fun `roteador - onRejected recebe tudo antigo so o que tem par resto fica pendente`() {
         val r = ImageRejectionRouter()
         val recebidos = mutableListOf<ImageRejection>()
         r.onRejected = { recebidos += it }

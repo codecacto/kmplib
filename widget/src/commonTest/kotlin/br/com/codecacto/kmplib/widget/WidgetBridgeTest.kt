@@ -18,7 +18,7 @@ class WidgetBridgeTest {
     }
 
     @Test
-    fun `horario extra de hoje vem antes da meia noite, e o que passou espera a virada`() {
+    fun `horario extra de hoje vem antes da meia noite e o que passou espera a virada`() {
         val tz = TimeZone.of("America/Cuiaba")
         val horarios = listOf(LocalTime(20, 0), LocalTime(6, 0))
         // 05:00 → 06:00 · 06:00 em ponto → 20:00 · 21:00 → meia-noite · sem extras → meia-noite.

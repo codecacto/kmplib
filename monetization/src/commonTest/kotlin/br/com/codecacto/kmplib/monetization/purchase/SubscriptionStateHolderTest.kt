@@ -146,7 +146,7 @@ class SubscriptionStateHolderTest {
     }
 
     @Test
-    fun `toda leitura ativa aplicada e avisada, e a descartada nao`() {
+    fun `toda leitura ativa aplicada e avisada e a descartada nao`() {
         val seen = mutableListOf<SubscriptionInfo>()
         val holder = SubscriptionStateHolder(onActive = { seen += it })
         holder.publish(inativa)

@@ -49,7 +49,7 @@ class FamilyKitLacunasTest {
     }
 
     @Test
-    fun `links do Sobre - traducao primeiro, depois os do app, sem id repetido`() {
+    fun `links do Sobre - traducao primeiro depois os do app sem id repetido`() {
         val traducao = AboutExtraLink("Sobre a tradução", "sobre-btn-traducao") {}
         val fontes = AboutExtraLink("Fontes dos mapas", "sobre-btn-fontes") {}
         assertEquals(listOf(traducao, fontes), familyAboutLinks(traducao, listOf(fontes, fontes)))
@@ -57,7 +57,7 @@ class FamilyKitLacunasTest {
     }
 
     @Test
-    fun `compartilhar - folha do sistema que abriu e SHARED, a que lancou e FAILED`() {
+    fun `compartilhar - folha do sistema que abriu e SHARED a que lancou e FAILED`() {
         assertEquals(FamilyShareOutcome.SHARED, familyShareOutcome(Result.success(Unit)))
         assertEquals(FamilyShareOutcome.FAILED, familyShareOutcome(Result.failure(IllegalStateException())))
         assertEquals("mais", FamilyShareDestination.MORE.id)

@@ -43,7 +43,7 @@ class ContactPrefillTest {
     }
 
     @Test
-    fun `so e-mail nao envia nome nem WhatsApp, mesmo preenchidos pelo app`() {
+    fun `so e-mail nao envia nome nem WhatsApp mesmo preenchidos pelo app`() {
         assertEquals(
             ContactPerson(CONTACT_NAME_NOT_ASKED, ""),
             contactPersonToSend(emailOnly = true, name = "Ana", whatsapp = "+5565999990000"),

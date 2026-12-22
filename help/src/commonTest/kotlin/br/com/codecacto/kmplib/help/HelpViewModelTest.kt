@@ -145,7 +145,7 @@ class HelpViewModelTest {
     }
 
     @Test
-    fun `cada pergunta vira um turno, o campo esvazia e a resposta entra no turno`() = runTest {
+    fun `cada pergunta vira um turno o campo esvazia e a resposta entra no turno`() = runTest {
         val source = FakeSource()
         val vm = HelpViewModel(source)
         vm.asks("  como cancelo?  ")
@@ -195,7 +195,7 @@ class HelpViewModelTest {
     }
 
     @Test
-    fun `pedirDetalhes vira o turno que pede explicacao, sem resposta comum continua igual`() = runTest {
+    fun `pedirDetalhes vira o turno que pede explicacao sem resposta comum continua igual`() = runTest {
         val source = FakeSource()
         val vm = HelpViewModel(source)
         vm.asks("ajuda")
@@ -350,7 +350,7 @@ class HelpViewModelTest {
     }
 
     @Test
-    fun `memoria guarda no maximo o teto de turnos, os mais recentes`() = runTest {
+    fun `memoria guarda no maximo o teto de turnos os mais recentes`() = runTest {
         val source = FakeSource()
         val vm = HelpViewModel(source)
         repeat(HELP_CONVERSATION_MAX_TURNS + 5) { i ->
@@ -437,7 +437,7 @@ class HelpLibraryViewModelTest {
     }
 
     @Test
-    fun `falha na primeira carga e erro, e o retry carrega`() = runTest {
+    fun `falha na primeira carga e erro e o retry carrega`() = runTest {
         val source = FakeSource(failure)
         val vm = HelpLibraryViewModel(source)
         vm.onAction(HelpLibraryAction.Resume)
@@ -460,7 +460,7 @@ class HelpLibraryViewModelTest {
     }
 
     @Test
-    fun `puxar para atualizar que falha mantem a lista, avisa e solta o indicador`() = runTest {
+    fun `puxar para atualizar que falha mantem a lista avisa e solta o indicador`() = runTest {
         val source = FakeSource(ApiResult.Success(full))
         val vm = HelpLibraryViewModel(source)
         vm.onAction(HelpLibraryAction.Resume)
@@ -504,7 +504,7 @@ class HelpLibraryViewModelTest {
     }
 
     @Test
-    fun `video de um fluxo abre o fluxo, video solto abre o video`() = runTest {
+    fun `video de um fluxo abre o fluxo video solto abre o video`() = runTest {
         val vm = HelpLibraryViewModel(FakeSource(ApiResult.Success(full)))
         vm.onAction(HelpLibraryAction.Resume)
         vm.onAction(HelpLibraryAction.VideoSelected(full.videos[1]))
@@ -536,7 +536,7 @@ class HelpSearchTest {
     }
 
     @Test
-    fun `palavras se somam, a segunda refina`() {
+    fun `palavras se somam a segunda refina`() {
         assertEquals(listOf("a"), filterHelpFlows(flows, "cancel horario").map { it.id })
         assertTrue(filterHelpFlows(flows, "cancel servico").isEmpty())
     }

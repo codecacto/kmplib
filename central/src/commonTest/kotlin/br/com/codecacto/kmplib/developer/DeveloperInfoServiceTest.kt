@@ -135,7 +135,7 @@ class DeveloperInfoServiceTest {
     }
 
     @Test
-    fun `nenhum app publicado e lista vazia, nao falha`() = runTest {
+    fun `nenhum app publicado e lista vazia nao falha`() = runTest {
         init(body = """{ "apps": [] }""")
         assertEquals(emptyList(), DeveloperInfoService.fetchAppsOrNull())
     }

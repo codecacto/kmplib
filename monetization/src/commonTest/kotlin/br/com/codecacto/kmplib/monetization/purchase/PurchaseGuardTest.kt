@@ -41,13 +41,13 @@ class PurchaseGuardTest {
     private suspend fun saved() = memory.load()
 
     @Test
-    fun `sem duvida compra direto, sem ir a loja`() = runTest {
+    fun `sem duvida compra direto sem ir a loja`() = runTest {
         assertEquals(PurchaseGuardCheck.ALLOWED, open().check())
         assertEquals(0, reads)
     }
 
     @Test
-    fun `a duvida e gravada antes de a folha abrir, e a compra ativada a apaga`() = runTest {
+    fun `a duvida e gravada antes de a folha abrir e a compra ativada a apaga`() = runTest {
         val guard = open()
         val result = guard.purchase("m") {
             assertEquals(PurchaseErrorCode.UNKNOWN, saved()?.code)
@@ -77,7 +77,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `resposta perdida com a loja inativa pergunta, e so o nao da pessoa libera`() = runTest {
+    fun `resposta perdida com a loja inativa pergunta e so o nao da pessoa libera`() = runTest {
         for (code in listOf(PurchaseErrorCode.NETWORK_ERROR, PurchaseErrorCode.STORE_ERROR, PurchaseErrorCode.UNKNOWN)) {
             val guard = open()
             guard.purchase("m") { lost(code) }
@@ -108,7 +108,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `com a folha anterior sem resposta, ninguem libera`() = runTest {
+    fun `com a folha anterior sem resposta ninguem libera`() = runTest {
         val guard = open()
         val sheet = CompletableDeferred<PurchaseOutcome>()
         launch { guard.purchase("m") { sheet.await() } }
@@ -121,7 +121,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `pendente e pago sem acesso nao liberam nenhum plano, nem com o app reaberto`() = runTest {
+    fun `pendente e pago sem acesso nao liberam nenhum plano nem com o app reaberto`() = runTest {
         for (code in listOf(PurchaseErrorCode.PAYMENT_PENDING, PurchaseErrorCode.PAID_WITHOUT_ACCESS)) {
             open().purchase("m") { lost(code) }
             val reopened = open()
@@ -136,7 +136,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `com 71 h espera, com 72 h pergunta, e sem resposta da loja nao`() = runTest {
+    fun `com 71 h espera com 72 h pergunta e sem resposta da loja nao`() = runTest {
         open().purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
         now += 71 * hour
         open().let { guard ->
@@ -178,7 +178,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `qualquer leitura ativa apaga a duvida, inclusive antes de a tela abrir`() = runTest {
+    fun `qualquer leitura ativa apaga a duvida inclusive antes de a tela abrir`() = runTest {
         open().purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
         val guard = guardWith(backgroundScope)
         guard.onSubscriptionRead(SubscriptionInfo(isActive = false))
@@ -201,7 +201,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `na troca, a assinatura antiga ativa nao prova a compra nova`() = runTest {
+    fun `na troca a assinatura antiga ativa nao prova a compra nova`() = runTest {
         val guard = lostChange()
         guard.onSubscriptionRead(active)
         assertEquals(PurchaseErrorCode.PAYMENT_PENDING, guard.state.value.guidance)
@@ -212,7 +212,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `na troca, o produto pedido ativo encerra a duvida`() = runTest {
+    fun `na troca o produto pedido ativo encerra a duvida`() = runTest {
         val guard = lostChange()
         answer = StoreSubscriptionAnswer.Active(annual)
         assertEquals(PurchaseGuardCheck.ALREADY_ACTIVE, guard.check())
@@ -258,7 +258,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `duvida de uma conta nao aparece em outra, e a compra anonima segue depois do login`() = runTest {
+    fun `duvida de uma conta nao aparece em outra e a compra anonima segue depois do login`() = runTest {
         var account: String? = "conta-a"
         val guard = guardWith(backgroundScope) { account }
         guard.purchase("m") { lost(PurchaseErrorCode.PAYMENT_PENDING) }
@@ -330,7 +330,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `leitura que segue falhando nao libera a compra, e a proxima conferencia le de novo`() = runTest {
+    fun `leitura que segue falhando nao libera a compra e a proxima conferencia le de novo`() = runTest {
         memory.save(PurchaseDoubt("m", PurchaseErrorCode.PAYMENT_PENDING, now))
         val disk = FailingDisk(memory, failures = 6)
         val guard = PurchaseGuard(disk, { answer }, { now })
@@ -343,7 +343,7 @@ class PurchaseGuardTest {
     }
 
     @Test
-    fun `registro apagado sem ter sido lido vira pergunta, e nao compra livre`() = runTest {
+    fun `registro apagado sem ter sido lido vira pergunta e nao compra livre`() = runTest {
         memory.save(PurchaseDoubt("m", PurchaseErrorCode.PAYMENT_PENDING, now))
         val guard = PurchaseGuard(FailingDisk(memory, failures = 3), { answer }, { now })
         guard.preserveDuring { memory.clear() }
