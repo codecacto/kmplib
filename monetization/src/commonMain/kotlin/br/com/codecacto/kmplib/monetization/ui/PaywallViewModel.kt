@@ -867,7 +867,7 @@ class PaywallViewModel(
                 val waiting = guidance(m)
                 if (waiting == null) sendEffect(PaywallHostEffect.ShowMessage(m.nothingToRestore)) else showError(waiting)
             }
-            PurchaseOutcome.Cancelado -> guidance(m)?.let(::showError)
+            PurchaseOutcome.Cancelado -> guidance(m)?.let { showError(it) }
             PurchaseOutcome.Indisponivel -> showError(m.unavailable)
             is PurchaseOutcome.Falha -> {
                 if (outcome.code.isPaymentIncident) {
