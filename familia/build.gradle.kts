@@ -73,6 +73,8 @@ kotlin {
             api(project(":kmplib-central"))
             api(libs.compose.components.resources)
             implementation(libs.androidx.lifecycle.runtime.compose)
+            // Voltar do sistema nas boas-vindas (mesma escolha do kmplib-ui e do kmplib-help).
+            implementation(libs.compose.ui.backhandler)
         }
     }
 }

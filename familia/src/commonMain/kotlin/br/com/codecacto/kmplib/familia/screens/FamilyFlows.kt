@@ -15,18 +15,23 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.backhandler.BackHandler
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -64,6 +69,9 @@ data class FamilyOnboardingReminder(val question: String, val detail: String)
  * 1. ícone 112 · [promise] (h1 2,1em) · [bullets] com ✓ · "Continuar";
  * 2. selo do sino 100 · pergunta · frase · "Permitir notificações" · "Agora não".
  *
+ * O miolo rola quando não cabe (letra grande, tela baixa) e os botões ficam sempre à vista. O voltar do
+ * sistema na 2ª página volta à 1ª.
+ *
  * [onFinished] recebe `true` quando a pessoa escolheu "Permitir" — o APP pede a permissão do sistema,
  * liga o lembrete e grava o "já viu" (sem conta: `AppPreferences`). Com [reminder] `null`, a 1ª tela
  * termina direto (`false`). Ids `boas-vindas-continuar`, `boas-vindas-permitir`, `boas-vindas-agora-nao`.
@@ -85,12 +93,16 @@ fun FamilyOnboarding(
     val c = FamilyTheme.colors
     var page by rememberSaveable { mutableIntStateOf(0) }
     val pages = if (reminder == null) 1 else 2
+    OnboardingBackHandler(enabled = page > 0) { page = 0 }
     FamilyFullScreen(modifier.testTag("boas-vindas")) {
         Column(
             Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(start = 26.dp, end = 26.dp, top = 56.dp, bottom = 30.dp),
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
-            Column(Modifier.weight(1f).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(if (page == 0) 24.dp else 22.dp, Alignment.CenterVertically)) {
+            // Cada página tem a própria rolagem. O `verticalScroll` mantém a altura mínima do `weight`: conteúdo
+            // que cabe continua centralizado.
+            val scroll = key(page) { rememberScrollState() }
+            Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(if (page == 0) 24.dp else 22.dp, Alignment.CenterVertically)) {
                 if (page == 0) {
                     FamilyAppIcon(appIcon, 112.dp)
                     Text(promise, style = FamilyTheme.type.h1.copy(fontSize = FamilyTheme.type.base * 2.1f, lineHeight = FamilyTheme.type.base * 2.1f * 1.14f), color = c.fg)
@@ -127,6 +139,14 @@ fun FamilyOnboarding(
     }
 }
 
+/** `BackHandler` multiplataforma — mesma escolha do `kmplib-ui` (o substituto não publica Kotlin/Native). */
+@OptIn(ExperimentalComposeUiApi::class)
+@Suppress("DEPRECATION")
+@Composable
+private fun OnboardingBackHandler(enabled: Boolean, onBack: () -> Unit) {
+    BackHandler(enabled = enabled, onBack = onBack)
+}
+
 /** Pontinhos (`.dots`): 9, o ativo com 26 de largura em `ac`. */
 @Composable
 fun FamilyDots(count: Int, current: Int, modifier: Modifier = Modifier) {
@@ -148,6 +168,11 @@ class FamilySharePayload(
     val fileName: String,
     /** O que vai para a área de transferência no "Copiar" (ex.: "versículo — referência"). */
     val copyText: String,
+    /**
+     * Texto que acompanha a imagem no envio (legenda + link do app). `null` = só a imagem. Chega na folha
+     * do sistema ("Mais") e no WhatsApp do Android; o destino decide o que aproveita.
+     */
+    val shareText: String? = null,
 )
 
 /** Os destinos da [FamilyShareSheet] (2.357.0); [id] é o sufixo do id `compartilhar-<id>`. */
@@ -168,6 +193,8 @@ enum class FamilyShareDestination(val id: String) {
  * `null` — e é chamado em TODO destino, "Mais" inclusive (até a 2.356.0 o "Mais" que dava certo não
  * chamava nada). [onShared] (2.357.0) é chamado só quando o envio saiu (app de destino aberto, folha do
  * sistema aberta, texto copiado), com o destino — é o gancho do intersticial depois de compartilhar.
+ * **Copiar não é compartilhar:** passe [onCopied] e o "Copiar" chama ele no lugar do [onShared] (sem
+ * anúncio depois de só copiar). Sem [onCopied], o "Copiar" segue chamando `onShared(COPY)`, como antes.
  * A folha do sistema não diz se a pessoa concluiu o envio lá dentro: "saiu" = a folha abriu.
  * Ids `compartilhar-<destino>`.
  */
@@ -181,11 +208,12 @@ fun FamilyShareSheet(
     metaAppId: String? = null,
     preview: (@Composable () -> Unit)? = null,
     onResult: (message: String?) -> Unit = {},
+    onCopied: (() -> Unit)? = null,
     onShared: (destination: FamilyShareDestination) -> Unit = {},
 ) {
     val c = FamilyTheme.colors
     val handler = remember { getShareHandler() }
-    val options = ShareImageOptions(metaAppId = metaAppId, title = title)
+    val options = ShareImageOptions(metaAppId = metaAppId, title = title, text = payload.shareText)
     val copied = familiaString(Res.string.familia_copied)
     val failed = familiaString(Res.string.familia_share_failed)
     data class Dest(val id: String, val label: String, val icon: ImageVector, val bg: Color, val fg: Color, val action: () -> Unit)
@@ -196,7 +224,10 @@ fun FamilyShareSheet(
         }
     }
     fun systemSheet(destination: FamilyShareDestination) =
-        report(destination, familyShareOutcome(runCatching { handler.shareImage(payload.imageBytes, payload.fileName, title) }))
+        report(
+            destination,
+            familyShareOutcome(runCatching { handler.shareImageWithText(payload.imageBytes, payload.fileName, payload.shareText.orEmpty(), title) }),
+        )
     fun direct(target: ShareTarget, destination: FamilyShareDestination) {
         when (handler.shareImageTo(target, payload.imageBytes, payload.fileName, options)) {
             ShareTargetResult.Opened -> report(destination, FamilyShareOutcome.SHARED)
@@ -216,13 +247,18 @@ fun FamilyShareSheet(
         add(Dest("copiar", familiaString(Res.string.familia_share_copy), FamilyIcons.Copy, c.sf2, c.fg) {
             getClipboard().copy(payload.copyText)
             onResult(copied)
-            onShared(FamilyShareDestination.COPY)
+            if (onCopied != null) onCopied() else onShared(FamilyShareDestination.COPY)
         })
         add(Dest("mais", familiaString(Res.string.familia_share_more), FamilyIcons.More, c.sf2, c.fg) {
             systemSheet(FamilyShareDestination.MORE)
         })
     }
-    FamilySheet(onDismiss = onDismiss, modifier = modifier, testTag = "compartilhar-folha") {
+    FamilySheet(
+        onDismiss = onDismiss,
+        modifier = modifier,
+        testTag = "compartilhar-folha",
+        footer = { FamilyButton(familiaString(Res.string.familia_cancel), onDismiss, variant = FamilyButtonVariant.OUTLINE, testTag = "compartilhar-cancelar") },
+    ) {
         Row(horizontalArrangement = Arrangement.spacedBy(14.dp), verticalAlignment = Alignment.CenterVertically) {
             if (preview != null) Box(Modifier.size(64.dp, 112.dp).clip(RoundedCornerShape(10.dp))) { preview() }
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -245,7 +281,6 @@ fun FamilyShareSheet(
             }
             repeat(5 - destinations.size) { Box(Modifier.weight(1f)) }
         }
-        FamilyButton(familiaString(Res.string.familia_cancel), onDismiss, variant = FamilyButtonVariant.OUTLINE, testTag = "compartilhar-cancelar")
     }
 }
 
@@ -263,7 +298,15 @@ fun familyShareOutcome(result: Result<Unit>): FamilyShareOutcome =
 @Composable
 fun FamilyBackupReadySheet(fileName: String, onSave: () -> Unit, onSend: () -> Unit, onClose: () -> Unit) {
     val c = FamilyTheme.colors
-    FamilySheet(onDismiss = onClose, testTag = "copia-pronta") {
+    FamilySheet(
+        onDismiss = onClose,
+        testTag = "copia-pronta",
+        footer = {
+            FamilyButton(familiaString(Res.string.familia_backup_save), onSave, icon = FamilyIcons.Download, testTag = "copia-salvar")
+            FamilyButton(familiaString(Res.string.familia_backup_send), onSend, variant = FamilyButtonVariant.SOFT, icon = FamilyIcons.Share, testTag = "copia-enviar")
+            FamilyButton(familiaString(Res.string.familia_close), onClose, variant = FamilyButtonVariant.OUTLINE, testTag = "copia-fechar")
+        },
+    ) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             FamilyBadge(FamilyIcons.File)
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -271,9 +314,6 @@ fun FamilyBackupReadySheet(fileName: String, onSave: () -> Unit, onSend: () -> U
                 Text(fileName, style = FamilyTheme.type.sm, color = c.mu)
             }
         }
-        FamilyButton(familiaString(Res.string.familia_backup_save), onSave, icon = FamilyIcons.Download, testTag = "copia-salvar")
-        FamilyButton(familiaString(Res.string.familia_backup_send), onSend, variant = FamilyButtonVariant.SOFT, icon = FamilyIcons.Share, testTag = "copia-enviar")
-        FamilyButton(familiaString(Res.string.familia_close), onClose, variant = FamilyButtonVariant.OUTLINE, testTag = "copia-fechar")
     }
 }
 
@@ -294,13 +334,19 @@ fun FamilyRestoreConfirmDialog(backupDateLabel: String, onConfirm: () -> Unit, o
     )
 }
 
-/** Os textos das mensagens da cópia de segurança, para o app mostrar no aviso. */
+/**
+ * Os textos das mensagens da cópia de segurança, para o app mostrar no aviso.
+ *
+ * @property saveFailed a cópia não pôde ser gerada ou gravada (sem espaço, destino recusou) — mostre com
+ *   `FamilyToastKind.ERROR`. Desistir do seletor de destino não é falha.
+ */
 data class FamilyBackupMessages(
     val restored: String,
     val saved: String,
     val wrongApp: String,
     val corrupt: String,
     val newerVersion: String,
+    val saveFailed: String = "",
 )
 
 /** Os [FamilyBackupMessages] no idioma do app. */
@@ -311,6 +357,7 @@ fun rememberFamilyBackupMessages(): FamilyBackupMessages = FamilyBackupMessages(
     wrongApp = familiaString(Res.string.familia_backup_wrong_app),
     corrupt = familiaString(Res.string.familia_backup_corrupt),
     newerVersion = familiaString(Res.string.familia_backup_newer),
+    saveFailed = familiaString(Res.string.familia_backup_save_failed),
 )
 
 /** "Disponível no Premium." — o aviso do cadeado. */
