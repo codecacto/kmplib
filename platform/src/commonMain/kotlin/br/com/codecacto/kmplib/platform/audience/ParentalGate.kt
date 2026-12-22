@@ -39,7 +39,8 @@ class ParentalGateRequest internal constructor(
  *   não empilha portões);
  * - **sem host registrado o pedido é NEGADO** — fecha em segurança e avisa no log;
  * - [MAX_WRONG_ANSWERS] respostas erradas ligam uma espera de [LOCKOUT_MS] (2.403.0), que continua
- *   contando com o portão fechado: fechar e abrir de novo não a encurta. Cancelar não conta como erro.
+ *   contando com o portão fechado: fechar e abrir **o portão** não a encurta. Vale enquanto o app está
+ *   aberto: fica só em memória, e encerrar o app a zera. Cancelar não conta como erro.
  *
  * A lib já passa por aqui em todas as saídas dela (ver [KmpLibAudience]). Saída PRÓPRIA do app
  * (um botão que abre o navegador por outro caminho, uma tela "Para os pais"):
@@ -65,7 +66,7 @@ object ParentalGate {
     /** Quantas respostas erradas ligam a espera (2.403.0). */
     const val MAX_WRONG_ANSWERS: Int = 3
 
-    /** Quanto dura a espera depois de [MAX_WRONG_ANSWERS] erros (2.403.0). */
+    /** Quanto dura a espera depois de [MAX_WRONG_ANSWERS] erros, com o app aberto (2.403.0). */
     const val LOCKOUT_MS: Long = 30_000L
 
     /** Relógio que não anda para trás com o ajuste da hora. Trocado só em teste. */
@@ -79,7 +80,7 @@ object ParentalGate {
     @Volatile
     private var wrongAnswers = 0
 
-    /** Quando a espera começou, ou `null` sem espera. */
+    /** Quando a espera começou, ou `null` sem espera. Só em memória. */
     @Volatile
     private var lockedAt: Long? = null
 
