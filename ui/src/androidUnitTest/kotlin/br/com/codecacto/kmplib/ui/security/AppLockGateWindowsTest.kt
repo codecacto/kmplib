@@ -264,6 +264,98 @@ class AppLockGateWindowsTest {
         assertTrue(AppLockSession.isLocked)
     }
 
+    // ---- a tela de bloqueio não veio
+
+    private fun dialogoComum(dona: Activity) =
+        android.app.Dialog(dona).apply { setContentView(android.widget.FrameLayout(dona)); show() }.window!!.decorView
+
+    @Test
+    fun `sem a tela de bloqueio as janelas do app so voltam ao destrancar`() {
+        val c = abrir()
+        val antiga = dialogoComum(c.get()) // não é do Compose: não sai com o conteúdo
+        digital.responde = false
+        c.pause().stop()
+        esperar()
+        val nova = dialogoComum(c.get())
+        c.start().resume()
+        esperar(3_000)
+        esperar(3_000)
+        assertTrue(janelas().none(::ehCobertura), "a trava foi para dentro da tela")
+        assertTrue(AppLockSession.isLocked)
+        assertEquals(View.INVISIBLE, nova.visibility, "a que estava escondida")
+        assertEquals(View.INVISIBLE, antiga.visibility, "a que a cobertura tapava")
+
+        AppLockSession.unlock()
+        esperar()
+        assertEquals(View.VISIBLE, nova.visibility)
+        assertEquals(View.VISIBLE, antiga.visibility)
+    }
+
+    /** O portão, com [outra] na frente, sai do app, volta e a tela de bloqueio nunca chega. */
+    private fun <T : Activity> semBloqueioCom(outra: Class<T>, antes: () -> Unit = {}): Pair<ActivityController<Tela>, ActivityController<T>> {
+        val c = abrir()
+        digital.responde = false
+        c.pause()
+        antes()
+        val frente = tela(outra).setup()
+        c.stop()
+        esperar()
+        frente.pause().stop()
+        esperar()
+        frente.start().resume()
+        esperar(3_000)
+        esperar(3_000)
+        assertTrue(AppLockSession.isLocked)
+        return c to frente
+    }
+
+    @Test
+    fun `sem a tela de bloqueio a outra tela do app se encerra`() {
+        assertTrue(semBloqueioCom(Tela::class.java).second.get().isFinishing)
+    }
+
+    @Test
+    fun `sem a tela de bloqueio a tela de um SDK continua e sem cobertura`() {
+        val (c, compra) = semBloqueioCom(androidx.activity.ComponentActivity::class.java)
+        assertFalse(compra.get().isFinishing, "encerrar perderia o resultado da compra")
+        assertTrue(janelas().none(::ehCobertura), "a cobertura não tem botão: prenderia a pessoa")
+
+        val montado = rascunho
+        compra.pause()
+        compra.get().finish()
+        c.start().resume()
+        compra.stop().destroy()
+        esperar()
+        assertTrue(AppLockSession.isLocked)
+        AppLockSession.unlock()
+        esperar()
+        assertTrue(rascunho != montado, "na volta, a trava estava no lugar do conteúdo")
+    }
+
+    @Test
+    fun `a tela do app que estava embaixo da de um SDK se encerra ao reaparecer trancada`() {
+        lateinit var video: ActivityController<Tela>
+        val (_, compra) = semBloqueioCom(androidx.activity.ComponentActivity::class.java) {
+            video = tela(Tela::class.java).setup().pause().stop()
+        }
+        compra.pause()
+        compra.get().finish()
+        video.restart()
+        assertTrue(video.get().isFinishing)
+    }
+
+    @Test
+    fun `cobertura que ja saiu da tela nao esconde as outras janelas`() {
+        val c = abrir()
+        val janela = dialogoComum(c.get())
+        digital.responde = false
+        c.pause().stop()
+        esperar()
+        org.robolectric.shadows.ShadowDialog.getLatestDialog().dismiss()
+        c.start()
+        assertEquals(View.VISIBLE, janela.visibility)
+    }
+
     // ---- a tela de bloqueio em si
 
     private fun abrirBloqueio(): ActivityController<AppLockActivity> =

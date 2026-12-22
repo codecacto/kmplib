@@ -20,7 +20,9 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   composto: quem escrevia não perde o texto. Na abertura do app, ele só é composto depois do primeiro destrancar.
   Trancado, **som, leitura em voz alta e contagem continuam**: se isso revelar algo, pare-os no app ao sair da frente.
   Diálogo que abre depois da cobertura (resultado do seletor de arquivo, link) fica escondido até destrancar. Se a tela de
-  bloqueio não chegar, a lib pede de novo e, na falta, tranca dentro da própria tela, com o botão.
+  bloqueio não chegar, a lib pede de novo e, na falta, tranca dentro da própria tela, com o botão. Só nesse caso raro, no
+  Android, as **outras `Activity` do app e da lib são encerradas**: perde-se o que nelas não foi salvo, e quem esperava
+  resultado recebe `RESULT_CANCELED`. A de SDK (compra da loja, login social) continua e entrega o resultado.
 - **platform/privacy, Android — corrige brecha:** `kmpLibPlatformOnResume` apagava o `FLAG_SECURE` que o próprio app tinha
   ligado, mesmo sem ninguém usar o modo discreto: print e miniatura voltavam no primeiro `onResume`. A lib agora só
   desliga, tela por tela, o que ela mesma ligou. **Atinge FotuNex e Todos a Bordo.**

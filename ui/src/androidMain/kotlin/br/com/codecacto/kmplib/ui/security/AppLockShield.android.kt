@@ -71,6 +71,9 @@ private class AndroidAppLockShield(
 
     private val main = Handler(Looper.getMainLooper())
     private var retried = false
+
+    /** A tela de bloqueio não veio: a trava está dentro da tela do portão, e só lá. */
+    private var insideOnly = false
     private var windowWatch: ObserverHandle? = null
 
     fun start() = host.application.registerActivityLifecycleCallbacks(this)
@@ -78,6 +81,7 @@ private class AndroidAppLockShield(
     fun dispose() {
         host.application.unregisterActivityLifecycleCallbacks(this)
         clear()
+        reveal(hidden.toList())
     }
 
     override val isLeavingApp: Boolean get() = !host.isChangingConfigurations && others.isEmpty()
@@ -92,13 +96,14 @@ private class AndroidAppLockShield(
         AppLockWindow.screen = screen
         AppLockWindow.host = WeakReference(host)
         retried = false
+        insideOnly = false
         // Antes do Android 10 o sistema não deixa listar as janelas: cobre de novo o que abriu com o app parado.
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q && from in guards) addGuard(from) else guard(from)
         hideAbove(from)
         watchNewWindows()
         if (open(from)) return true
         AppLockWindow.screen = null
-        finishOthers()
+        lockInsideOnly()
         return false
     }
 
@@ -136,8 +141,13 @@ private class AndroidAppLockShield(
             AppLockWindow.screen = null
             AppLockWindow.host = null
         }
-        hidden.forEach { it.visibility = View.VISIBLE }
-        hidden.clear()
+        // Sem a tela de bloqueio a cobertura sai com o app AINDA trancado: as janelas só voltam ao destrancar.
+        if (AppLockSession.isLocked) {
+            hide(host, windowsOf(host))
+        } else {
+            insideOnly = false
+            reveal(hidden.toList())
+        }
         guards.values.flatten().forEach { runCatching { it.dismiss() } }
         guards.clear()
     }
@@ -175,15 +185,29 @@ private class AndroidAppLockShield(
      * Ele fica escondido e volta ao destrancar. Do Android 10 em diante; antes, ver [lock].
      */
     private fun hideAbove(activity: Activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
         val guard = guards[activity]?.lastOrNull()?.window?.decorView ?: return
-        val windows = WindowInspector.getGlobalWindowViews()
-        windows.drop(windows.indexOf(guard) + 1)
-            .filter { it.visibility == View.VISIBLE && it.context.findActivity() === activity }
-            .forEach {
-                it.visibility = View.INVISIBLE
-                hidden += it
-            }
+        val windows = windowsOf(activity)
+        val at = windows.indexOf(guard)
+        if (at < 0) return // a cobertura já não está na tela: não há "acima dela"
+        hide(activity, windows.drop(at + 1))
+    }
+
+    /** As janelas abertas pela [activity], da mais antiga à mais nova. Vazio antes do Android 10. */
+    private fun windowsOf(activity: Activity): List<View> =
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) emptyList()
+        else WindowInspector.getGlobalWindowViews().filter { it.context.findActivity() === activity }
+
+    private fun hide(activity: Activity, windows: List<View>) {
+        val keep = guards[activity].orEmpty().mapNotNull { it.window?.decorView } + activity.window.decorView
+        windows.filter { it.visibility == View.VISIBLE && it !in keep }.forEach {
+            it.visibility = View.INVISIBLE
+            hidden += it
+        }
+    }
+
+    private fun reveal(windows: List<View>) {
+        windows.forEach { it.visibility = View.VISIBLE }
+        hidden -= windows.toSet()
     }
 
     /**
@@ -197,7 +221,7 @@ private class AndroidAppLockShield(
             if (open(activity)) return watch(activity)
         }
         AppLogger.w(TAG, "a tela de bloqueio não chegou: cobertura dentro da tela")
-        finishOthers()
+        lockInsideOnly()
         events.onLost()
     }
 
@@ -206,14 +230,41 @@ private class AndroidAppLockShield(
         main.postDelayed({ onLockScreenMissing(activity) }, LOCK_SCREEN_WAIT_MILLIS)
     }
 
-    /** Só a tela do portão sabe se cobrir por dentro: sem a tela de bloqueio, as outras do app se encerram. */
-    private fun finishOthers() = others.toList().forEach { it.finish() }
+    /**
+     * Só a tela do portão sabe se cobrir por dentro: sem a tela de bloqueio, as outras DO APP e da lib se
+     * encerram. A que veio de um SDK (compra da loja, login social) fica: encerrá-la perderia o resultado, e
+     * o que ela mostra não é do app. Dela sai a cobertura, que não tem botão e a deixaria presa.
+     */
+    private fun lockInsideOnly() {
+        insideOnly = true
+        val (own, foreign) = others.toList().partition(::isOwn)
+        own.forEach { it.finish() }
+        foreign.forEach { activity ->
+            guards.remove(activity)?.forEach { runCatching { it.dismiss() } }
+            reveal(hidden.filter { it.context.findActivity() === activity })
+        }
+    }
+
+    /**
+     * Do app = começa como a tela do portão ou como o `applicationId` (os dois primeiros nomes do pacote:
+     * `com.empresa`). Na dúvida pende para "do app": encerrar custa menos que mostrar conteúdo trancado.
+     */
+    private fun isOwn(activity: Activity): Boolean {
+        val name = activity.javaClass.name
+        return name.startsWith(LIB_PACKAGE) || packageRoot(name) in setOf(packageRoot(host.javaClass.name), packageRoot(host.packageName))
+    }
+
+    private fun packageRoot(name: String) = name.split('.').take(2)
 
     override fun onActivityStarted(activity: Activity) {
         if (activity === host || activity is AppLockActivity) return
         val appWasAway = others.isEmpty()
         others += activity
-        if (appWasAway) events.onReturn()
+        when {
+            appWasAway -> events.onReturn()
+            // Estava embaixo da tela do SDK, parada, e reapareceu com o app ainda trancado.
+            insideOnly && AppLockSession.isLocked && isOwn(activity) -> activity.finish()
+        }
     }
 
     override fun onActivityResumed(activity: Activity) {
@@ -246,6 +297,7 @@ private class AndroidAppLockShield(
 
     private companion object {
         const val TAG = "AppLock"
+        const val LIB_PACKAGE = "br.com.codecacto.kmplib."
 
         /** Folga para a tela de bloqueio entrar num aparelho lento. */
         const val LOCK_SCREEN_WAIT_MILLIS = 1_500L

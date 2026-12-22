@@ -107,6 +107,14 @@ data class AppLockTexts(
  * bloqueio está ligado. App que mostra conteúdo sensível em outra `Activity` marca em memória que a
  * principal já abriu neste processo e, sem a marca, encerra essa tela no `onCreate` e abre a principal.
  *
+ * ⚠️ **Quando a tela de bloqueio não abre, no Android** (raro: o sistema recusou duas vezes), a trava vai para
+ * dentro da tela do portão, e as OUTRAS `Activity` do app e da lib que estiverem abertas são **encerradas**
+ * (`finish()`): perde-se o que nelas não foi salvo (a posição do vídeo, um formulário), e quem as abriu à
+ * espera de resultado recebe `RESULT_CANCELED`. `Activity` de SDK (compra da loja, login social) **não** é
+ * encerrada e o resultado dela chega. "Do app" é a que tem os dois primeiros nomes do pacote iguais aos da
+ * tela do portão ou do `applicationId`; tela de SDK que mostre conteúdo do app (editor ou recorte de foto)
+ * continua à vista nesse caso.
+ *
  * ### Folga ([graceMillis]) e as idas curtas
  * O padrão é **60 segundos**: por até um minuto fora, o app volta aberto, para quem saiu a copiar um
  * código do SMS. **Quem pegar o aparelho nesse minuto entra.** App de texto íntimo ou dado sensível passa
