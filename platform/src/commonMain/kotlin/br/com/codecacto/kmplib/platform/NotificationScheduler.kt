@@ -290,7 +290,12 @@ interface NotificationScheduler {
      */
     fun scheduleRegistryState(): ScheduleRegistryState = ScheduleRegistryState.OK
 
-    /** Encerra o estado [ScheduleRegistryState.UNREADABLE]. [cancelAllNotifications] também encerra, quando consegue cancelar tudo. */
+    /**
+     * Encerra o estado [ScheduleRegistryState.UNREADABLE], e só isso: **não cancela nada**. Antes de chamar,
+     * cancele os ids que o app conhece ([cancelNotifications]); os disparos antigos seguem armados no sistema e,
+     * depois daqui, a lib não avisa mais deles. [cancelAllNotifications] também encerra, quando consegue
+     * cancelar tudo.
+     */
     fun acknowledgeUnreadableRegistry() {}
 
     /**
