@@ -46,7 +46,7 @@ import kotlinx.serialization.json.Json
  *
  * **Linha ilegível não some calada** (2.403.0): ela sai da lista, mas fica gravada, avisa em
  * [UnreadableLocalData] e aparece em [unreadableIds]/[observeUnreadableCount]. Cuidado ao regravar a lista
- * inteira (`clear()` + `putAll`): isso apaga também o que não foi lido.
+ * inteira (`clear()` + `putAll`): isso apaga também o que não foi lido — para restaurar uma cópia, [replaceAll].
  *
  * Leitura é SEMPRE reativa do banco ([observeAll]/[observeById]) — a UI reflete na hora.
  *
@@ -96,6 +96,7 @@ open class LocalRepository<T : Any>(
     /**
      * Ids locais das linhas gravadas que não dá para ler (2.403.0). Vazio = está tudo legível. Serve para a
      * tela avisar que há registros que não puderam ser abertos, e para não apagar o que ainda dá para salvar.
+     * A pessoa quis descartar (com confirmação, nunca sozinho): `unreadableIds().forEach { delete(it) }`.
      */
     fun unreadableIds(): List<String> =
         store.getVisible(entity.name).filter { decode(it) == null }.map { it.local_id }
@@ -139,6 +140,21 @@ open class LocalRepository<T : Any>(
     /** Insere/atualiza vários registros numa única transação. */
     suspend fun putAll(models: List<T>) {
         store.transaction { models.forEach { runCatchingPut(it) } }
+    }
+
+    /**
+     * Troca os registros LEGÍVEIS por [models], numa transação — a restauração de uma cópia. O registro
+     * ilegível ([unreadableIds]) **fica**: a cópia não o tem, e apagá-lo o perderia de vez (só sai se
+     * [models] trouxer um com o mesmo id). Falhou no meio, nada muda.
+     *
+     * Várias entidades de uma vez: chame dentro de um `store.transaction { }`.
+     */
+    fun replaceAll(models: List<T>) {
+        store.transaction {
+            val unreadable = unreadableIds().toSet()
+            store.getVisible(entity.name).forEach { if (it.local_id !in unreadable) store.deleteHard(entity.name, it.local_id) }
+            models.forEach { runCatchingPut(it) }
+        }
     }
 
     /** Remove (físico) o registro por id local. No-op se não existir. */

@@ -65,10 +65,16 @@ import br.com.codecacto.kmplib.sync.db.SyncDatabase
  * @param name nome do arquivo do banco (default [DEFAULT_SYNC_DB_NAME]).
  * @param excludeFromBackup `true` mantém o banco **fora** do backup em nuvem. **Opt-in por app** —
  *   ver acima; o default `false` preserva a restauração no aparelho novo.
+ * @param secureDelete `true` liga `PRAGMA secure_delete` na abertura: o SQLite sobrescreve com zeros o
+ *   que foi apagado, em vez de só marcar a página como livre (o texto continuaria legível no arquivo).
+ *   Para app de texto íntimo; custa escrita a mais em cada exclusão, por isso o default é `false`. No modo
+ *   WAL a versão antiga da página ainda fica no `-wal` até o próximo checkpoint: no "Apagar tudo", chame
+ *   também [SyncStore.eraseDeletedContent].
  */
 expect fun createSyncDatabase(
     name: String = DEFAULT_SYNC_DB_NAME,
     excludeFromBackup: Boolean = false,
+    secureDelete: Boolean = false,
 ): SyncDatabase
 
 /** Nome default do arquivo do banco de sync. */

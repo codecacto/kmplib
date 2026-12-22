@@ -130,6 +130,21 @@ class LocalRepositoryTest {
     }
 
     @Test
+    fun `restaurar troca os legiveis e nao apaga o ilegivel`() = runTest {
+        val store = FakeSyncStore()
+        val repo = repo(store)
+        repo.put(Note("a", "A")); repo.put(Note("ruim", "R"))
+        store.upsert(store.getByLocalId("note", "ruim")!!.copy(payload_json = "{"))
+        repo.replaceAll(listOf(Note("n", "da cópia")))
+        assertEquals(listOf("n"), repo.getAll().map { it.id })
+        assertEquals(listOf("ruim"), repo.unreadableIds())
+        // Descarte por escolha da pessoa.
+        repo.unreadableIds().forEach { repo.delete(it) }
+        assertTrue(repo.unreadableIds().isEmpty())
+        assertEquals(listOf("n"), repo.getAll().map { it.id })
+    }
+
+    @Test
     fun `aviso que falha nao derruba a leitura`() = runTest {
         val store = FakeSyncStore()
         repo(store).put(Note("a", "A"))

@@ -3,6 +3,8 @@
 package br.com.codecacto.kmplib.sync
 
 import app.cash.sqldelight.driver.native.NativeSqliteDriver
+import co.touchlab.sqliter.DatabaseConfiguration
+import co.touchlab.sqliter.longForQuery
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.sync.db.SyncDatabase
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -37,21 +39,32 @@ import platform.Foundation.NSUserDomainMask
  * usuário seria pior que ficar no diretório errado — e registra no log que a exclusão de backup não
  * pôde ser aplicada.
  */
-actual fun createSyncDatabase(name: String, excludeFromBackup: Boolean): SyncDatabase {
+actual fun createSyncDatabase(name: String, excludeFromBackup: Boolean, secureDelete: Boolean): SyncDatabase {
     val basePath = prepareSyncDatabaseDirectory(name, excludeFromBackup)
     val driver = NativeSqliteDriver(
         schema = SyncDatabase.Schema,
         name = name,
         onConfiguration = { config ->
-            if (basePath == null) {
+            val comCaminho = if (basePath == null) {
                 config
             } else {
                 config.copy(extendedConfig = config.extendedConfig.copy(basePath = basePath))
             }
+            if (secureDelete) comCaminho.comExclusaoSegura() else comCaminho
         },
     )
-    return SyncDatabase(driver)
+    return SyncDatabase(driver).also { SyncDrivers.register(it, driver) }
 }
+
+/** Em CADA conexão: o `secure_delete` é da conexão, não do arquivo. */
+private fun DatabaseConfiguration.comExclusaoSegura(): DatabaseConfiguration = copy(
+    lifecycleConfig = lifecycleConfig.copy(
+        onCreateConnection = { conexao ->
+            lifecycleConfig.onCreateConnection(conexao)
+            conexao.longForQuery("PRAGMA secure_delete = ON")
+        },
+    ),
+)
 
 private const val TAG = "SyncDatabase"
 
