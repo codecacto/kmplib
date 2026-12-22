@@ -210,7 +210,12 @@ class PaywallViewModel(
     private suspend fun readOffer(forceReload: Boolean) {
         val m = messages()
         try {
-            entitlementProvider.refresh()
+            // "Verificar agora" com compra pendente: o cache é justamente o de antes da aprovação.
+            if (currentState.paywall.pendingPurchasePlanId != null) {
+                entitlementProvider.refreshFromStore()
+            } else {
+                entitlementProvider.refresh()
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

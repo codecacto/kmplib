@@ -55,6 +55,9 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import br.com.codecacto.kmplib.monetization.purchase.SubscriptionInfo
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import br.com.codecacto.kmplib.ui.components.AppButton
 import br.com.codecacto.kmplib.ui.components.ChoiceChipGroup
 import br.com.codecacto.kmplib.ui.components.NeedHelpSection
@@ -142,7 +145,8 @@ fun PaywallScreen(
  * sheet de limite de uso, dialog). Renderiza, de cima para baixo:
  *
  * header → [UsageMeter] (se `usage != null`) → bloco "assinatura ativa" (se `isPremium`) OU cards de
- * plano + disclosure legal de auto-renovacao + botao restaurar → [NeedHelpSection] → card de erro.
+ * plano + disclosure legal de auto-renovacao + botao restaurar → [NeedHelpSection]. O card de erro fica
+ * FORA da rolagem, preso embaixo: está sempre à vista.
  *
  * Tema 100% via [MaterialTheme] (zero cor hardcoded); preco SEMPRE [PaywallPlan.priceLabel] (string
  * da loja). Responsivo via [BoxWithConstraints] (limita a largura do conteudo em telas largas).
@@ -186,62 +190,67 @@ fun PaywallContent(
             Modifier.fillMaxWidth()
         }
 
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = if (wide) 32.dp else 16.dp, vertical = 24.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(
-                modifier = contentModifier,
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+                modifier = Modifier
+                    .weight(1f, fill = false)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = if (wide) 32.dp else 16.dp, vertical = 24.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                PaywallHeader(texts = texts, headerIcon = headerIcon)
+                Column(
+                    modifier = contentModifier,
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    PaywallHeader(texts = texts, headerIcon = headerIcon)
 
-                state.usage?.let { usage ->
-                    UsageMeter(usage = usage, label = texts.usageLabel)
-                }
-
-                if (state.isPremium) {
-                    ActiveSubscriptionCard(
-                        subscription = state.subscription,
-                        grantedByCentral = state.grantedByCentral,
-                        texts = texts,
-                        isPurchasing = state.isPurchasing,
-                        onManage = { onAction(PaywallAction.ManageSubscription) },
-                    )
-                    if (state.canChangePlan) {
-                        ChangePlanSection(state = state, onAction = onAction, texts = texts, onSelectTier = onSelectTier)
+                    state.usage?.let { usage ->
+                        UsageMeter(usage = usage, label = texts.usageLabel)
                     }
-                } else {
-                    beforePlansContent?.invoke()
-                    TierSelector(state = state, texts = texts, onSelectTier = onSelectTier)
-                    PlansSection(state = state, onAction = onAction, texts = texts)
-                    afterPlansContent?.invoke()
-                    LegalDisclosureSection(texts = texts, onAction = onAction)
-                    RestoreButton(
-                        isRestoring = state.isPurchasing && state.purchasingPlanId == null,
-                        enabled = !state.isPurchasing,
-                        texts = texts,
-                        onRestore = { onAction(PaywallAction.Restore) },
+
+                    if (state.isPremium) {
+                        ActiveSubscriptionCard(
+                            subscription = state.subscription,
+                            grantedByCentral = state.grantedByCentral,
+                            texts = texts,
+                            isPurchasing = state.isPurchasing,
+                            onManage = { onAction(PaywallAction.ManageSubscription) },
+                        )
+                        if (state.canChangePlan) {
+                            ChangePlanSection(state = state, onAction = onAction, texts = texts, onSelectTier = onSelectTier)
+                        }
+                    } else {
+                        beforePlansContent?.invoke()
+                        TierSelector(state = state, texts = texts, onSelectTier = onSelectTier)
+                        PlansSection(state = state, onAction = onAction, texts = texts)
+                        afterPlansContent?.invoke()
+                        LegalDisclosureSection(texts = texts, onAction = onAction)
+                        RestoreButton(
+                            isRestoring = state.isPurchasing && state.purchasingPlanId == null,
+                            enabled = !state.isPurchasing,
+                            texts = texts,
+                            onRestore = { onAction(PaywallAction.Restore) },
+                        )
+                    }
+
+                    NeedHelpSection(
+                        title = texts.needHelpTitle,
+                        description = texts.needHelpDescription,
+                        buttonText = texts.needHelpButton,
+                        onOpenDeveloper = { onAction(PaywallAction.OpenDeveloper) },
                     )
                 }
-
-                NeedHelpSection(
-                    title = texts.needHelpTitle,
-                    description = texts.needHelpDescription,
-                    buttonText = texts.needHelpButton,
-                    onOpenDeveloper = { onAction(PaywallAction.OpenDeveloper) },
+            }
+            // Fora da rolagem, sempre à vista: no fim da lista o erro ficava abaixo da dobra em tela
+            // pequena, e o toque em "Assinar" parecia não ter feito nada.
+            state.error?.let { err ->
+                ErrorCard(
+                    message = err,
+                    dismissLabel = texts.errorDismiss,
+                    onDismiss = { onAction(PaywallAction.DismissError) },
+                    modifier = contentModifier.padding(horizontal = 16.dp, vertical = 8.dp),
                 )
-
-                state.error?.let { err ->
-                    ErrorCard(
-                        message = err,
-                        dismissLabel = texts.errorDismiss,
-                        onDismiss = { onAction(PaywallAction.DismissError) },
-                    )
-                }
             }
         }
     }
@@ -811,9 +820,10 @@ private fun ErrorCard(
     message: String,
     dismissLabel: String,
     onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().testTag(PaywallTestTags.ERRO),
+        modifier = modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite }.testTag(PaywallTestTags.ERRO),
         shape = RoundedCornerShape(12.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
     ) {
