@@ -59,7 +59,7 @@ actual class ImagePickerLauncher(
 @Composable
 internal actual fun rememberPlatformImagePickerLauncher(
     source: ImagePickerSource,
-    onImagePicked: (PickedImage) -> Unit,
+    deliveryFor: () -> ((PickedImage) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
@@ -70,7 +70,7 @@ internal actual fun rememberPlatformImagePickerLauncher(
     var showChooser by remember { mutableStateOf(false) }
 
     val escopo = rememberCoroutineScope()
-    val currentOnImagePicked by rememberUpdatedState(onImagePicked)
+    val currentDeliveryFor by rememberUpdatedState(deliveryFor)
     val currentOnError by rememberUpdatedState(onError)
 
     // Decodificar/girar/recomprimir fora da main thread (2.278.0): com `maxDimension` até 4096 px,
@@ -78,6 +78,7 @@ internal actual fun rememberPlatformImagePickerLauncher(
     fun processar(uri: Uri, depois: () -> Unit = {}) {
         val teto = currentMaxDimension
         val qualidade = currentJpegQuality
+        val entregar = currentDeliveryFor()
         escopo.launch {
             val resultado = try {
                 withContext(Dispatchers.Default) { processImageUri(context, uri, teto, qualidade) }
@@ -85,7 +86,7 @@ internal actual fun rememberPlatformImagePickerLauncher(
                 depois()
             }
             resultado.fold(
-                onSuccess = { currentOnImagePicked(it) },
+                onSuccess = { entregar(it) },
                 onFailure = { currentOnError(ImagePickerError.IMAGE_UNREADABLE) },
             )
         }
@@ -105,7 +106,7 @@ internal actual fun rememberPlatformImagePickerLauncher(
     // A câmera (permissão, FileProvider, original apagado) mora no lançador interno (2.332.0) —
     // o mesmo que a folha de anexo (`rememberAttachmentPicker`) usa para "Tirar foto".
     val camera = rememberCameraPhotoLauncher(
-        onImagePicked = { currentOnImagePicked(it) },
+        deliveryFor = { currentDeliveryFor() },
         onError = { currentOnError(it) },
         maxDimension = maxDimension,
         jpegQuality = jpegQuality,

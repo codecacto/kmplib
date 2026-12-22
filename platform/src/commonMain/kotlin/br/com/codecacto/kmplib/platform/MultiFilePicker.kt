@@ -1,6 +1,8 @@
 package br.com.codecacto.kmplib.platform
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import br.com.codecacto.kmplib.sync.rest.StreamingMultipartPart
 
 /**
@@ -130,9 +132,28 @@ internal fun interface PickedFileStream {
  *   erro, não mostre mensagem.
  * @return a função que abre o seletor.
  */
+@OptIn(KmpLibPlatformInternalApi::class)
 @Composable
-expect fun rememberMultiFilePicker(
+fun rememberMultiFilePicker(
     mimeTypes: List<String> = listOf("*/*"),
     allowMultiple: Boolean = true,
     onResult: (List<PickedFile>) -> Unit,
+): () -> Unit {
+    val entregar by rememberUpdatedState(onResult)
+    return rememberMultiFilePickerDelivering(mimeTypes, allowMultiple) { { arquivos -> entregar(arquivos) } }
+}
+
+/**
+ * O [rememberMultiFilePicker] com o destino decidido **no instante em que o seletor devolve** (2.403.0).
+ *
+ * No Android, nome e tamanho são consultados depois disso, fora da thread principal; nesse meio-tempo a
+ * pessoa pode abrir o seletor para outro registro. Quem precisa saber de qual abertura veio o resultado
+ * lê isso em [deliveryFor] e devolve quem recebe a lista.
+ */
+@KmpLibPlatformInternalApi
+@Composable
+expect fun rememberMultiFilePickerDelivering(
+    mimeTypes: List<String>,
+    allowMultiple: Boolean,
+    deliveryFor: () -> ((List<PickedFile>) -> Unit),
 ): () -> Unit

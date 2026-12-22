@@ -71,6 +71,9 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
 - **core:** `AppPreferences.removeConfirmed(key)` e `clearConfirmed()` devolvem se a remoção foi gravada; o padrão da interface é `false`.
 - **textos em inglês (`ui` e `familia`):** 13 frases apareciam com uma barra antes do apóstrofo (`couldn\'t`): o
   `compose-resources` não trata esse escape. Corrigidas, com teste que reprova a volta em qualquer módulo.
+- **ui, `rememberAttachmentPicker`:** `launch(requestId)` e `launch(source, requestId)`; o id volta em
+  `PickedAttachment.requestId` (`null` em quem não passa). Um seletor para vários registros não grava mais a foto no
+  registro tocado depois. O id é lido antes de a foto ser preparada e sobrevive à tela destruída com a câmera aberta.
 - **mask:** `InternationalPhoneOutputTransformation(defaultRegion)`, a máscara de exibição que faltava ao par.
 - **central, feedback (mudança de comportamento):**
   - Modo infantil (`KmpLibAudience`) pede **só o e-mail**: nome e WhatsApp não aparecem nem são enviados, mesmo que o app os

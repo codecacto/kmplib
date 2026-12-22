@@ -26,6 +26,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
@@ -48,7 +49,8 @@ import br.com.codecacto.kmplib.platform.FileData
 import br.com.codecacto.kmplib.platform.FilePickFailure
 import br.com.codecacto.kmplib.platform.FilePickResult
 import br.com.codecacto.kmplib.platform.PickedFile
-import br.com.codecacto.kmplib.platform.rememberMultiFilePicker
+import br.com.codecacto.kmplib.platform.KmpLibPlatformInternalApi
+import br.com.codecacto.kmplib.platform.rememberMultiFilePickerDelivering
 import br.com.codecacto.kmplib.ui.locale.kmpStringResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -171,6 +173,9 @@ internal data class AttachmentPickerPlan(
 internal fun attachmentDirectTarget(plan: AttachmentPickerPlan, source: AttachmentSource): AttachmentSource =
     if (source in plan.options) source else AttachmentSource.FILE
 
+/** Prende o resultado ao pedido de AGORA: quem chamar [deliver] depois não vê o pedido seguinte (2.403.0). */
+internal fun <T> deliveryTo(requestId: String?, deliver: (T, String?) -> Unit): (T) -> Unit = { deliver(it, requestId) }
+
 internal fun attachmentPickerPlan(accept: AttachmentAccept): AttachmentPickerPlan = when (accept.kind) {
     AttachmentAcceptKind.FILES_ONLY -> AttachmentPickerPlan(
         showsSheet = false,
@@ -205,6 +210,12 @@ sealed interface PickedAttachment {
     val mimeType: String
 
     /**
+     * A abertura que originou este anexo (2.403.0): o que foi passado a
+     * [AttachmentPickerLauncher.launch]`(requestId)`; `null` se a abertura não foi identificada.
+     */
+    val requestId: String?
+
+    /**
      * Uma foto tratada. Veio da câmera, da galeria ou — em [AttachmentAcceptKind.IMAGES_ONLY] — do
      * seletor de arquivos, e nos três casos passou pela MESMA codificação do
      * [rememberImagePickerLauncher].
@@ -213,6 +224,7 @@ sealed interface PickedAttachment {
         val image: PickedImage,
         override val origin: AttachmentSource,
         override val fileName: String,
+        override val requestId: String? = null,
     ) : PickedAttachment {
         override val mimeType: String get() = image.mimeType
 
@@ -234,7 +246,7 @@ sealed interface PickedAttachment {
     }
 
     /** Um arquivo como está, por referência (só em [AttachmentAcceptKind.IMAGES_AND_FILES]/[AttachmentAcceptKind.FILES_ONLY]). */
-    class File(val file: PickedFile) : PickedAttachment {
+    class File(val file: PickedFile, override val requestId: String? = null) : PickedAttachment {
         override val origin: AttachmentSource get() = AttachmentSource.FILE
         override val fileName: String get() = file.name
         override val mimeType: String get() = file.mimeType
@@ -415,11 +427,18 @@ object AttachmentPickerTestTags {
 
 /** O disparo do seletor de anexo. Guarde-o e chame [launch] no `onClick`. */
 class AttachmentPickerLauncher internal constructor(
-    private val onLaunch: () -> Unit,
-    private val onLaunchSource: (AttachmentSource) -> Unit,
+    private val onLaunch: (requestId: String?) -> Unit,
+    private val onLaunchSource: (source: AttachmentSource, requestId: String?) -> Unit,
 ) {
     /** O caminho padrão: a folha com as 3 origens, ou o seletor de arquivos direto (lugar sem foto). */
-    fun launch() = onLaunch()
+    fun launch() = onLaunch(null)
+
+    /**
+     * O mesmo, dizendo PARA QUAL registro é (2.403.0). O id volta em [PickedAttachment.requestId], mesmo que
+     * a pessoa já tenha tocado em outro registro enquanto a foto era preparada, e sobrevive ao sistema
+     * destruir a tela com a câmera aberta. Use onde um seletor só atende vários registros.
+     */
+    fun launch(requestId: String) = onLaunch(requestId)
 
     /**
      * Abre uma origem **sem a folha da lib**, com a mesma entrega e o mesmo tratamento dela (2.339.0).
@@ -430,7 +449,10 @@ class AttachmentPickerLauncher internal constructor(
      *
      * Origem que o lugar não oferece (câmera/galeria onde não se aceita foto) abre o seletor de arquivos.
      */
-    fun launch(source: AttachmentSource) = onLaunchSource(source)
+    fun launch(source: AttachmentSource) = onLaunchSource(source, null)
+
+    /** Origem direta com o registro de destino (2.403.0). Ver [launch] com `requestId`. */
+    fun launch(source: AttachmentSource, requestId: String) = onLaunchSource(source, requestId)
 }
 
 /**
@@ -475,6 +497,23 @@ class AttachmentPickerLauncher internal constructor(
  * ### (c) Só documento — `AttachmentAccept.forMimeTypes(listOf("application/pdf"))`
  * Sem folha: `launch()` abre o seletor de arquivos direto; tudo chega como [PickedAttachment.File].
  *
+ * ### (d) Um seletor para vários registros (2.403.0)
+ * Não guarde "o item tocado" numa variável da tela: a foto leva um tempo para ser preparada, e se a
+ * pessoa tocar em outro item antes disso ela cai no registro errado. Passe o id na abertura e leia-o
+ * no resultado:
+ * ```kotlin
+ * val fotos = rememberAttachmentPicker(
+ *     accept = AttachmentAccept.ImagesOnly,
+ *     onPicked = { anexos ->
+ *         val itemId = anexos.first().requestId ?: return@rememberAttachmentPicker
+ *         vm.dispatch(Action.FotosDoItem(itemId, anexos.photos()))
+ *     },
+ *     onError = { motivo -> vm.dispatch(Action.FalhaNoAnexo(motivo)) },
+ * )
+ * itens.forEach { item -> LinhaDoItem(item, onAdicionarFoto = { fotos.launch(requestId = item.id) }) }
+ * ```
+ * Todos os anexos de uma entrega são da mesma abertura.
+ *
  * ### Contrato
  * - [onPicked] **nunca recebe lista vazia**; desistir (fechar folha, câmera, galeria ou seletor) é
  *   silêncio — nem [onPicked] nem [onError].
@@ -513,7 +552,7 @@ class AttachmentPickerLauncher internal constructor(
  * [ImageRejection.UnsupportedType]; foto acima de [ImageRules.maxFileBytes] ou abaixo da medida
  * mínima, com [ImageRejection.TooLarge]/[ImageRejection.TooSmall] — sempre com o número na frase.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, KmpLibPlatformInternalApi::class)
 @Composable
 fun rememberAttachmentPicker(
     accept: AttachmentAccept,
@@ -540,24 +579,27 @@ fun rememberAttachmentPicker(
     val qualidade by rememberUpdatedState(jpegQuality)
     val escopo = rememberCoroutineScope()
     var folhaAberta by remember { mutableStateOf(false) }
+    // Para qual registro é a abertura corrente (2.403.0). Salvo: a câmera costuma levar o sistema a destruir a
+    // Activity. Lido pelos `deliveryFor` antes de a foto ser preparada, nunca na hora de entregar.
+    var pedido by rememberSaveable { mutableStateOf<String?>(null) }
     // Origem escolhida na folha, à espera de a folha sair da composição (2.344.0).
     var origemPendente by remember { mutableStateOf<AttachmentSource?>(null) }
 
     fun agora(): LocalDateTime = Clock.System.now().toLocalDateTime(TimeZone.currentSystemDefault())
 
     // Foto aceita vai; a recusada é avisada UMA vez por escolha (a primeira), sem custar as outras.
-    fun entregarFotos(fotos: List<PickedImage>, origem: AttachmentSource) {
+    fun entregarFotos(fotos: List<PickedImage>, origem: AttachmentSource, requestId: String?) {
         if (fotos.isEmpty()) return
         val hora = agora()
         val motivos = fotos.map { validatePickedImage(it, regras, tetoFoto) }
         val aceitas = fotos.indices.filter { motivos[it] == null }
-            .map { i -> PickedAttachment.Photo(fotos[i], origem, photoAttachmentFileName(hora, i + 1)) }
+            .map { i -> PickedAttachment.Photo(fotos[i], origem, photoAttachmentFileName(hora, i + 1), requestId) }
         if (aceitas.isNotEmpty()) entregar(aceitas)
         motivos.firstOrNull { it != null }?.let(recusa::reject)
     }
 
     val camera = rememberCameraPhotoLauncher(
-        onImagePicked = { entregarFotos(listOf(it), AttachmentSource.CAMERA) },
+        deliveryFor = { deliveryTo(pedido) { foto, id -> entregarFotos(listOf(foto), AttachmentSource.CAMERA, id) } },
         onError = { recusa.reject(it.toImageRejection()) },
         maxDimension = maxDimension,
         jpegQuality = jpegQuality,
@@ -566,21 +608,21 @@ fun rememberAttachmentPicker(
     // DESTE seletor, com um roteador só — senão cada motivo poderia aparecer duas vezes.
     val galeriaUma = rememberPlatformImagePickerLauncher(
         source = ImagePickerSource.GALLERY_ONLY,
-        onImagePicked = { entregarFotos(listOf(it), AttachmentSource.GALLERY) },
+        deliveryFor = { deliveryTo(pedido) { foto, id -> entregarFotos(listOf(foto), AttachmentSource.GALLERY, id) } },
         onError = { recusa.reject(it.toImageRejection()) },
         maxDimension = maxDimension,
         jpegQuality = jpegQuality,
     )
     val galeriaVarias = rememberPlatformMultiImagePickerLauncher(
         selectionLimit = selectionLimit,
-        onImagesPicked = { entregarFotos(it, AttachmentSource.GALLERY) },
+        deliveryFor = { deliveryTo(pedido) { fotos, id -> entregarFotos(fotos, AttachmentSource.GALLERY, id) } },
         onError = { recusa.reject(it.toImageRejection()) },
         maxDimension = maxDimension,
         jpegQuality = jpegQuality,
     )
 
     // "Arquivo" que vira foto (IMAGES_ONLY): lê um por vez, com teto, e codifica fora da main.
-    fun arquivosComoFotos(arquivos: List<PickedFile>) {
+    fun arquivosComoFotos(arquivos: List<PickedFile>, requestId: String?) {
         val teto = tetoArquivo
         val dimensao = tetoFoto
         val q = qualidade
@@ -601,7 +643,7 @@ fun rememberAttachmentPicker(
                                     foto == null -> undecodableImageRejection(arquivo.mimeType, regrasAgora)
                                     else -> validatePickedImage(foto, regrasAgora, dimensao) ?: run {
                                         val nome = jpegFileNameFor(arquivo.name, photoAttachmentFileName(hora, i + 1))
-                                        fotos += PickedAttachment.Photo(foto, AttachmentSource.FILE, nome)
+                                        fotos += PickedAttachment.Photo(foto, AttachmentSource.FILE, nome, requestId)
                                         null
                                     }
                                 }
@@ -621,22 +663,25 @@ fun rememberAttachmentPicker(
         }
     }
 
-    val arquivos = rememberMultiFilePicker(
-        mimeTypes = plan.fileMimeTypes,
-        allowMultiple = allowMultiple,
-    ) { escolhidos ->
+    fun entregarArquivos(escolhidos: List<PickedFile>, requestId: String?) {
         // Lista vazia = fechou o seletor: silêncio.
-        if (escolhidos.isEmpty()) return@rememberMultiFilePicker
+        if (escolhidos.isEmpty()) return
         if (plan.fileDeliversPhoto) {
-            arquivosComoFotos(escolhidos)
+            arquivosComoFotos(escolhidos, requestId)
         } else {
             // Arquivo como está: confere tipo (o provedor às vezes ignora o filtro) e tamanho informado.
             val motivos = escolhidos.map { fileAttachmentRejection(it.mimeType, it.sizeBytes, plan.fileMimeTypes, tetoDoArquivo) }
             val aceitos = escolhidos.filterIndexed { i, _ -> motivos[i] == null }
-            if (aceitos.isNotEmpty()) entregar(aceitos.map { PickedAttachment.File(it) })
+            if (aceitos.isNotEmpty()) entregar(aceitos.map { PickedAttachment.File(it, requestId) })
             motivos.firstOrNull { it != null }?.let(recusa::reject)
         }
     }
+
+    val arquivos = rememberMultiFilePickerDelivering(
+        mimeTypes = plan.fileMimeTypes,
+        allowMultiple = allowMultiple,
+        deliveryFor = { deliveryTo(pedido) { escolhidos, id -> entregarArquivos(escolhidos, id) } },
+    )
 
     fun abrir(origem: AttachmentSource) {
         when (origem) {
@@ -686,8 +731,14 @@ fun rememberAttachmentPicker(
 
     return remember(plan, allowMultiple, camera, galeriaUma, galeriaVarias, arquivos) {
         AttachmentPickerLauncher(
-            onLaunch = { if (plan.showsSheet) folhaAberta = true else abrir(AttachmentSource.FILE) },
-            onLaunchSource = { origem -> abrir(attachmentDirectTarget(plan, origem)) },
+            onLaunch = { id ->
+                pedido = id
+                if (plan.showsSheet) folhaAberta = true else abrir(AttachmentSource.FILE)
+            },
+            onLaunchSource = { origem, id ->
+                pedido = id
+                abrir(attachmentDirectTarget(plan, origem))
+            },
         )
     }
 }
@@ -738,7 +789,7 @@ private fun AttachmentSourceRow(label: String, icon: ImageVector, tag: String, o
 /** Só a câmera — permissão, captura e a MESMA codificação do [rememberImagePickerLauncher]. */
 @Composable
 internal expect fun rememberCameraPhotoLauncher(
-    onImagePicked: (PickedImage) -> Unit,
+    deliveryFor: () -> ((PickedImage) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,

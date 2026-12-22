@@ -32,16 +32,17 @@ actual fun rememberFilePicker(
 }
 
 /** Desktop (2.353.0): seletor nativo com seleção múltipla; cada [PickedFile] é lido sob demanda. */
+@KmpLibPlatformInternalApi
 @Composable
-actual fun rememberMultiFilePicker(
+actual fun rememberMultiFilePickerDelivering(
     mimeTypes: List<String>,
     allowMultiple: Boolean,
-    onResult: (List<PickedFile>) -> Unit,
+    deliveryFor: () -> ((List<PickedFile>) -> Unit),
 ): () -> Unit {
-    val entregar by rememberUpdatedState(onResult)
+    val destino by rememberUpdatedState(deliveryFor)
     return {
         val arquivos = DesktopFiles.chooseFiles("Selecionar arquivos", mimeTypes, multiple = allowMultiple)
-        entregar(
+        destino()(
             arquivos.map { path ->
                 PickedFile(
                     name = path.fileName.toString(),

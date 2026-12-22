@@ -35,7 +35,7 @@ import kotlin.time.Clock
  */
 @Composable
 internal actual fun rememberCameraPhotoLauncher(
-    onImagePicked: (PickedImage) -> Unit,
+    deliveryFor: () -> ((PickedImage) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
@@ -43,7 +43,7 @@ internal actual fun rememberCameraPhotoLauncher(
     val context = LocalContext.current
     val currentMaxDimension by rememberUpdatedState(maxDimension)
     val currentJpegQuality by rememberUpdatedState(jpegQuality)
-    val currentOnImagePicked by rememberUpdatedState(onImagePicked)
+    val currentDeliveryFor by rememberUpdatedState(deliveryFor)
     val currentOnError by rememberUpdatedState(onError)
     val escopo = rememberCoroutineScope()
 
@@ -55,6 +55,7 @@ internal actual fun rememberCameraPhotoLauncher(
     fun processar(arquivo: File) {
         val teto = currentMaxDimension
         val qualidade = currentJpegQuality
+        val entregar = currentDeliveryFor()
         escopo.launch {
             val resultado = try {
                 withContext(Dispatchers.Default) {
@@ -66,7 +67,7 @@ internal actual fun rememberCameraPhotoLauncher(
             resultado.fold(
                 // A data é a do disparo: o EXIF original da câmera (com o fuso do aparelho se faltar) ou,
                 // sem ele, o instante em que a foto voltou.
-                onSuccess = { currentOnImagePicked(it.copy(takenAt = cameraPhotoTakenAt(it.takenAt, Clock.System.now()))) },
+                onSuccess = { entregar(it.copy(takenAt = cameraPhotoTakenAt(it.takenAt, Clock.System.now()))) },
                 onFailure = { currentOnError(ImagePickerError.IMAGE_UNREADABLE) },
             )
         }

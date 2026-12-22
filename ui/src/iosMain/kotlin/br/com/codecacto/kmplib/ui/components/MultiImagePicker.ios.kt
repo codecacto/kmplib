@@ -42,11 +42,11 @@ private var delegateDeSelecaoMultipla: NSObject? = null
 @Composable
 internal actual fun rememberPlatformMultiImagePickerLauncher(
     selectionLimit: Int,
-    onImagesPicked: (List<PickedImage>) -> Unit,
+    deliveryFor: () -> ((List<PickedImage>) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
-): MultiImagePickerLauncher = remember(selectionLimit, onImagesPicked, onError, maxDimension, jpegQuality) {
+): MultiImagePickerLauncher = remember(selectionLimit, deliveryFor, onError, maxDimension, jpegQuality) {
     MultiImagePickerLauncher {
         val raiz = kmplibTopViewController()
         if (raiz == null) {
@@ -54,7 +54,7 @@ internal actual fun rememberPlatformMultiImagePickerLauncher(
             onError(ImagePickerError.IMAGE_UNREADABLE)
             return@MultiImagePickerLauncher
         }
-        abrirGaleriaMultipla(raiz, selectionLimit.coerceAtLeast(2), maxDimension, jpegQuality, onImagesPicked, onError)
+        abrirGaleriaMultipla(raiz, selectionLimit.coerceAtLeast(2), maxDimension, jpegQuality, deliveryFor(), onError)
     }
 }
 

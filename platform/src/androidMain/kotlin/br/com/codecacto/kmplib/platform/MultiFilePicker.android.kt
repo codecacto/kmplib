@@ -18,19 +18,22 @@ import kotlinx.coroutines.withContext
 
 private const val MULTI_TAG = "MultiFilePicker"
 
+@KmpLibPlatformInternalApi
 @Composable
-actual fun rememberMultiFilePicker(
+actual fun rememberMultiFilePickerDelivering(
     mimeTypes: List<String>,
     allowMultiple: Boolean,
-    onResult: (List<PickedFile>) -> Unit,
+    deliveryFor: () -> ((List<PickedFile>) -> Unit),
 ): () -> Unit {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     // O seletor volta depois de uma recomposição qualquer: entregar ao callback ATUAL, não ao da
     // primeira composição (que pode ter capturado um ViewModel/estado antigo).
-    val entregar by rememberUpdatedState(onResult)
+    val destino by rememberUpdatedState(deliveryFor)
 
     fun entregarUris(uris: List<Uri>) {
+        // Agora, antes da consulta ao provedor: durante ela a pessoa pode abrir o seletor de novo.
+        val entregar = destino()
         if (uris.isEmpty()) {
             entregar(emptyList())
             return

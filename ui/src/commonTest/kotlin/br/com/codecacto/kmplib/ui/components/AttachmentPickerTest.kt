@@ -177,6 +177,33 @@ class AttachmentPickerTest {
         assertFalse("joao" in arquivo.toString())
     }
 
+    // Um seletor para vários registros (2.403.0).
+
+    @Test
+    fun aFotoVaiParaORegistroDaAberturaENaoParaOTocadoDepois() {
+        val porRegistro = mutableMapOf<String?, String>()
+        var pedido: String? = "item-1"
+        val deliveryFor: () -> ((String) -> Unit) = { deliveryTo(pedido) { foto, id -> porRegistro[id] = foto } }
+        val primeira = deliveryFor() // o sistema devolveu a foto; ela ainda está sendo preparada
+        pedido = "item-2"
+        val segunda = deliveryFor()
+        segunda("foto-b")
+        primeira("foto-a")
+        assertEquals(mapOf<String?, String>("item-1" to "foto-a", "item-2" to "foto-b"), porRegistro)
+    }
+
+    @Test
+    fun oIdDaAberturaChegaNoResultado() {
+        val recebidos = mutableListOf<String>()
+        val launcher = AttachmentPickerLauncher({ recebidos += "folha:$it" }, { origem, id -> recebidos += "$origem:$id" })
+        launcher.launch()
+        launcher.launch("item-1")
+        launcher.launch(AttachmentSource.GALLERY)
+        launcher.launch(AttachmentSource.FILE, "item-2")
+        assertEquals(listOf("folha:null", "folha:item-1", "GALLERY:null", "FILE:item-2"), recebidos)
+        assertNull(foto().requestId)
+    }
+
     // Origem direta (folha própria do app, câmera própria).
 
     @Test

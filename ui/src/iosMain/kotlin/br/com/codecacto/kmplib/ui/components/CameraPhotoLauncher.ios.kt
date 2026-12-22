@@ -15,12 +15,12 @@ import br.com.codecacto.kmplib.platform.kmplibTopViewController
  */
 @Composable
 internal actual fun rememberCameraPhotoLauncher(
-    onImagePicked: (PickedImage) -> Unit,
+    deliveryFor: () -> ((PickedImage) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
 ): ImagePickerLauncher {
-    val entregar by rememberUpdatedState(onImagePicked)
+    val destino by rememberUpdatedState(deliveryFor)
     val falhar by rememberUpdatedState(onError)
     return remember(maxDimension, jpegQuality) {
         val codificacao = Codificacao(maxDimension, jpegQuality)
@@ -30,7 +30,7 @@ internal actual fun rememberCameraPhotoLauncher(
                 AppLogger.w("KmpLibImagePicker", "Sem controlador para apresentar a câmera.")
                 falhar(ImagePickerError.CAMERA_UNAVAILABLE)
             } else {
-                abrirCameraDeFoto(raiz, codificacao, { entregar(it) }, { falhar(it) })
+                abrirCameraDeFoto(raiz, codificacao, destino(), { falhar(it) })
             }
         }
     }

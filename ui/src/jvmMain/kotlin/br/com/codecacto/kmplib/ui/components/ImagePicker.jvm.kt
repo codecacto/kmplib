@@ -25,18 +25,19 @@ actual class ImagePickerLauncher(private val onLaunch: () -> Unit) {
 @Composable
 internal actual fun rememberPlatformImagePickerLauncher(
     source: ImagePickerSource,
-    onImagePicked: (PickedImage) -> Unit,
+    deliveryFor: () -> ((PickedImage) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
 ): ImagePickerLauncher {
-    val entregar by rememberUpdatedState(onImagePicked)
+    val destino by rememberUpdatedState(deliveryFor)
     val falhar by rememberUpdatedState(onError)
     val scope = rememberCoroutineScope()
     return remember(maxDimension, jpegQuality) {
         ImagePickerLauncher {
             val path = desktopChooseFiles("Selecionar foto", listOf("image/*"), multiple = false).firstOrNull()
                 ?: return@ImagePickerLauncher
+            val entregar = destino()
             scope.launch {
                 val foto = withContext(Dispatchers.IO) {
                     runCatching { encodePickedImageDesktop(Files.readAllBytes(path), maxDimension, jpegQuality) }.getOrNull()
@@ -55,12 +56,12 @@ actual class MultiImagePickerLauncher(private val onLaunch: () -> Unit) {
 @Composable
 internal actual fun rememberPlatformMultiImagePickerLauncher(
     selectionLimit: Int,
-    onImagesPicked: (List<PickedImage>) -> Unit,
+    deliveryFor: () -> ((List<PickedImage>) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
 ): MultiImagePickerLauncher {
-    val entregar by rememberUpdatedState(onImagesPicked)
+    val destino by rememberUpdatedState(deliveryFor)
     val falhar by rememberUpdatedState(onError)
     val scope = rememberCoroutineScope()
     return remember(selectionLimit, maxDimension, jpegQuality) {
@@ -68,6 +69,7 @@ internal actual fun rememberPlatformMultiImagePickerLauncher(
             val paths = desktopChooseFiles("Selecionar fotos", listOf("image/*"), multiple = true)
                 .let { if (selectionLimit > 0) it.take(selectionLimit) else it }
             if (paths.isEmpty()) return@MultiImagePickerLauncher
+            val entregar = destino()
             scope.launch {
                 val fotos = withContext(Dispatchers.IO) {
                     paths.map { runCatching { encodePickedImageDesktop(Files.readAllBytes(it), maxDimension, jpegQuality) }.getOrNull() }
@@ -83,7 +85,7 @@ internal actual fun rememberPlatformMultiImagePickerLauncher(
 /** Desktop: não há câmera do sistema. */
 @Composable
 internal actual fun rememberCameraPhotoLauncher(
-    onImagePicked: (PickedImage) -> Unit,
+    deliveryFor: () -> ((PickedImage) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,

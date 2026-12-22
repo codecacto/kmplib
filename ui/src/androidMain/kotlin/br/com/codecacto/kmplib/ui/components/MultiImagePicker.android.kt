@@ -35,7 +35,7 @@ actual class MultiImagePickerLauncher(
 @Composable
 internal actual fun rememberPlatformMultiImagePickerLauncher(
     selectionLimit: Int,
-    onImagesPicked: (List<PickedImage>) -> Unit,
+    deliveryFor: () -> ((List<PickedImage>) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
@@ -51,6 +51,7 @@ internal actual fun rememberPlatformMultiImagePickerLauncher(
     val seletor = rememberLauncherForActivityResult(contrato) { uris: List<Uri> ->
         // Lista vazia = fechou a galeria sem escolher. Desistir NÃO é erro.
         if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val entregar = deliveryFor()
 
         escopo.launch {
             // ⚠️ Fora da main thread, e é o motivo de este seletor ter escopo próprio: decodificar,
@@ -67,7 +68,7 @@ internal actual fun rememberPlatformMultiImagePickerLauncher(
 
             // O erro vem UMA vez, e depois do que deu certo: vinte avisos iguais empilhados é o
             // mesmo que nenhum.
-            if (fotos.isNotEmpty()) onImagesPicked(fotos)
+            if (fotos.isNotEmpty()) entregar(fotos)
             if (houveFalha) onError(ImagePickerError.IMAGE_UNREADABLE)
         }
     }

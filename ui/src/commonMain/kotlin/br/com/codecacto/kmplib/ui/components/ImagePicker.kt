@@ -308,13 +308,18 @@ fun rememberImagePickerLauncher(
         { foto -> validatePickedImage(foto, regras, teto)?.let(recusa::reject) ?: entregar(foto) }
     }
     val aoFalhar: (ImagePickerError) -> Unit = remember { { erro -> recusa.reject(erro.toImageRejection()) } }
-    return rememberPlatformImagePickerLauncher(source, aoEscolher, aoFalhar, maxDimension, jpegQuality)
+    return rememberPlatformImagePickerLauncher(source, remember { { aoEscolher } }, aoFalhar, maxDimension, jpegQuality)
 }
 
+/**
+ * @param deliveryFor chamado ANTES de a foto ser decodificada (Android: quando o sistema a devolve; iOS e
+ *   desktop: ao abrir) e devolve quem a recebe (2.403.0). A decodificação roda fora da main, e nesse
+ *   meio-tempo a pessoa pode abrir o seletor para outro registro: o destino não pode ser lido no fim.
+ */
 @Composable
 internal expect fun rememberPlatformImagePickerLauncher(
     source: ImagePickerSource,
-    onImagePicked: (PickedImage) -> Unit,
+    deliveryFor: () -> ((PickedImage) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
@@ -485,13 +490,14 @@ fun rememberMultiImagePickerLauncher(
         }
     }
     val aoFalhar: (ImagePickerError) -> Unit = remember { { erro -> recusa.reject(erro.toImageRejection()) } }
-    return rememberPlatformMultiImagePickerLauncher(selectionLimit, aoEscolher, aoFalhar, maxDimension, jpegQuality)
+    return rememberPlatformMultiImagePickerLauncher(selectionLimit, remember { { aoEscolher } }, aoFalhar, maxDimension, jpegQuality)
 }
 
+/** @param deliveryFor ver [rememberPlatformImagePickerLauncher]. */
 @Composable
 internal expect fun rememberPlatformMultiImagePickerLauncher(
     selectionLimit: Int,
-    onImagesPicked: (List<PickedImage>) -> Unit,
+    deliveryFor: () -> ((List<PickedImage>) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,

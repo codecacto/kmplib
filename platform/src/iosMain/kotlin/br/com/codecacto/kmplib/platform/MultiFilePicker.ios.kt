@@ -18,15 +18,16 @@ import platform.UniformTypeIdentifiers.UTTypeMovie
 import platform.UniformTypeIdentifiers.UTTypeText
 import platform.darwin.NSObject
 
+@KmpLibPlatformInternalApi
 @Composable
-actual fun rememberMultiFilePicker(
+actual fun rememberMultiFilePickerDelivering(
     mimeTypes: List<String>,
     allowMultiple: Boolean,
-    onResult: (List<PickedFile>) -> Unit,
+    deliveryFor: () -> ((List<PickedFile>) -> Unit),
 ): () -> Unit {
-    val entregar by rememberUpdatedState(onResult)
+    val destino by rememberUpdatedState(deliveryFor)
     // Guardado no `remember`: o `delegate` do UIDocumentPickerViewController é FRACO.
-    val delegate = remember { MultiDocumentPickerDelegate { entregar(it) } }
+    val delegate = remember { MultiDocumentPickerDelegate { destino()(it) } }
 
     return {
         val picker = UIDocumentPickerViewController(forOpeningContentTypes = contentTypesForMimeTypes(mimeTypes))
@@ -35,7 +36,7 @@ actual fun rememberMultiFilePicker(
         val presenter = topViewController()
         if (presenter == null) {
             AppLogger.w(MULTI_TAG, "nenhuma janela ativa para apresentar o seletor de arquivos")
-            entregar(emptyList())
+            destino()(emptyList())
         } else {
             // Da folha de anexo, a folha ainda está fechando: espera ela sair (2.343.0).
             apresentarQuandoPuder(picker)

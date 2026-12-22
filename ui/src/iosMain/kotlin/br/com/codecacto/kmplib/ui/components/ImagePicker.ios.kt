@@ -68,11 +68,11 @@ private var delegateDeFotoEmUso: NSObject? = null
 @Composable
 internal actual fun rememberPlatformImagePickerLauncher(
     source: ImagePickerSource,
-    onImagePicked: (PickedImage) -> Unit,
+    deliveryFor: () -> ((PickedImage) -> Unit),
     onError: (ImagePickerError) -> Unit,
     maxDimension: Int,
     jpegQuality: Int,
-): ImagePickerLauncher = remember(source, onImagePicked, onError, maxDimension, jpegQuality) {
+): ImagePickerLauncher = remember(source, deliveryFor, onError, maxDimension, jpegQuality) {
     val codificacao = Codificacao(maxDimension, jpegQuality)
     ImagePickerLauncher {
         val raiz = kmplibTopViewController()
@@ -83,6 +83,7 @@ internal actual fun rememberPlatformImagePickerLauncher(
             onError(ImagePickerError.IMAGE_UNREADABLE)
             return@ImagePickerLauncher
         }
+        val onImagePicked = deliveryFor()
         val temCamera = UIImagePickerController.isSourceTypeAvailable(
             UIImagePickerControllerSourceType.UIImagePickerControllerSourceTypeCamera,
         )
