@@ -111,13 +111,20 @@ existirem (registro gravado antes da 2.403.0), o estado continua `UNREADABLE`: c
 - **Compra direta** (`PurchaseManager.repository.purchasePackage`/`changeSubscription`): continua `Success`, agora com o
   `subscriptionInfo` relido sem cache. Libere só com `subscriptionInfo.isActive`. `purchase(productId)` não mudou.
 - **Compra em dúvida** (pendente, paga sem acesso, resposta perdida): regra única na `PurchaseGuard`, gravada no aparelho.
-  Pendente e pago sem acesso não liberam nenhum plano por 72 h, salvo a loja mostrar a assinatura.
+  Pendente e pago sem acesso não liberam nenhum plano por 72 h, salvo a loja mostrar a assinatura. Resposta perdida, ou
+  72 h vencidas: o toque em comprar pergunta "Você concluiu o pagamento anterior?", e só o "não" libera. O tempo e o
+  "Restaurar" sem resultado não apagam a dúvida. **Compra avulsa e consumível ficam fora da trava.**
+- **Tela própria sobre o `PaywallViewModel`** (sem `PaywallHost` nem `FamilyPremiumScreen`): desenhe
+  `PreviousPurchaseDialog` com `state.asksPreviousPurchase` e responda `PaywallHostAction.AnswerPreviousPurchase`.
+  Obrigatório ao subir para a 2.403.0: sem a pergunta, quem não pagou não consegue assinar.
+- **Compra promovida da App Store:** mesma trava; com dúvida ou folha aberta, é descartada.
 - **Prazos:** 15 s em cada leitura e na identidade, 20 s para confirmar a compra, 60 s na restauração (contados depois do
   portão de pais), nenhum na folha de compra.
 - **Restaurar** só responde `Ativado` com a assinatura ativa.
 - **Repositório direto:** `PurchaseManager.repository?.checkSubscriptionAtStore()` separa "sem assinatura" de "sem resposta".
-- **Portão de pais:** rota que já o exige e depois restaura não pergunta duas vezes em 2 minutos. Para outra ação do app
-  que não seja compra, `ParentalGate.awaitPassOrRecent()`.
+- **Portão de pais:** rota que já o exige e depois restaura não pergunta duas vezes em 2 minutos. A passagem recente
+  (`ParentalGate.awaitPassOrRecent()`) serve só para restaurar ou para a continuação imediata da mesma tela. Compra, link
+  externo, conta e exclusão de dados usam sempre `awaitPass()`.
 
 ### Migração de paywall próprio
 
@@ -135,7 +142,7 @@ guard.state.collect { s ->                                           // a tela i
     comprando = s.purchasingProductId
 }
 
-when (guard.check()) {                                               // no toque em "Assinar" E ao abrir a tela
+when (guard.check()) {                                               // no toque em "Assinar"
     PurchaseGuardCheck.ALLOWED -> guard.purchase(
         productId = plano.id,
         storeProductId = plano.storeProductId,
@@ -143,14 +150,23 @@ when (guard.check()) {                                               // no toque
         takesEffectOnRenewal = trocaSoNaRenovacao,
     ) { provider.purchasePackage(plano.id) }?.let(::mostrar)         // null = não abriu
     PurchaseGuardCheck.ALREADY_ACTIVE -> liberar()
-    PurchaseGuardCheck.NO_ANSWER -> erro(textos.networkError)
+    PurchaseGuardCheck.NO_ANSWER -> erro(textos.storeUnanswered)
+    PurchaseGuardCheck.CONFIRM_PREVIOUS -> perguntar(vista = guard.state.value.doubt)  // PreviousPurchaseDialog
     PurchaseGuardCheck.WAIT, PurchaseGuardCheck.IN_PROGRESS -> Unit  // o state já mostra
 }
+
+// Na pergunta: "Não concluí" apaga a dúvida que a pessoa VIU e refaz o toque inteiro, desde o check().
+// "Concluí" ou fechar: não apague nada; mostre textos.paidWithoutAccess.
+guard.confirmUnpaid(vista)
 ```
 
+A pergunta só abre no toque em comprar. Ao abrir a tela e no `ON_RESUME` basta `restore()`.
+
 "Apagar meus dados": envolva a limpeza geral em `guard.preserveDuring { preferencias.clear() }`, ou pule a chave
-`PurchaseGuard.STORAGE_KEY`. Dúvida gravada pela cópia do app não é lida pela lib: converta na 1ª abertura ou aceite que
-ela se perde nessa atualização.
+`PurchaseGuard.STORAGE_KEY`. No ChamadaFacil é o `prefs.clear()` de `DataWipeService.kt:40`.
+
+Números da Sorte e Minha Voz: a cópia local da regra (escrita em 22/12/2026) nunca foi publicada. Não há dúvida gravada a
+converter: apague a cópia e use a da lib.
 
 ## 7. Mapa, `docs/47-mapa-das-bibliotecas.md`
 

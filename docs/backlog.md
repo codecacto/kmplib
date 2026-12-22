@@ -16,6 +16,10 @@
 - [ ] **Compra direta pelo `PurchaseManager.repository`** (sem `EntitlementProvider`/`PaywallHost`): o
       `Success` traz a assinatura relida, mas pode vir inativa e não passa sozinho pela trava. Conferir
       `subscriptionInfo.isActive` e envolver a compra na `PurchaseGuard`, app a app.
+- [ ] **Trava da compra, próxima versão** (2.403.0 saiu sem): gravação confirmada (`commit`) da dúvida em
+      `AppPreferences`, para o processo morto logo depois de abrir a folha não perder a marca; maior data já vista na
+      `DailyQuotaStore`, para data que volta e avança não devolver a cota; resumo (hash) do id da conta na dúvida, para
+      ela não valer para outra pessoa do aparelho depois de reabrir o app; `purchase(productId)` pela trava, ou removido.
 - [ ] `whatsAppPhoneNumber` supõe DDI 55 em número sem DDI; aceitar a região.
 - [ ] Campo de escolha com busca e campo de data no desenho do `familia`; ícones de ofício em `FamilyIcons`.
 - [ ] `pdf`: paginação automática sobre o `pdf.canvas`; bytes de fonte; PDF de várias páginas de imagem.

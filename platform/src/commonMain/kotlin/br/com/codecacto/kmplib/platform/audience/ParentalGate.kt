@@ -182,8 +182,10 @@ object ParentalGate {
 
     /**
      * Como [awaitPass], mas quem passou há menos de [RECENT_PASS_MS] não responde de novo (2.403.0): a tela
-     * que já exigiu o portão não o repete no toque seguinte. A passagem vale só em memória e **nunca** para
-     * compra, que usa [awaitPass].
+     * que já exigiu o portão não o repete no toque seguinte. A passagem vale só em memória.
+     *
+     * Só para **restaurar compras** ou para a **continuação imediata da mesma tela**. Nunca para comprar, abrir
+     * link externo, entrar ou mexer na conta, nem excluir dados: esses usam [awaitPass], um pedido por ação.
      */
     suspend fun awaitPassOrRecent(): Boolean {
         val passedAt = lastPassAt
