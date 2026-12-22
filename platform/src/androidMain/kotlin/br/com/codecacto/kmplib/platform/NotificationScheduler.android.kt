@@ -331,11 +331,14 @@ class AndroidNotificationScheduler : NotificationScheduler {
         val ctx = context ?: return
         val currentStore = store
 
-        currentStore?.all()?.forEach { scheduled -> NotificationAlarms.cancel(ctx, scheduled.id) }
-        currentStore?.clear()
+        val complete = currentStore?.cancelAllArmed { id -> NotificationAlarms.cancel(ctx, id) } ?: false
 
         NotificationManagerCompat.from(ctx).cancelAll()
-        AppLogger.d(TAG, "Todas as notificações canceladas (bandeja + alarmes agendados)")
+        if (complete) {
+            AppLogger.d(TAG, "Todas as notificações canceladas (bandeja + alarmes agendados)")
+        } else {
+            AppLogger.w(TAG, "Cancelar tudo ficou incompleto: registro ilegível, alarmes antigos desconhecidos")
+        }
     }
 
     override fun showNotificationNow(
@@ -402,7 +405,8 @@ class AndroidNotificationScheduler : NotificationScheduler {
     override fun scheduledNotifications(): List<ScheduledNotification> = store?.all().orEmpty()
 
     override fun scheduleRegistryState(): ScheduleRegistryState {
-        val current = store ?: return ScheduleRegistryState.OK
+        // Sem contexto não há como ler: responder "OK, nenhum lembrete" seria afirmar o que não se sabe.
+        val current = store ?: return ScheduleRegistryState.UNREADABLE
         current.all() // a leitura é que descobre o registro ilegível
         return if (current.wasUnreadable) ScheduleRegistryState.UNREADABLE else ScheduleRegistryState.OK
     }

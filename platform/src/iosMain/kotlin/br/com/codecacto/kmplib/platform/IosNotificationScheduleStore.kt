@@ -50,8 +50,9 @@ internal class IosNotificationScheduleStore : NotificationScheduleStore {
         val raw = defaults.stringForKey(KEY_ITEMS) ?: return emptyMap()
         decodeScheduleRegistry(raw)?.let { return it }
         AppLogger.e(TAG, "Registro de notificações ilegível — descartando")
-        defaults.removeObjectForKey(KEY_ITEMS)
+        // A marca ANTES da remoção: fechar o app no meio deixa o registro para reler, nunca some calado.
         defaults.setBool(true, KEY_UNREADABLE)
+        defaults.removeObjectForKey(KEY_ITEMS)
         return emptyMap()
     }
 

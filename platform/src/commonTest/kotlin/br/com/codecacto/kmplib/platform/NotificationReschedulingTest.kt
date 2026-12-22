@@ -323,6 +323,52 @@ class NotificationReschedulingTest {
         assertEquals(mapOf(7 to item), decodeScheduleRegistry(notificationScheduleJson.encodeToString(listOf(item))))
     }
 
+    /** Registro ilegível: a lista se perdeu, e [armed] é o que ficou guardado à parte. */
+    private class UnreadableStore(
+        private val armed: Set<Int>?,
+        private val inner: NotificationScheduleStore = InMemoryNotificationScheduleStore(),
+    ) : NotificationScheduleStore by inner {
+        private var unreadable = true
+        override val wasUnreadable: Boolean get() = unreadable
+        override fun armedIds(): Set<Int>? = armed
+        override fun clear() {
+            unreadable = false
+            inner.clear()
+        }
+    }
+
+    @Test
+    fun `cancelar tudo com registro ilegivel cancela os ids guardados a parte`() {
+        val store = UnreadableStore(armed = setOf(1, 2))
+        store.put(oneShot(3, "2026-08-12T10:00:00Z"))
+        val cancelled = mutableSetOf<Int>()
+        assertTrue(store.cancelAllArmed { cancelled += it })
+        assertEquals(setOf(1, 2, 3), cancelled)
+        assertEquals(false, store.wasUnreadable)
+    }
+
+    @Test
+    fun `cancelar tudo sem saber os ids antigos mantem a marca e informa`() {
+        val store = UnreadableStore(armed = null)
+        store.put(oneShot(3, "2026-08-12T10:00:00Z"))
+        val cancelled = mutableSetOf<Int>()
+        assertEquals(false, store.cancelAllArmed { cancelled += it })
+        assertEquals(setOf(3), cancelled)
+        assertTrue(store.all().isEmpty())
+        assertTrue(store.wasUnreadable, "ainda pode haver disparo antigo")
+    }
+
+    @Test
+    fun `ids armados - o guardado vale, o registro lido supre, o ilegivel nao`() {
+        assertEquals(setOf(1, 2), knownArmedIds(saved = setOf(1, 2), registered = setOf(2), wasUnreadable = true))
+        assertEquals(setOf(2), knownArmedIds(saved = null, registered = setOf(2), wasUnreadable = false))
+        assertEquals(null, knownArmedIds(saved = null, registered = setOf(2), wasUnreadable = true))
+        assertEquals(setOf(-5, 1, 30), decodeArmedIds(encodeArmedIds(setOf(30, -5, 1))))
+        assertEquals(emptySet(), decodeArmedIds(encodeArmedIds(emptySet())))
+        assertEquals(null, decodeArmedIds(null))
+        assertEquals(null, decodeArmedIds("1,x"))
+    }
+
     @Test
     fun `remover id inexistente e no-op`() {
         val store = InMemoryNotificationScheduleStore(listOf(oneShot(1, "2026-08-12T10:00:00Z")))

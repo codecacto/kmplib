@@ -112,10 +112,11 @@ interface ShareHandler {
      * if (!limpeza.isComplete) mostrarFalha()
      * ```
      *
-     * Default (handler escrito à mão): chama [clearSharedFiles] e supõe que nada sobrou.
+     * Default (handler escrito à mão): chama [clearSharedFiles] e responde **incompleto** — sem saber o
+     * que sobrou, não afirma que apagou tudo.
      */
     fun cleanUpSharedFiles(olderThanMillis: Long = DEFAULT_SHARED_FILE_TTL_MILLIS): SharedFilesCleanup =
-        SharedFilesCleanup(deleted = clearSharedFiles(olderThanMillis), remaining = 0)
+        SharedFilesCleanup(deleted = clearSharedFiles(olderThanMillis), remaining = 1)
 
     /**
      * O destino de envio direto está disponível neste aparelho? (2.354.0)

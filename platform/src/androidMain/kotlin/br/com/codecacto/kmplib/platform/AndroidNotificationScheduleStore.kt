@@ -31,23 +31,31 @@ internal class AndroidNotificationScheduleStore(
 
     override fun put(notification: ScheduledNotification) {
         val current = read().toMutableMap()
+        val armed = armedIds()?.plus(notification.id)
         current[notification.id] = notification
-        write(current)
+        write(current, armed)
     }
 
     override fun remove(id: Int) {
         val current = read().toMutableMap()
-        if (current.remove(id) != null) write(current)
+        val armed = armedIds()
+        val wasRegistered = current.remove(id) != null
+        if (wasRegistered || (armed != null && id in armed)) write(current, armed?.minus(id))
     }
 
     override fun clear() {
-        prefs.edit().remove(KEY_ITEMS).remove(KEY_UNREADABLE).apply()
+        prefs.edit().remove(KEY_ITEMS).remove(KEY_ARMED).remove(KEY_UNREADABLE).apply()
     }
 
     override val wasUnreadable: Boolean get() = prefs.getBoolean(KEY_UNREADABLE, false)
 
     override fun acknowledgeUnreadable() {
         prefs.edit().remove(KEY_UNREADABLE).apply()
+    }
+
+    override fun armedIds(): Set<Int>? {
+        val registered = read().keys // antes da marca: a leitura é que descobre o registro ilegível
+        return knownArmedIds(decodeArmedIds(prefs.getString(KEY_ARMED, null)), registered, wasUnreadable)
     }
 
     private fun read(): Map<Int, ScheduledNotification> {
@@ -61,15 +69,19 @@ internal class AndroidNotificationScheduleStore(
         return emptyMap()
     }
 
-    private fun write(items: Map<Int, ScheduledNotification>) {
+    /** [armed] `null` = não se sabe o que está armado: não grava uma lista parcial como se fosse inteira. */
+    private fun write(items: Map<Int, ScheduledNotification>, armed: Set<Int>?) {
         val raw = json.encodeToString(items.values.sortedBy { it.triggerAtMillis })
-        prefs.edit().putString(KEY_ITEMS, raw).apply()
+        val editor = prefs.edit().putString(KEY_ITEMS, raw)
+        if (armed != null) editor.putString(KEY_ARMED, encodeArmedIds(armed))
+        editor.apply()
     }
 
     companion object {
         private const val TAG = "NotificationStore"
         private const val PREFS_NAME = "kmplib_scheduled_notifications"
         private const val KEY_ITEMS = "items"
+        private const val KEY_ARMED = "armed_ids"
         private const val KEY_UNREADABLE = "items_unreadable"
 
         /**

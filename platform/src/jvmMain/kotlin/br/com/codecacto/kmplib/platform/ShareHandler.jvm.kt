@@ -39,7 +39,10 @@ internal class DesktopShareHandler : ShareHandler {
         }
     }
 
-    override fun clearSharedFiles(olderThanMillis: Long): Int = clearPlatformTemporaryFiles(olderThanMillis)
+    override fun clearSharedFiles(olderThanMillis: Long): Int = cleanUpSharedFiles(olderThanMillis).deleted
+
+    override fun cleanUpSharedFiles(olderThanMillis: Long): SharedFilesCleanup =
+        cleanUpDesktopTemporaryFiles(DesktopFiles.tempRoot(), olderThanMillis)
 
     private companion object {
         const val TAG = "ShareHandler"

@@ -139,7 +139,10 @@ enum class ScheduleRegistryState {
     /** Lido normalmente; lista vazia quer dizer "não há lembrete". */
     OK,
 
-    /** O registro estava ilegível e foi descartado: havia lembretes, e eles precisam ser recriados. */
+    /**
+     * O registro estava ilegível e foi descartado: havia lembretes, e eles precisam ser recriados. Também
+     * é a resposta quando a lib não consegue nem abrir o registro (Android sem contexto): não afirma "OK".
+     */
     UNREADABLE,
 }
 
@@ -161,11 +164,52 @@ interface NotificationScheduleStore {
     /** O app já avisou a pessoa (ou recriou os lembretes): desliga [wasUnreadable]. */
     fun acknowledgeUnreadable() {}
 
+    /**
+     * Os ids com alarme armado no sistema, guardados **à parte** do registro — é o que permite cancelar
+     * tudo quando o registro fica ilegível. `null` = não se sabe quais são. Default: os do registro.
+     */
+    fun armedIds(): Set<Int>? {
+        val registered = all().map { it.id }.toSet() // antes da marca: a leitura é que descobre o ilegível
+        return registered.takeUnless { wasUnreadable }
+    }
+
     fun all(): List<ScheduledNotification>
     fun get(id: Int): ScheduledNotification?
     fun put(notification: ScheduledNotification)
     fun remove(id: Int)
     fun clear()
+}
+
+/** Ids armados que se conhecem: os gravados à parte ou, na falta deles, os do registro — se ele foi lido. */
+internal fun knownArmedIds(saved: Set<Int>?, registered: Set<Int>, wasUnreadable: Boolean): Set<Int>? =
+    saved ?: registered.takeUnless { wasUnreadable }
+
+internal fun encodeArmedIds(ids: Set<Int>): String = ids.sorted().joinToString(",")
+
+/** `null` = nada gravado, ou gravado de um jeito que não se lê por inteiro. */
+internal fun decodeArmedIds(raw: String?): Set<Int>? {
+    if (raw == null) return null
+    if (raw.isEmpty()) return emptySet()
+    val ids = raw.split(',').map { it.toIntOrNull() ?: return null }
+    return ids.toSet()
+}
+
+/**
+ * Cancela tudo o que se sabe armado ([cancelAlarm]) e limpa o registro.
+ *
+ * @return `false` = o registro estava ilegível e não se sabe quais alarmes ele tinha. O que se conhecia
+ *   saiu, e a marca de ilegível **fica**, para o app saber que ainda pode haver disparo antigo.
+ */
+internal fun NotificationScheduleStore.cancelAllArmed(cancelAlarm: (Int) -> Unit): Boolean {
+    val registered = all().map { it.id }.toSet()
+    val armed = armedIds()
+    (registered + armed.orEmpty()).forEach(cancelAlarm)
+    if (armed == null) {
+        registered.forEach { remove(it) }
+        return false
+    }
+    clear()
+    return true
 }
 
 /** Store em memória — para testes e para degradar sem quebrar quando não há armazenamento. */

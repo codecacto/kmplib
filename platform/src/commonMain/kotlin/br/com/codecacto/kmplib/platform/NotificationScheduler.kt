@@ -191,6 +191,10 @@ interface NotificationScheduler {
 
     /**
      * Cancela todas as notificações agendadas.
+     *
+     * No Android, se o registro da lib estava ilegível e não se sabe quais alarmes havia, o que se conhece
+     * é cancelado e [scheduleRegistryState] continua em [ScheduleRegistryState.UNREADABLE]: cancele também,
+     * pelo id, os lembretes que o app conhece.
      */
     fun cancelAllNotifications()
 
@@ -286,7 +290,7 @@ interface NotificationScheduler {
      */
     fun scheduleRegistryState(): ScheduleRegistryState = ScheduleRegistryState.OK
 
-    /** Encerra o estado [ScheduleRegistryState.UNREADABLE]. [cancelAllNotifications] também encerra. */
+    /** Encerra o estado [ScheduleRegistryState.UNREADABLE]. [cancelAllNotifications] também encerra, quando consegue cancelar tudo. */
     fun acknowledgeUnreadableRegistry() {}
 
     /**
