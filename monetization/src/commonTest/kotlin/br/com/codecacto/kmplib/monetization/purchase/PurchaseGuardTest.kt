@@ -343,6 +343,17 @@ class PurchaseGuardTest {
     }
 
     @Test
+    fun `registro apagado sem ter sido lido vira pergunta, e nao compra livre`() = runTest {
+        memory.save(PurchaseDoubt("m", PurchaseErrorCode.PAYMENT_PENDING, now))
+        val guard = PurchaseGuard(FailingDisk(memory, failures = 3), { answer }, { now })
+        guard.preserveDuring { memory.clear() }
+        assertNotNull(saved())
+        assertEquals(PurchaseGuardCheck.CONFIRM_PREVIOUS, guard.check())
+        assertTrue(guard.confirmUnpaid(assertNotNull(guard.state.value.doubt)))
+        assertEquals(PurchaseGuardCheck.ALLOWED, guard.check())
+    }
+
+    @Test
     fun `falha ao gravar nao impede a compra`() = runTest {
         val guard = PurchaseGuard(
             object : PurchaseDoubtMemory {

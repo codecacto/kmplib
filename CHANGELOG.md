@@ -52,7 +52,8 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   - Registro da dúvida ilegível vale como pagamento em análise a partir de agora, gravado na hora.
   - Aparelho que não deixa ler o registro (falha de entrada e saída) não vira "sem dúvida": são 3 tentativas e, persistindo,
     a compra não abre (`PurchaseGuardCheck.UNREADABLE`). A mensagem (`PurchaseErrorTexts.purchaseRecordUnreadable`, 4 idiomas)
-    diz o que fazer a quem pagou e a quem não pagou, e cada novo toque lê outra vez.
+    diz o que fazer a quem pagou e a quem não pagou, e cada novo toque lê outra vez. Registro apagado pela limpeza geral sem
+    ter sido lido vira pergunta na próxima compra.
   - A orientação não some ao dispensar o cartão, comprar ou restaurar; o texto de pagamento em análise diz para não pagar
     de novo, nos 4 idiomas.
   - Provider embrulhado pelo app (`by loja`) não engana mais a trava: vale a leitura do repositório corrente.

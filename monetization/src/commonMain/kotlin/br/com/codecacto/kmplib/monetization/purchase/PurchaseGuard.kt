@@ -374,8 +374,8 @@ class PurchaseGuard internal constructor(
 
     /**
      * Marca a compra, no aparelho inclusive, **antes** de abrir a folha. `false` = não abra: há outra em curso,
-     * uma em dúvida, qualquer que seja, ou não deu para ler se há ([check] diz o que fazer). Prefira [purchase], que marca, compra e
-     * encerra.
+     * uma em dúvida, qualquer que seja, ou não deu para ler se há ([check] diz o que fazer). Prefira
+     * [purchase], que marca, compra e encerra.
      *
      * @param activeStoreProductId o produto que já está ativo (troca de plano); `null` = não há assinatura.
      * @param takesEffectOnRenewal a troca só vale na renovação.
@@ -468,13 +468,25 @@ class PurchaseGuard internal constructor(
         }
     }
 
-    /** Roda [wipe] (ex.: `AppPreferences.clear()`) e regrava a dúvida depois. */
+    /**
+     * Roda [wipe] (ex.: `AppPreferences.clear()`) e regrava a dúvida depois. Se não deu para ler o registro
+     * antes de ele ser apagado, fica uma dúvida sem plano: a próxima compra pergunta pela anterior.
+     */
     suspend fun <T> preserveDuring(wipe: suspend () -> T): T {
         restore()
         return try {
-            wipe()
+            wipe().also { markErasedUnread() }
         } finally {
             sync()
+        }
+    }
+
+    private fun markErasedUnread() = mutate { h ->
+        if (h.loaded) {
+            h
+        } else {
+            val unknown = PurchaseDoubt(UNKNOWN_PRODUCT, PurchaseErrorCode.UNKNOWN, nowEpochMillis())
+            h.copy(loaded = true, doubt = h.doubt ?: unknown)
         }
     }
 
