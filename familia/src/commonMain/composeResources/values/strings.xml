@@ -94,4 +94,10 @@
     <string name="familia_premium_sub_off_neutral">Libere todos os recursos</string>
     <string name="familia_activated_neutral">Premium ativado. Tudo liberado.</string>
     <string name="familia_whatsapp">WhatsApp</string>
+    <string name="familia_clear">Limpar</string>
+    <string name="familia_backup_save_failed">Não foi possível salvar a cópia. Tente de novo.</string>
+    <string name="familia_notifications_blocked">As notificações deste app estão bloqueadas no aparelho. Os lembretes não vão aparecer.</string>
+    <string name="familia_open_settings">Abrir configurações</string>
+    <string name="familia_other_apps_empty_title">Nenhum outro app por enquanto</string>
+    <string name="familia_other_apps_empty_text">Os próximos vão aparecer aqui.</string>
 </resources>

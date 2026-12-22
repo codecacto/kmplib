@@ -37,8 +37,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import br.com.codecacto.kmplib.familia.familiaString
 import br.com.codecacto.kmplib.familia.generated.resources.Res
+import br.com.codecacto.kmplib.familia.generated.resources.familia_clear
 import br.com.codecacto.kmplib.familia.generated.resources.familia_whatsapp
 import br.com.codecacto.kmplib.mask.InternationalPhoneInputTransformation
+import br.com.codecacto.kmplib.mask.InternationalPhoneOutputTransformation
 import br.com.codecacto.kmplib.mask.PhoneBrOutputTransformation
 import br.com.codecacto.kmplib.mask.PhoneInputFormat
 import br.com.codecacto.kmplib.mask.PhoneInputTransformation
@@ -132,8 +134,8 @@ fun FamilyTextField(
  *   (`PhoneInputTransformation` + `PhoneBrOutputTransformation`); o [onPhoneChange] recebe **só os
  *   algarismos** com DDD, sem DDI (`"65999999999"`), e o [phone] de fora é normalizado com
  *   [normalizeBrPhoneDigits] (aceita `"+55 (65) 99999-9999"`).
- * - **Fora do Brasil**: formato livre com algarismos e `+` no começo, até 15 (E.164,
- *   `InternationalPhoneInputTransformation`); o [onPhoneChange] recebe o que ficou (`"+351912345678"`).
+ * - **Fora do Brasil**: `+351 912 345 678` na tela, pelo plano do país
+ *   (`InternationalPhoneInputTransformation` + `InternationalPhoneOutputTransformation`), até 15 (E.164); o [onPhoneChange] recebe o que ficou (`"+351912345678"`).
  *
  * O rótulo é **"WhatsApp"** (regra da casa: o número de contato se chama WhatsApp, não "Celular").
  * Validação no envio: `PhoneInputFormat.forRegion(region).isValid(valor)`; erro na frase [error].
@@ -167,7 +169,7 @@ fun FamilyPhoneField(
         saveable = saveable,
         testTag = testTag,
         inputTransformation = if (brazilian) PhoneInputTransformation else InternationalPhoneInputTransformation,
-        outputTransformation = if (brazilian) PhoneBrOutputTransformation else null,
+        outputTransformation = if (brazilian) PhoneBrOutputTransformation else remember(region) { InternationalPhoneOutputTransformation(region) },
     )
 }
 
@@ -188,7 +190,7 @@ fun FamilySearchField(
     onQueryChange: (String) -> Unit,
     placeholder: String,
     modifier: Modifier = Modifier,
-    clearLabel: String = "Limpar",
+    clearLabel: String = familiaString(Res.string.familia_clear),
     testTag: String = "busca-campo",
 ) {
     val c = FamilyTheme.colors

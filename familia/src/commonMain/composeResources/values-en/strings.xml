@@ -94,4 +94,10 @@
     <string name="familia_premium_sub_off_neutral">Unlock every feature</string>
     <string name="familia_activated_neutral">Premium activated. Everything is unlocked.</string>
     <string name="familia_whatsapp">WhatsApp</string>
+    <string name="familia_clear">Clear</string>
+    <string name="familia_backup_save_failed">The backup could not be saved. Try again.</string>
+    <string name="familia_notifications_blocked">Notifications for this app are blocked on your device. Reminders will not appear.</string>
+    <string name="familia_open_settings">Open settings</string>
+    <string name="familia_other_apps_empty_title">No other apps for now</string>
+    <string name="familia_other_apps_empty_text">New ones will show up here.</string>
 </resources>
