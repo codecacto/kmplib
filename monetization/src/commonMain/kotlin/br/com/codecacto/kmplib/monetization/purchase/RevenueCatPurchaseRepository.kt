@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.monetization.purchase
 
 import br.com.codecacto.kmplib.core.util.AppLogger
+import br.com.codecacto.kmplib.monetization.entitlement.PurchaseOutcome
 import br.com.codecacto.kmplib.platform.audience.ParentalGate
 import com.revenuecat.purchases.kmp.Purchases
 import com.revenuecat.purchases.kmp.PurchasesDelegate
@@ -22,10 +23,18 @@ import com.revenuecat.purchases.kmp.models.Store
 import com.revenuecat.purchases.kmp.models.StoreProduct
 import com.revenuecat.purchases.kmp.models.VerificationResult
 import kotlin.concurrent.Volatile
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
+
+private typealias PromoError = (error: PurchasesError, userCancelled: Boolean) -> Unit
+private typealias PromoSuccess = (storeTransaction: StoreTransaction, customerInfo: CustomerInfo) -> Unit
 
 internal class RevenueCatPurchaseRepository(
     private val config: PurchaseConfig
@@ -86,10 +95,10 @@ internal class RevenueCatPurchaseRepository(
      * depois da inicialização — isso desligaria este listener.
      *
      * **Compra promovida da App Store** (`onPurchasePromoProduct`, só iOS): com um delegate registrado
-     * o SDK ADIA a compra até alguém chamar `startPurchase`. Sem delegate anterior, a lib inicia na hora
-     * — o mesmo comportamento de quando não havia delegate nenhum — e publica o resultado. No modo
-     * infantil (2.259.1) o `startPurchase` passa antes pelo portão de pais ([gatePromoPurchase]). Validação
-     * pendente no Mac: ver `references/monetization.md` §"Gate premium".
+     * o SDK ADIA a compra até alguém chamar `startPurchase`. A lib o chama depois das mesmas portas da compra
+     * na tela ([guardPromoPurchase]: trava contra a segunda cobrança e portão de pais) e publica o resultado;
+     * com delegate anterior, é ele que recebe o `startPurchase` já embrulhado. Validação pendente no Mac: ver
+     * `references/monetization.md` §"Gate premium".
      */
     private fun installCustomerInfoListener() {
         runCatching {
@@ -108,16 +117,14 @@ internal class RevenueCatPurchaseRepository(
                         onSuccess: (storeTransaction: StoreTransaction, customerInfo: CustomerInfo) -> Unit,
                     ) -> Unit,
                 ) {
-                    // App infantil (2.259.1): a compra promovida também passa pelo portão de pais,
-                    // inclusive quando é um delegate anterior que a dispara. Negado = descartada.
-                    val gatedStart = gatePromoPurchase(startPurchase) {
-                        AppLogger.i(TAG, "Compra promovida descartada: portão de pais não passou")
+                    val guardedStart = { onError: PromoError, onSuccess: PromoSuccess ->
+                        startPromoPurchase(product, startPurchase, onError, onSuccess)
                     }
                     if (previous != null) {
-                        previous.onPurchasePromoProduct(product, gatedStart)
+                        previous.onPurchasePromoProduct(product, guardedStart)
                         return
                     }
-                    gatedStart(
+                    guardedStart(
                         { error, userCancelled ->
                             if (!userCancelled) AppLogger.w(TAG, "Compra promovida falhou [${error.code.toPurchaseErrorCode()}]")
                         },
@@ -128,6 +135,68 @@ internal class RevenueCatPurchaseRepository(
             installedDelegate = delegate
             Purchases.sharedInstance.delegate = delegate
         }.onFailure { AppLogger.e(TAG, "Listener de CustomerInfo nao registrado (${it::class.simpleName})") }
+    }
+
+    /** Escopo próprio: o aviso do SDK chega fora de qualquer tela, e a folha não pode cair com uma. */
+    private val promoScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    private fun startPromoPurchase(
+        product: StoreProduct,
+        startPurchase: (PromoError, PromoSuccess) -> Unit,
+        onError: PromoError,
+        onSuccess: PromoSuccess,
+    ) {
+        promoScope.launch {
+            try {
+                guardPromoPurchase(
+                    guard = PurchaseGuard.shared,
+                    productId = product.id,
+                    isSubscription = product.category != ProductCategory.NON_SUBSCRIPTION,
+                    activeProductId = ::activeProductBeforePromo,
+                ) {
+                    val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
+                        startPurchase(
+                            { error, userCancelled ->
+                                onError(error, userCancelled)
+                                continuation.resume(error.toPurchaseResult(userCancelled))
+                            },
+                            { transaction, customerInfo ->
+                                onSuccess(transaction, customerInfo)
+                                continuation.resume(PurchaseResult.Success(customerInfo.toSubscriptionInfo()))
+                            },
+                        )
+                    }
+                    promoOutcome(result, isSubscription = product.category != ProductCategory.NON_SUBSCRIPTION)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "Compra promovida interrompida (${e::class.simpleName})")
+            }
+        }
+    }
+
+    private suspend fun promoOutcome(result: PurchaseResult, isSubscription: Boolean): PurchaseOutcome {
+        // Item avulso não ativa assinatura: a loja ter concluído já é o fim.
+        if (!isSubscription && result is PurchaseResult.Success) return PurchaseOutcome.Ativado
+        return when (val r = result.withStoreConfirmation { confirmSubscription() }) {
+            is PurchaseResult.Success -> if (r.subscriptionInfo.isActive) {
+                PurchaseOutcome.Ativado
+            } else {
+                PurchaseOutcome.Falha("compra promovida sem assinatura ativa", PurchaseErrorCode.PAID_WITHOUT_ACCESS)
+            }
+            is PurchaseResult.Cancelled -> PurchaseOutcome.Cancelado
+            is PurchaseResult.Error -> PurchaseOutcome.Falha(r.message, r.code)
+        }
+    }
+
+    /**
+     * O produto ativo antes da folha, para a assinatura antiga não passar por prova da nova. Na abertura do
+     * app nada foi lido ainda: pergunta à loja, e sem resposta conta como "havia, não se sabe qual".
+     */
+    private suspend fun activeProductBeforePromo(): String? {
+        val info = if (holder.readStateValue == SubscriptionReadState.READ) holder.info else rereadSubscription()
+        return if (info?.isActive == false) null else info?.productId ?: "desconhecido"
     }
 
     private var cachedProducts: List<StoreProduct> = emptyList()

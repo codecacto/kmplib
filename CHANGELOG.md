@@ -44,6 +44,8 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
     recusam qualquer dúvida visível.
   - Loja sem resposta: o aviso (`PurchaseErrorTexts.storeUnanswered`, 4 idiomas) diz o que fazer a quem pagou e a quem
     não concluiu, no lugar de "Sem conexão".
+  - Compra promovida da App Store passa pela mesma trava: com qualquer dúvida ou folha aberta é descartada, e o resultado
+    dela também fica marcado (`guardPromoPurchase`, no lugar de `gatePromoPurchase`). Falta validar no Mac.
   - Registro da dúvida ilegível vale como pagamento em análise a partir de agora, gravado na hora.
   - A orientação não some ao dispensar o cartão, comprar ou restaurar; o texto de pagamento em análise diz para não pagar
     de novo, nos 4 idiomas.
