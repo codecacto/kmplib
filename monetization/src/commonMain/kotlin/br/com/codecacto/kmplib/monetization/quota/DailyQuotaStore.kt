@@ -43,14 +43,17 @@ class DailyQuotaStore(
         Instant.fromEpochMilliseconds(nowMillis()).toLocalDateTime(timeZone).date.toString()
 
     /**
-     * Garante que a contagem corrente é do dia de hoje. Se o dia armazenado difere, zera contagem +
-     * fila offline e grava o dia atual. Idempotente no mesmo dia.
+     * Garante que a contagem corrente é do dia de hoje. Zera contagem + fila offline só quando a data
+     * **avança**. Data anterior à gravada (relógio atrasado, viagem para oeste) mantém a contagem e passa a
+     * valer como o dia corrente. Idempotente no mesmo dia.
      */
     private suspend fun rollOverIfNeeded() {
         val storedDay = prefs.getString(dayKey, "")
         val today = today()
-        if (storedDay != today) {
-            prefs.setString(dayKey, today)
+        if (storedDay == today) return
+        prefs.setString(dayKey, today)
+        // ISO `yyyy-MM-dd`: a ordem do texto é a das datas.
+        if (today > storedDay) {
             prefs.setInt(countKey, 0)
             prefs.setInt(pendingKey, 0)
         }

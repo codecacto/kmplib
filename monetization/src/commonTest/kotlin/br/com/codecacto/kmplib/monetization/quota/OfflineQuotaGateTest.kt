@@ -69,6 +69,24 @@ class OfflineQuotaGateTest {
     private fun store(prefs: InMemoryAppPreferences, nowMillis: () -> Long = { 1_783_512_000_000L }) =
         DailyQuotaStore(prefs, SLUG, FEATURE, nowMillis, TimeZone.UTC)
 
+    // ---- Virada do dia ----------------------------------------------------
+
+    @Test
+    fun data_que_recua_mantem_a_contagem_e_so_o_avanco_zera() = runTest {
+        val day = 86_400_000L
+        var now = 1_783_512_000_000L
+        val store = store(InMemoryAppPreferences()) { now }
+        store.increment(offline = true)
+        store.increment(offline = false)
+
+        now -= 3 * day
+        assertEquals(2, store.count(), "relógio atrasado não devolve cota")
+        assertEquals(1, store.pendingOffline())
+        now += day
+        assertEquals(0, store.count(), "a data adotada avançou")
+        assertEquals(0, store.pendingOffline())
+    }
+
     // ---- Regras puras -----------------------------------------------------
 
     @Test
