@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.platform.privacy
 
 import android.app.Activity
+import android.os.Build
 import android.view.WindowManager
 import br.com.codecacto.kmplib.core.util.AppLogger
 import java.lang.ref.WeakReference
@@ -23,14 +24,22 @@ object AndroidPrivacyScreen : PrivacyScreen {
 
     private var activityRef: WeakReference<Activity>? = null
     private var hidden: Boolean = false
+    private var blockScreenshots: Boolean = true
 
     override val isSupported: Boolean = true
 
-    override val isHidden: Boolean get() = hidden
+    /** O que vale de fato: pedir "só a miniatura" num Android sem essa API não esconde nada. */
+    override val isHidden: Boolean get() = hidden && (blockScreenshots || canHideWithoutBlockingScreenshots)
 
-    override fun setHidden(hidden: Boolean) {
-        if (this.hidden == hidden) return
+    override val canHideWithoutBlockingScreenshots: Boolean
+        get() = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+
+    override fun setHidden(hidden: Boolean) = setHidden(hidden, blockScreenshots = true)
+
+    override fun setHidden(hidden: Boolean, blockScreenshots: Boolean) {
+        if (this.hidden == hidden && (!hidden || this.blockScreenshots == blockScreenshots)) return
         this.hidden = hidden
+        this.blockScreenshots = blockScreenshots
         val activity = activityRef?.get()
         if (activity == null) {
             // Sem Activity o estado fica guardado e é aplicado no próximo onResume. Registrar
@@ -54,11 +63,13 @@ object AndroidPrivacyScreen : PrivacyScreen {
 
     private fun apply(activity: Activity) {
         activity.runOnUiThread {
-            if (hidden) {
+            if (hidden && blockScreenshots) {
                 activity.window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
             } else {
                 activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
             }
+            // API 33+: some da miniatura sem mexer no print.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) activity.setRecentsScreenshotEnabled(!hidden)
         }
     }
 }

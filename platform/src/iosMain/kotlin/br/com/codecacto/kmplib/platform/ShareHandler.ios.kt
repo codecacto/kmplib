@@ -37,7 +37,7 @@ class IosShareHandler : ShareHandler {
         } catch (e: Exception) {
             // Loga E RELANÇA (paridade com Android): falha de share deve propagar
             // para o chamador refletir erro, não reportar sucesso silencioso.
-            AppLogger.e(TAG, "Erro ao compartilhar texto", e)
+            AppLogger.e(TAG, "Erro ao compartilhar texto: ${e::class.simpleName}")
             throw e
         }
     }
@@ -65,7 +65,7 @@ class IosShareHandler : ShareHandler {
             presentActivityController(activityController)
         } catch (e: Exception) {
             // Loga E RELANÇA (paridade com Android).
-            AppLogger.e(TAG, "Erro ao compartilhar imagem", e)
+            AppLogger.e(TAG, "Erro ao compartilhar imagem: ${e::class.simpleName}")
             throw e
         }
     }
@@ -79,8 +79,31 @@ class IosShareHandler : ShareHandler {
      * "eventual" do diretório temporário pelo sistema não serve para um app cuja política afirma que
      * o dado não sobra em lugar nenhum — daí o handler + a purga por idade como rede de segurança.
      */
+    override fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String) =
+        sendFile(fileBytes, fileName) {}
+
+    /**
+     * O fim vem do `completionWithItemsHandler`: concluiu, fechou sem concluir, ou a opção falhou.
+     * Cancelar DENTRO de uma opção (o "Salvar em Arquivos", por exemplo) devolve a pessoa à folha, que
+     * continua aberta: isso não é o fim, e o arquivo e o resultado esperam a folha fechar.
+     */
+    override fun shareFileForResult(
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        title: String,
+        onResult: (ShareFileResult) -> Unit,
+    ) {
+        val once = ShareResultOnce(onResult)
+        try {
+            sendFile(fileBytes, fileName) { once.deliver(it) }
+        } catch (_: Exception) {
+            once.deliver(ShareFileResult.FAILED)
+        }
+    }
+
     @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-    override fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String) {
+    private fun sendFile(fileBytes: ByteArray, fileName: String, onFinished: (ShareFileResult) -> Unit) {
         try {
             // Rede de segurança: recolhe o que sobrou de shares anteriores (processo morto antes do
             // completion handler, por exemplo). O arquivo deste share é gravado DEPOIS.
@@ -103,8 +126,19 @@ class IosShareHandler : ShareHandler {
                 activityItems = listOf(fileUrl),
                 applicationActivities = null
             )
-            activityController.completionWithItemsHandler = { _, _, _, _ ->
+            activityController.completionWithItemsHandler = handler@{ activityType, completed, _, error ->
+                val stillOpen = activityType != null && !completed && error == null &&
+                    activityController.presentingViewController != null && !activityController.isBeingDismissed()
+                if (stillOpen) return@handler
+                activityController.completionWithItemsHandler = null
                 deleteFile(tempPath)
+                onFinished(
+                    when {
+                        error != null -> ShareFileResult.FAILED
+                        completed -> ShareFileResult.SENT
+                        else -> ShareFileResult.CANCELLED
+                    },
+                )
             }
             presentActivityController(activityController)
         } catch (e: Exception) {

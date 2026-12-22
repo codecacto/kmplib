@@ -1,6 +1,12 @@
 package br.com.codecacto.kmplib.platform
 
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
+import kotlinx.cinterop.ObjCObjectVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.value
 import platform.Foundation.NSError
 import platform.LocalAuthentication.LAContext
 import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthentication
@@ -8,6 +14,9 @@ import platform.LocalAuthentication.LAPolicyDeviceOwnerAuthenticationWithBiometr
 import platform.LocalAuthentication.LABiometryTypeFaceID
 import platform.LocalAuthentication.LABiometryTypeTouchID
 import platform.LocalAuthentication.LABiometryTypeNone
+import platform.LocalAuthentication.LAErrorPasscodeNotSet
+import platform.darwin.dispatch_async
+import platform.darwin.dispatch_get_main_queue
 import br.com.codecacto.kmplib.core.util.AppLogger
 
 class IosBiometricAuth : BiometricAuth {
@@ -49,9 +58,18 @@ class IosBiometricAuth : BiometricAuth {
      * a própria Apple indica para trava de app: `...WithBiometrics` recusa quem não tem Face ID /
      * Touch ID cadastrado, e num iPhone só com código isso tranca o dono para fora.
      */
-    @OptIn(ExperimentalForeignApi::class)
-    override fun isDeviceSecured(): Boolean =
-        LAContext().canEvaluatePolicy(LAPolicyDeviceOwnerAuthentication, error = null)
+    override fun isDeviceSecured(): Boolean = deviceLockState() == DeviceLockState.SECURED
+
+    /** Só `LAErrorPasscodeNotSet` quer dizer "sem código"; qualquer outra recusa é "não sei". */
+    @OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
+    override fun deviceLockState(): DeviceLockState = memScoped {
+        val error = alloc<ObjCObjectVar<NSError?>>()
+        when {
+            LAContext().canEvaluatePolicy(LAPolicyDeviceOwnerAuthentication, error = error.ptr) -> DeviceLockState.SECURED
+            error.value?.code == LAErrorPasscodeNotSet.toLong() -> DeviceLockState.NOT_SECURED
+            else -> DeviceLockState.UNKNOWN
+        }
+    }
 
     @OptIn(ExperimentalForeignApi::class)
     override fun authenticate(
@@ -95,7 +113,8 @@ class IosBiometricAuth : BiometricAuth {
             policy,
             localizedReason = reason
         ) { success, error ->
-            when {
+            // A resposta chega numa fila privada do sistema; quem chama mexe em tela.
+            dispatch_async(dispatch_get_main_queue()) { when {
                 success -> {
                     AppLogger.d(TAG, "Autenticação bem-sucedida")
                     onSuccess()
@@ -114,7 +133,7 @@ class IosBiometricAuth : BiometricAuth {
                 else -> {
                     onError("Erro desconhecido")
                 }
-            }
+            } }
         }
     }
 }

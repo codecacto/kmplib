@@ -62,6 +62,19 @@ interface BiometricAuth {
     fun isDeviceSecured(): Boolean = isAvailable()
 
     /**
+     * O mesmo que [isDeviceSecured], sem confundir "não tem trava" com "não consegui saber".
+     *
+     * Quem TRANCA alguma coisa usa esta: abrir sozinho só faz sentido em
+     * [DeviceLockState.NOT_SECURED]. Em [DeviceLockState.UNKNOWN] (Android sem contexto registrado,
+     * erro do sistema no iPhone) continue trancado e deixe a pessoa tentar de novo.
+     *
+     * O default, para quem implementa a interface fora da lib, deriva de [isDeviceSecured] — os dois
+     * valores que ela sabe dar.
+     */
+    fun deviceLockState(): DeviceLockState =
+        if (isDeviceSecured()) DeviceLockState.SECURED else DeviceLockState.NOT_SECURED
+
+    /**
      * Autentica **aceitando a trava de tela como alternativa** à biometria (`allowDeviceCredential
      * = true`) — é a variante que o `AppLockGate` usa.
      *
@@ -81,6 +94,18 @@ interface BiometricAuth {
         onError: (String) -> Unit,
         onCancel: () -> Unit
     ) = authenticate(title, subtitle, onSuccess, onError, onCancel)
+}
+
+/** Resposta de [BiometricAuth.deviceLockState]. */
+enum class DeviceLockState {
+    /** O aparelho tem senha, PIN, padrão ou código: dá para conferir quem é. */
+    SECURED,
+
+    /** O sistema respondeu que não há trava nenhuma: não existe o que conferir. */
+    NOT_SECURED,
+
+    /** Não deu para perguntar ao sistema. **Não** é "sem trava". */
+    UNKNOWN,
 }
 
 /**

@@ -1,11 +1,13 @@
 package br.com.codecacto.kmplib.platform
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.os.Build
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
+import br.com.codecacto.kmplib.core.context.AndroidAppContext
 import br.com.codecacto.kmplib.core.util.AppLogger
 import java.lang.ref.WeakReference
 
@@ -15,9 +17,16 @@ import java.lang.ref.WeakReference
  */
 object BiometricAuthHolder {
     private var activityRef: WeakReference<FragmentActivity>? = null
+    private var appContext: Context? = null
+
+    /** O contexto da aplicação: a pergunta "tem trava de tela?" não depende de haver tela aberta. */
+    internal fun init(context: Context) {
+        appContext = context.applicationContext ?: context
+    }
 
     fun setActivity(activity: FragmentActivity) {
         activityRef = WeakReference(activity)
+        if (appContext == null) appContext = activity.applicationContext
     }
 
     fun clearActivity() {
@@ -25,7 +34,8 @@ object BiometricAuthHolder {
     }
 
     internal fun getActivity(): FragmentActivity? = activityRef?.get()
-    internal fun getContext(): Context? = activityRef?.get()
+    internal fun getContext(): Context? = activityRef?.get() ?: applicationContext()
+    internal fun applicationContext(): Context? = appContext ?: AndroidAppContext.get()
 }
 
 class AndroidBiometricAuth : BiometricAuth {
@@ -61,11 +71,17 @@ class AndroidBiometricAuth : BiometricAuth {
         }
     }
 
-    override fun isDeviceSecured(): Boolean {
-        val ctx = context ?: return false
-        return BiometricManager.from(ctx)
-            .canAuthenticate(allowedAuthenticators(allowDeviceCredential = true)) ==
-                BiometricManager.BIOMETRIC_SUCCESS
+    override fun isDeviceSecured(): Boolean = deviceLockState() == DeviceLockState.SECURED
+
+    /**
+     * `KeyguardManager.isDeviceSecure` — a pergunta oficial "há PIN, padrão ou senha?" (API 23+), com
+     * o contexto da APLICAÇÃO. O `BiometricManager.canAuthenticate(… or DEVICE_CREDENTIAL)` não serve:
+     * no Android 9 e 10 ele responde "não suportado" para a combinação, e isso virava "sem trava".
+     * Biometria cadastrada exige trava de tela, então a pergunta cobre os dois.
+     */
+    override fun deviceLockState(): DeviceLockState = deviceLockState {
+        (BiometricAuthHolder.applicationContext()?.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager)
+            ?.isDeviceSecure
     }
 
     override fun authenticate(
@@ -125,7 +141,7 @@ class AndroidBiometricAuth : BiometricAuth {
         val promptInfo = BiometricPrompt.PromptInfo.Builder()
             .setTitle(title)
             .setSubtitle(subtitle)
-            .setAllowedAuthenticators(allowedAuthenticators(allowDeviceCredential))
+            .setAllowedAuthenticators(allowedAuthenticators(allowDeviceCredential, Build.VERSION.SDK_INT))
             .apply {
                 // `setNegativeButtonText` com DEVICE_CREDENTIAL nos autenticadores faz o `build()`
                 // LANÇAR IllegalArgumentException: quem faz o papel do botão negativo, aí, é o
@@ -139,18 +155,26 @@ class AndroidBiometricAuth : BiometricAuth {
     }
 }
 
+/** `null` = não deu para perguntar (sem contexto, ou o serviço falhou) — nunca vira "sem trava". */
+internal inline fun deviceLockState(isDeviceSecure: () -> Boolean?): DeviceLockState =
+    when (runCatching { isDeviceSecure() }.getOrNull()) {
+        true -> DeviceLockState.SECURED
+        false -> DeviceLockState.NOT_SECURED
+        null -> DeviceLockState.UNKNOWN
+    }
+
 /**
  * Autenticadores permitidos no `BiometricPrompt`.
  *
- * `BIOMETRIC_STRONG or DEVICE_CREDENTIAL` **não é uma combinação suportada no Android 10 (API 29)**
- * — o `androidx.biometric` recusa a combinação e o `build()` lança. Ali a combinação documentada é
- * `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`, aceitável porque este uso **não assina nada com
- * `CryptoObject`**: é um portão de tela, e a alternativa (deixar o app sem trava no Android 10) é
- * pior. Fora do 29, fica sempre a biometria forte.
+ * `BIOMETRIC_STRONG or DEVICE_CREDENTIAL` **não é suportada no Android 9 e 10 (API 28 e 29)** — a
+ * documentação de `setAllowedAuthenticators` diz isso, e o `build()` lança. Ali a combinação
+ * documentada é `BIOMETRIC_WEAK or DEVICE_CREDENTIAL`, aceitável porque este uso **não assina nada
+ * com `CryptoObject`**: é um portão de tela, e a alternativa (deixar o app sem trava) é pior. Fora
+ * dessas duas versões, fica sempre a biometria forte.
  */
-private fun allowedAuthenticators(allowDeviceCredential: Boolean): Int = when {
+internal fun allowedAuthenticators(allowDeviceCredential: Boolean, sdkInt: Int): Int = when {
     !allowDeviceCredential -> BiometricManager.Authenticators.BIOMETRIC_STRONG
-    Build.VERSION.SDK_INT == Build.VERSION_CODES.Q ->
+    sdkInt == Build.VERSION_CODES.P || sdkInt == Build.VERSION_CODES.Q ->
         BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL
     else ->
         BiometricManager.Authenticators.BIOMETRIC_STRONG or BiometricManager.Authenticators.DEVICE_CREDENTIAL

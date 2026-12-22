@@ -45,6 +45,9 @@ object IosPrivacyScreen : PrivacyScreen {
 
     override val isHidden: Boolean get() = hidden
 
+    /** O iOS nunca bloqueia o print; só a miniatura é coberta. */
+    override val canHideWithoutBlockingScreenshots: Boolean = true
+
     override fun setHidden(hidden: Boolean) {
         if (this.hidden == hidden) return
         this.hidden = hidden

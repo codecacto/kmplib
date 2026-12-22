@@ -4,6 +4,7 @@ package br.com.codecacto.kmplib.platform
 
 import kotlinx.datetime.Instant
 import kotlinx.datetime.LocalDate
+import kotlinx.datetime.LocalDateTime
 import kotlinx.datetime.TimeZone
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -85,5 +86,16 @@ class NotificationPlanningTest {
         assertEquals((1000 until 1000 + NotificationPlanning.MAX_ROLLING_DAYS).toList(), r.cancelled)
         r.scheduleMonthly(2000, 31, 9, 0, months = 2, timeZoneId = "America/Cuiaba", now = Instant.parse("2026-01-15T12:00:00Z")) { NotificationContent("Dízimo", it.toString()) }
         assertEquals("2026-02-28", r.scheduled[2001]!!.first)
+    }
+
+    @Test
+    fun `disparo por instante vai em UTC e o planejado sem fuso fica na hora do lugar`() {
+        val at = Instant.parse("2026-12-31T23:30:15-04:00").toEpochMilliseconds()
+        val cuiaba = TimeZone.of("America/Cuiaba")
+        assertEquals(OneShotParts(LocalDateTime(2027, 1, 1, 3, 30, 15), utc = true), oneShotParts(at, device = cuiaba))
+        val dia = LocalDate(2026, 12, 31)
+        assertEquals(OneShotParts(LocalDateTime(2026, 12, 31, 23, 30, 15), utc = false), oneShotParts(at, plannedData(dia, null), cuiaba))
+        // Preso a um lugar (fuso pedido): é instante.
+        assertEquals(true, oneShotParts(at, plannedData(dia, "America/Cuiaba"), cuiaba).utc)
     }
 }

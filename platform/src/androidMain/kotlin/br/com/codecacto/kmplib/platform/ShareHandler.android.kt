@@ -1,9 +1,19 @@
 package br.com.codecacto.kmplib.platform
 
 import android.app.Activity
+import android.app.Application
+import android.app.PendingIntent
 import br.com.codecacto.kmplib.platform.audience.withParentalGate
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
+import android.content.IntentSender
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import br.com.codecacto.kmplib.core.context.AndroidAppContext
 import br.com.codecacto.kmplib.core.util.AppLogger
@@ -59,7 +69,7 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
         } catch (e: Exception) {
             // Loga E RELANÇA: engolir a exceção fazia o chamador (ex.: ExportService)
             // registrar "sucesso" sem nada ter sido compartilhado.
-            AppLogger.e(TAG, "Erro ao compartilhar texto", e)
+            AppLogger.e(TAG, "Erro ao compartilhar texto: ${e::class.simpleName}")
             throw e
         }
     }
@@ -82,7 +92,7 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
             }
             launchChooser(intent, title)
         } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao compartilhar link", e)
+            AppLogger.e(TAG, "Erro ao compartilhar link: ${e::class.simpleName}")
             throw e
         }
     }
@@ -97,7 +107,36 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
     override fun shareFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String) =
         sendFile(fileBytes, fileName, mimeType, title, text = null)
 
-    private fun sendFile(fileBytes: ByteArray, fileName: String, mimeType: String, title: String, text: String?) {
+    /**
+     * O Android não avisa que o app escolhido TERMINOU. O que ele oferece é o `IntentSender` do
+     * `Intent.createChooser` (documentação "Send simple data to other apps"), disparado quando a pessoa
+     * escolhe um destino — é o [ShareFileResult.HANDED_OFF]. Voltar ao app sem esse aviso é
+     * [ShareFileResult.UNKNOWN].
+     */
+    override fun shareFileForResult(
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        title: String,
+        onResult: (ShareFileResult) -> Unit,
+    ) {
+        val watcher = ChooserWatcher(context.applicationContext ?: context, ShareResultOnce(onResult))
+        try {
+            sendFile(fileBytes, fileName, mimeType, title, text = null, chosen = watcher.start())
+            watcher.opened(ShareHandlerHolder.currentActivity())
+        } catch (_: Exception) {
+            watcher.finish(ShareFileResult.FAILED)
+        }
+    }
+
+    private fun sendFile(
+        fileBytes: ByteArray,
+        fileName: String,
+        mimeType: String,
+        title: String,
+        text: String?,
+        chosen: IntentSender? = null,
+    ) {
         try {
             // Purga ANTES de gravar: o arquivo deste share é o mais novo do diretório, então nunca é
             // vítima da própria limpeza — e o resíduo dos shares anteriores não fica para sempre.
@@ -123,7 +162,7 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
                 whatsAppFileShareText(text)?.let { putExtra(Intent.EXTRA_TEXT, it) }
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            launchChooser(intent, title)
+            launchChooser(intent, title, chosen)
         } catch (e: Exception) {
             // Loga E RELANÇA. Antes, o catch engolia a IllegalArgumentException do
             // FileProvider.getUriForFile (provider não declarado) e o chamador recebia
@@ -300,8 +339,8 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
      * Abre o chooser do sistema a partir da `Activity` em foco, quando houver; senão, do
      * `applicationContext` com `FLAG_ACTIVITY_NEW_TASK` (obrigatório fora de uma Activity).
      */
-    private fun launchChooser(intent: Intent, title: String) {
-        val chooser = Intent.createChooser(intent, title.ifEmpty { "Compartilhar" })
+    private fun launchChooser(intent: Intent, title: String, chosen: IntentSender? = null) {
+        val chooser = Intent.createChooser(intent, title.ifEmpty { "Compartilhar" }, chosen)
         val activity = ShareHandlerHolder.currentActivity()
         if (activity != null) {
             activity.startActivity(chooser)
@@ -322,6 +361,66 @@ class AndroidShareHandler(private val context: Context) : ShareHandler {
             "txt" -> "text/plain"
             else -> "application/octet-stream"
         }
+    }
+}
+
+/**
+ * Acompanha UMA folha de compartilhar: o aviso de destino escolhido (receptor interno do app) e a volta
+ * à `Activity` que a abriu. Solta os dois assim que houver resposta.
+ */
+private class ChooserWatcher(private val app: Context, private val once: ShareResultOnce) {
+    private val action = "${app.packageName}.kmplib.SHARE_CHOSEN.${sequence.incrementAndGet()}"
+    private val handler = Handler(Looper.getMainLooper())
+    private var callbacks: Application.ActivityLifecycleCallbacks? = null
+    private var registered = false
+
+    private val receiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) = finish(ShareFileResult.HANDED_OFF)
+    }
+
+    fun start(): IntentSender {
+        ContextCompat.registerReceiver(app, receiver, IntentFilter(action), ContextCompat.RECEIVER_NOT_EXPORTED)
+        registered = true
+        // MUTABLE: o sistema acrescenta o destino escolhido; o Intent é explícito para o nosso pacote.
+        val mutable = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) PendingIntent.FLAG_MUTABLE else 0
+        return PendingIntent.getBroadcast(
+            app, 0, Intent(action).setPackage(app.packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_ONE_SHOT or mutable,
+        ).intentSender
+    }
+
+    fun opened(host: Activity?) {
+        val application = host?.application
+        if (application == null) {
+            // Sem a tela que abriu, não há volta a observar.
+            finish(ShareFileResult.UNKNOWN)
+            return
+        }
+        var left = false
+        callbacks = object : Application.ActivityLifecycleCallbacks {
+            override fun onActivityPaused(activity: Activity) { if (activity === host) left = true }
+            override fun onActivityResumed(activity: Activity) {
+                // Folga curta: o aviso do destino pode chegar depois da volta.
+                if (activity === host && left) handler.postDelayed({ finish(ShareFileResult.UNKNOWN) }, RETURN_SLACK_MILLIS)
+            }
+            override fun onActivityDestroyed(activity: Activity) { if (activity === host) finish(ShareFileResult.UNKNOWN) }
+            override fun onActivityCreated(activity: Activity, state: Bundle?) = Unit
+            override fun onActivityStarted(activity: Activity) = Unit
+            override fun onActivityStopped(activity: Activity) = Unit
+            override fun onActivitySaveInstanceState(activity: Activity, state: Bundle) = Unit
+        }.also(application::registerActivityLifecycleCallbacks)
+    }
+
+    fun finish(result: ShareFileResult) {
+        if (!once.deliver(result)) return
+        if (registered) runCatching { app.unregisterReceiver(receiver) }
+        callbacks?.let { c -> (app as? Application)?.unregisterActivityLifecycleCallbacks(c) }
+        callbacks = null
+    }
+
+    private companion object {
+        val sequence = java.util.concurrent.atomic.AtomicInteger()
+        const val RETURN_SLACK_MILLIS = 700L
     }
 }
 

@@ -25,6 +25,25 @@ private const val TAG = "FileSaver"
 /** Pasta das cópias temporárias entregues ao seletor, dentro do `NSTemporaryDirectory()`. */
 private const val EXPORT_DIRECTORY = "kmplib_export"
 
+private fun exportRoot(): String = NSTemporaryDirectory().trimEnd('/') + "/" + EXPORT_DIRECTORY
+
+/** Já varreu o que uma abertura anterior do app deixou (processo morto com o seletor aberto). */
+private var sweptThisProcess = false
+
+/**
+ * Apaga toda cópia de "Salvar em Arquivos" que não seja a do seletor aberto agora. Sem idade mínima: fora
+ * do salvamento em andamento, nada ali tem dono. @return quantas saíram.
+ */
+internal fun purgeExportedCopies(): Int = runCatching {
+    val fileManager = NSFileManager.defaultManager
+    val nomes = fileManager.contentsOfDirectoryAtPath(exportRoot(), null).orEmpty().filterIsInstance<String>()
+    exportsToPurge(nomes, activeExport?.directoryName).count { nome ->
+        fileManager.removeItemAtPath("${exportRoot()}/$nome", null).also { ok ->
+            if (!ok) AppLogger.w(TAG, "cópia temporária não apagada")
+        }
+    }
+}.getOrDefault(0)
+
 /**
  * `UIDocumentPickerViewController(forExportingURLs:asCopy: true)` — o "Salvar em Arquivos" do iOS
  * (iCloud Drive, No meu iPhone, provedores de terceiros). O arquivo passa por uma cópia
@@ -33,7 +52,13 @@ private const val EXPORT_DIRECTORY = "kmplib_export"
 @Composable
 actual fun rememberFileSaver(onResult: (FileSaveResult) -> Unit): FileSaver {
     val currentOnResult by rememberUpdatedState(onResult)
-    return remember { IosFileSaver { currentOnResult(it) } }
+    return remember {
+        if (!sweptThisProcess) {
+            sweptThisProcess = true
+            purgeExportedCopies()
+        }
+        IosFileSaver { currentOnResult(it) }
+    }
 }
 
 private class IosFileSaver(private val onResult: (FileSaveResult) -> Unit) : FileSaver {
@@ -50,7 +75,9 @@ private class IosFileSaver(private val onResult: (FileSaveResult) -> Unit) : Fil
         }
         // Pasta única por salvamento: o nome do arquivo é o que a pessoa vê no seletor, então ele
         // vai sem prefixo — e dois salvamentos com o mesmo nome não colidem.
-        val dir = NSTemporaryDirectory().trimEnd('/') + "/" + EXPORT_DIRECTORY + "/" + NSUUID().UUIDString
+        purgeExportedCopies()
+        val directoryName = NSUUID().UUIDString
+        val dir = "${exportRoot()}/$directoryName"
         val fileManager = NSFileManager.defaultManager
         fileManager.createDirectoryAtPath(dir, withIntermediateDirectories = true, attributes = null, error = null)
         val path = "$dir/${sanitizeSharedFileName(fileName)}"
@@ -61,7 +88,7 @@ private class IosFileSaver(private val onResult: (FileSaveResult) -> Unit) : Fil
         }
 
         val picker = UIDocumentPickerViewController(forExportingURLs = listOf(NSURL.fileURLWithPath(path)), asCopy = true)
-        val session = ExportSession { result ->
+        val session = ExportSession(directoryName) { result ->
             activeExport = null
             if (!fileManager.removeItemAtPath(dir, null)) AppLogger.w(TAG, "cópia temporária não apagada")
             onResult(result)
@@ -76,6 +103,7 @@ private class IosFileSaver(private val onResult: (FileSaveResult) -> Unit) : Fil
 private var activeExport: ExportSession? = null
 
 private class ExportSession(
+    val directoryName: String,
     private val finish: (FileSaveResult) -> Unit,
 ) : NSObject(), UIDocumentPickerDelegateProtocol {
 

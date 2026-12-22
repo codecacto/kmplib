@@ -14,6 +14,13 @@ import platform.darwin.dispatch_get_main_queue
 import platform.darwin.dispatch_time
 
 /**
+ * A janela da tela de bloqueio (`AppLockGate`), enquanto existe. Nada se apresenta A PARTIR dela: o que o
+ * app abrir trancado (um seletor que voltou, uma folha) fica nas janelas de baixo, coberto.
+ */
+@KmpLibPlatformInternalApi
+var kmplibAppLockWindow: UIWindow? = null
+
+/**
  * O controlador **no topo** da janela-chave da cena ativa — de onde se apresenta uma folha do
  * sistema (compartilhar, imprimir, salvar em Arquivos).
  *
@@ -25,14 +32,17 @@ import platform.darwin.dispatch_time
  *
  * Extraído do `IosShareHandler` (2.195.0) na 2.225.0, para a impressão e o salvar usarem o mesmo.
  */
+@OptIn(KmpLibPlatformInternalApi::class)
 internal fun topViewController(): UIViewController? {
+    val bloqueio = kmplibAppLockWindow
     val scenes = UIApplication.sharedApplication.connectedScenes.filterIsInstance<UIWindowScene>()
     val scene = scenes.firstOrNull { it.activationState == UISceneActivationStateForegroundActive }
         ?: scenes.firstOrNull()
     // Janela ESCONDIDA não serve (2.344.0): o Compose (1.10) põe folhas e diálogos numa janela própria
     // (`LayersWindow`), que fica escondida sem camada nenhuma — o que se apresentasse nela não apareceria.
-    val visiveis = scene?.windows?.filterIsInstance<UIWindow>()?.filter { !it.isHidden() }.orEmpty()
-    val window = scene?.keyWindow?.takeUnless { it.isHidden() }
+    val visiveis = scene?.windows?.filterIsInstance<UIWindow>()
+        ?.filter { !it.isHidden() && it != bloqueio }.orEmpty()
+    val window = scene?.keyWindow?.takeUnless { it.isHidden() || it == bloqueio }
         ?: visiveis.firstOrNull { it.isKeyWindow() }
         ?: visiveis.firstOrNull()
     var top = window?.rootViewController ?: return null

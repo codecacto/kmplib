@@ -55,5 +55,15 @@ kotlin {
             // oficial do SO via JNA — a JVM não tem como impedir o descanso de tela.
             implementation(libs.jna.platform)
         } }
+
+        // Compartilhar, modo discreto e trava do aparelho contra o Android de verdade — só em teste.
+        androidUnitTest.dependencies {
+            implementation(libs.robolectric)
+        }
     }
+}
+
+android {
+    // O Robolectric lê o manifesto da lib (FileProvider, Activities).
+    testOptions.unitTests.isIncludeAndroidResources = true
 }

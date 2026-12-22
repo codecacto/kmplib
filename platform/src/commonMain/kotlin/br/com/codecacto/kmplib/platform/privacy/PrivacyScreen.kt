@@ -49,6 +49,29 @@ interface PrivacyScreen {
      * `kmplib-platform`. Sem essa chamada, girar o aparelho **derrubaria** a proteção em silêncio.
      */
     fun setHidden(hidden: Boolean)
+
+    /**
+     * `true` quando dá para esconder **só a miniatura**, deixando a pessoa tirar print:
+     * Android 13 (API 33) ou mais novo e iOS. `false` no Android 12L ou mais antigo, onde a única
+     * API é o `FLAG_SECURE`, que leva o print junto.
+     */
+    val canHideWithoutBlockingScreenshots: Boolean get() = false
+
+    /**
+     * [setHidden] escolhendo se o **print também é bloqueado**.
+     *
+     * | | `blockScreenshots = true` | `blockScreenshots = false` |
+     * |---|---|---|
+     * | Android 13+ | `FLAG_SECURE`: sem miniatura, sem print | `Activity.setRecentsScreenshotEnabled(false)`: sem miniatura, print liberado |
+     * | Android 12L ou mais antigo | `FLAG_SECURE` | **nada é escondido**: a miniatura continua aparecendo |
+     * | iOS | desfoque na multitarefa (print sempre possível) | idem |
+     *
+     * Quem precisa da miniatura escondida em qualquer Android usa `true` quando
+     * [canHideWithoutBlockingScreenshots] for `false`.
+     *
+     * Default (implementação fora da lib): ignora [blockScreenshots].
+     */
+    fun setHidden(hidden: Boolean, blockScreenshots: Boolean) = setHidden(hidden)
 }
 
 /** Implementação da plataforma atual. É um **singleton**: o estado é da janela do app, não da tela. */
