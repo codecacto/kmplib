@@ -5,10 +5,13 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
-## 2.403.0 — NÃO PUBLICADA, falta compilar: defeitos do kit achados no mutirão de 51 apps
+## 2.403.0 — defeitos do kit achados no mutirão de 51 apps (2026-12-22)
 
-> Escrita sem compilação (branch `mutirao-kit`). Número provisório. Textos do catálogo, do mapa e dos pisos em
-> `docs/mutirao-kit-pendente.md`.
+> **Provado** (no servidor, código do commit `4c4cc7b2`): Android e `iosArm64` compilam; os testes do iPhone compilam em
+> 9 módulos; 3.747 testes de unidade em core, platform, monetization, mask, widget, familia, ui, central e sync, 0 falhas
+> e 15 pulados; o teste de troca de conta passou 5 vezes seguidas. Revisão de segurança aprovada.
+> **Não provado** (só no Mac): `linkDebugFrameworkIos*`, aparelho, compra na sandbox e compra promovida da App Store. A
+> lista está em `docs/mutirao-kit-pendente.md`.
 
 Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
 

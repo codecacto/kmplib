@@ -49,6 +49,27 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.403.0
+    motivo: "compra concluída sem o acesso aparecer era mostrada como assinatura ativada"
+    simbolos: [PaywallHost, PaywallViewModel, FamilyPremiumScreen]
+
+  - versao: 2.403.0
+    motivo: "iOS: 1ª leitura da permissão de notificação voltava negada e o lembrete não era agendado (use currentPermission())"
+    padrao: 'hasPermission\(\)'
+    rotulo: "lembrete que confere hasPermission()"
+
+  - versao: 2.403.0
+    motivo: "paywall podia travar em 'comprando' e abrir segunda cobrança com a primeira em dúvida"
+    simbolos: [PaywallHost, PaywallViewModel, FamilyPremiumScreen]
+
+  - versao: 2.403.0
+    motivo: "na troca ou saída de conta, resposta atrasada da loja podia mostrar o premium da conta anterior"
+    simbolos: [bindIdentity, bindStoreSubject, syncIdentity]
+
+  - versao: 2.403.0
+    motivo: "kit da família: boas-vindas, folhas e diálogos cortavam os botões com letra grande; Outros apps ficava em branco sem internet"
+    simbolos: [FamilyOnboarding, FamilyShareSheet, FamilyConfirmDialog, FamilyOtherAppsScreen]
+
   - versao: 2.397.0
     motivo: "iniciais de nome com emoji saíam com meio emoji (surrogate solto: \"�\" no avatar e 500 no servidor)"
     simbolos: [initialsOf, Avatar]
