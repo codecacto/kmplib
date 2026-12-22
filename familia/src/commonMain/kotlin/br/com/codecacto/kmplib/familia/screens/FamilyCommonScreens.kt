@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,6 +35,7 @@ import androidx.compose.ui.draw.clip as androidxClip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import br.com.codecacto.kmplib.ads.router.ManagedBannerAd
+import br.com.codecacto.kmplib.core.locale.RegionalFormat
 import br.com.codecacto.kmplib.developer.DeveloperApp
 import br.com.codecacto.kmplib.developer.DeveloperInfoService
 import br.com.codecacto.kmplib.developer.resolveStoreUrl
@@ -42,8 +44,11 @@ import br.com.codecacto.kmplib.familia.components.FamilyBadge
 import br.com.codecacto.kmplib.familia.components.FamilyButton
 import br.com.codecacto.kmplib.familia.components.FamilyButtonVariant
 import br.com.codecacto.kmplib.familia.components.FamilyCard
+import br.com.codecacto.kmplib.familia.components.FamilyCardStyle
 import br.com.codecacto.kmplib.familia.components.FamilyChip
 import br.com.codecacto.kmplib.familia.components.FamilyChipRow
+import br.com.codecacto.kmplib.familia.components.FamilyEmptyState
+import br.com.codecacto.kmplib.familia.components.FamilyErrorState
 import br.com.codecacto.kmplib.familia.components.FamilyEyebrow
 import br.com.codecacto.kmplib.familia.components.FamilyIconButton
 import br.com.codecacto.kmplib.familia.components.FamilyList
@@ -72,12 +77,17 @@ import br.com.codecacto.kmplib.core.text.foldForSearch
 import br.com.codecacto.kmplib.familia.theme.FamilyTheme
 import br.com.codecacto.kmplib.ui.screens.feedback.FeedbackScreen
 import br.com.codecacto.kmplib.platform.getUrlLauncher
+import br.com.codecacto.kmplib.platform.permission.AppPermission
+import br.com.codecacto.kmplib.platform.permission.PermissionStatus
+import br.com.codecacto.kmplib.platform.permission.rememberPermissionState
 import br.com.codecacto.kmplib.ui.screens.about.AboutExtraLink
 import br.com.codecacto.kmplib.ui.screens.about.AboutScreen
 import br.com.codecacto.kmplib.ui.theme.TextScale
 import br.com.codecacto.kmplib.ui.theme.TextScaleController
 import br.com.codecacto.kmplib.ui.theme.ThemeMode
 import br.com.codecacto.kmplib.ui.theme.ThemeModeController
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import kotlinx.datetime.TimeZone
 
 /** Banner padrão das subtelas (rodapé, com o inset da barra de gestos). Some em app sem anúncio (2.359.0). */
 @Composable
@@ -165,6 +175,8 @@ fun familyMoreEntries(showPremium: Boolean, showOtherApps: Boolean, extraItems: 
  * **Enviar feedback · Sobre**. [onOtherApps] `null` esconde "Outros apps" (nenhum irmão publicado).
  * [extraItems] (2.359.0) = linhas do app, cada uma no seu [FamilyMoreSlot] (default: antes de Premium);
  * nunca depois de "Enviar feedback". O banner some sozinho em app sem anúncio.
+ * [premiumSubtitle] troca o subtítulo da linha Premium de quem ainda não assina (o que o Premium deste app
+ * libera); `null` = o da casa ([familyPremiumSubtitle]).
  * Ids `mais-premium`, `mais-configuracoes`, `mais-outros-apps`, `mais-feedback`, `mais-sobre`, `mais-<id>`.
  */
 @Composable
@@ -180,10 +192,11 @@ fun FamilyMoreScreen(
     planName: String? = null,
     showPremium: Boolean = true,
     extraItems: List<FamilyMoreItem> = emptyList(),
+    premiumSubtitle: String? = null,
 ) {
     FamilyScaffold(modifier.testTag("mais-tela"), topBar = { FamilySubTopBar(familiaString(Res.string.familia_more_title), onBack) }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp)) {
-            val premiumSub = familyPremiumSubtitle(isPremium, planName)
+            val premiumSub = premiumSubtitle?.takeIf { !isPremium } ?: familyPremiumSubtitle(isPremium, planName)
             val t = listOf(
                 familiaString(Res.string.familia_premium), familiaString(Res.string.familia_settings), familiaString(Res.string.familia_other_apps),
                 familiaString(Res.string.familia_feedback), familiaString(Res.string.familia_about),
@@ -211,11 +224,40 @@ fun FamilyMoreScreen(
 /** Os 9 horários do protótipo para o lembrete (minutos desde 00:00). */
 val FamilyReminderTimes: List<Int> = listOf(5 * 60 + 30, 6 * 60, 6 * 60 + 30, 7 * 60, 8 * 60, 12 * 60, 18 * 60, 20 * 60, 21 * 60)
 
-/** "07:00" de [minutes] desde a meia-noite. Puro. */
+/**
+ * "07:00" de [minutes] desde a meia-noite, sempre em 24 h — valor ESTÁVEL (id `horario-<HHMM>`, chave,
+ * log). Para MOSTRAR à pessoa, [familyReminderTimeLabel]. Puro.
+ */
 fun formatReminderTime(minutes: Int): String {
     val m = ((minutes % 1440) + 1440) % 1440
     return "${(m / 60).toString().padStart(2, '0')}:${(m % 60).toString().padStart(2, '0')}"
 }
+
+/**
+ * O horário como a pessoa lê, no relógio da região do aparelho: "07:00" (Brasil) · "7:00 AM" (Estados
+ * Unidos). [minutes] desde a meia-noite.
+ */
+fun familyReminderTimeLabel(minutes: Int): String =
+    RegionalFormat.formatTime((((minutes % 1440) + 1440) % 1440) * 60_000L, TimeZone.UTC)
+
+/**
+ * `true` quando o sistema está barrando as notificações do app (recusadas ou desligadas nos ajustes);
+ * relido ao voltar para o app. Nunca pedida **não** é barrada. Só lê: não abre diálogo nenhum. Feito
+ * para o `notificationsBlocked` da [FamilySettingsScreen].
+ */
+@Composable
+fun rememberFamilyNotificationsBlocked(): Boolean {
+    val state = rememberPermissionState(AppPermission.NOTIFICATIONS, requestOnFirstAppearance = false)
+    LifecycleResumeEffect(state) {
+        state.refresh()
+        onPauseOrDispose { }
+    }
+    return familyNotificationsBlocked(state.status)
+}
+
+/** A regra do [rememberFamilyNotificationsBlocked]. Pura. */
+fun familyNotificationsBlocked(status: PermissionStatus): Boolean =
+    status == PermissionStatus.DENIED || status == PermissionStatus.PERMANENTLY_DENIED
 
 /** Um lembrete da seção "Lembretes" de Configurações (o app acrescenta os seus). */
 data class FamilyReminderSetting(
@@ -298,6 +340,13 @@ data class FamilyBackupActions(val onMakeBackup: () -> Unit, val onRestoreBackup
  * @param textPreview a frase da prévia do tamanho de letra — da TRADUÇÃO embarcada, nunca do protótipo.
  * @param extraSections seções do APP no desenho do kit (2.357.0; ex.: "Privacidade → Bloquear o app"),
  *   cada uma no seu [FamilySettingsSlot]. Ver [FamilySettingsSection].
+ * @param notificationsBlocked o sistema está barrando as notificações
+ *   ([rememberFamilyNotificationsBlocked]): a seção Lembretes mostra o aviso com "Abrir configurações",
+ *   os lembretes aparecem DESLIGADOS (é o que acontece de fato) e tocar neles abre os ajustes, sem mexer
+ *   na escolha guardada — liberada a notificação, voltam ligados. Ids `config-notificacao-bloqueada`,
+ *   `config-notificacao-abrir`. O app deve reagendar os lembretes ao voltar (`ON_RESUME`).
+ * @param onOpenNotificationSettings default = a tela de notificações deste app nos ajustes do aparelho.
+ * @param premiumSubtitle como na [FamilyMoreScreen]: passe o mesmo texto nas duas.
  * Ids `config-tema-<system|light|dark>`, `config-letra-menos`/`-mais`, `config-lembrete-<id>`,
  * `config-lembrete-<id>-horario`, `config-copia-fazer`, `config-copia-restaurar`, `config-premium`.
  */
@@ -316,6 +365,9 @@ fun FamilySettingsScreen(
     planName: String? = null,
     toastState: FamilyToastState? = null,
     extraSections: List<FamilySettingsSection> = emptyList(),
+    notificationsBlocked: Boolean = false,
+    onOpenNotificationSettings: () -> Unit = { getUrlLauncher().openNotificationSettings() },
+    premiumSubtitle: String? = null,
 ) {
     val c = FamilyTheme.colors
     val mode by themeController.mode.collectAsState()
@@ -342,6 +394,7 @@ fun FamilySettingsScreen(
                         onClick = { themeController.setMode(m) },
                         role = Role.RadioButton,
                         testTag = "config-tema-${m.storageValue}",
+                        selected = mode == m,
                     )
                 }
             }
@@ -362,22 +415,34 @@ fun FamilySettingsScreen(
                 FamilyEyebrow(familiaString(Res.string.familia_reminders))
                 val timeLabel = familiaString(Res.string.familia_reminder_time)
                 val toggleLabel = familiaString(Res.string.familia_toggle_reminder)
+                if (notificationsBlocked) {
+                    FamilyCard(style = FamilyCardStyle.TINT, gap = 12.dp, modifier = Modifier.testTag("config-notificacao-bloqueada")) {
+                        Row(verticalAlignment = Alignment.Top, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Icon(FamilyIcons.Alert, null, tint = c.acd, modifier = Modifier.size(22.dp))
+                            Text(familiaString(Res.string.familia_notifications_blocked), style = FamilyTheme.type.sm, color = c.fg)
+                        }
+                        FamilyButton(familiaString(Res.string.familia_open_settings), onOpenNotificationSettings, variant = FamilyButtonVariant.OUTLINE, small = true, testTag = "config-notificacao-abrir")
+                    }
+                }
                 FamilyList {
                     reminders.forEach { r ->
+                        val on = r.enabled && !notificationsBlocked
+                        val toggle: () -> Unit = { if (notificationsBlocked) onOpenNotificationSettings() else r.onEnabledChange(!r.enabled) }
                         row(
                             r.title, r.frequency,
                             leading = { FamilyRowBadge(FamilyIcons.Bell) },
-                            trailing = { FamilySwitch(r.enabled, r.onEnabledChange, contentDescription = toggleLabel) },
-                            onClick = { r.onEnabledChange(!r.enabled) },
+                            trailing = { FamilySwitch(on, { toggle() }, contentDescription = toggleLabel) },
+                            onClick = toggle,
                             role = Role.Switch,
+                            selected = on,
                             testTag = "config-lembrete-${r.id}",
                         )
                         row(
                             timeLabel,
                             leading = { FamilyRowBadge(FamilyIcons.Clock) },
-                            trailing = { Text(formatReminderTime(r.timeMinutes), style = FamilyTheme.type.h2, color = c.acd) },
+                            trailing = { Text(familyReminderTimeLabel(r.timeMinutes), style = FamilyTheme.type.h2, color = c.acd) },
                             onClick = { timeSheetFor = r.id },
-                            enabled = r.enabled,
+                            enabled = on,
                             testTag = "config-lembrete-${r.id}-horario",
                         )
                     }
@@ -401,7 +466,7 @@ fun FamilySettingsScreen(
 
             if (onPremium != null) {
                 FamilyEyebrow(familiaString(Res.string.familia_subscription))
-                val sub = familyPremiumSubtitle(isPremium, planName)
+                val sub = premiumSubtitle?.takeIf { !isPremium } ?: familyPremiumSubtitle(isPremium, planName)
                 val premiumT = familiaString(Res.string.familia_premium)
                 FamilyList {
                     row(premiumT, sub, leading = { FamilyRowBadge(FamilyIcons.Star) }, trailing = { FamilyRowChevron() }, onClick = onPremium, testTag = "config-premium")
@@ -443,20 +508,22 @@ private fun TextSizeButton(label: String, description: String, enabled: Boolean,
 /** Folha "Horário do lembrete": chips em 3 colunas + "Pronto". Ids `horario-<HHMM>`, `horario-pronto`. */
 @Composable
 fun FamilyTimeSheet(selected: Int, times: List<Int>, onSelect: (Int) -> Unit, onDone: () -> Unit) {
-    FamilySheet(onDismiss = onDone, testTag = "horario-folha") {
+    FamilySheet(
+        onDismiss = onDone,
+        testTag = "horario-folha",
+        footer = { FamilyButton(familiaString(Res.string.familia_done), onDone, testTag = "horario-pronto") },
+    ) {
         Text(familiaString(Res.string.familia_reminder_time_title), style = FamilyTheme.type.h2, color = FamilyTheme.colors.fg)
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             times.chunked(3).forEach { row ->
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     row.forEach { t ->
-                        val label = formatReminderTime(t)
-                        FamilyChip(label, selected = t == selected, onClick = { onSelect(t) }, modifier = Modifier.weight(1f), testTag = "horario-${label.replace(":", "")}")
+                        FamilyChip(familyReminderTimeLabel(t), selected = t == selected, onClick = { onSelect(t) }, modifier = Modifier.weight(1f), testTag = "horario-${formatReminderTime(t).replace(":", "")}")
                     }
                     repeat(3 - row.size) { androidx.compose.foundation.layout.Box(Modifier.weight(1f)) }
                 }
             }
         }
-        FamilyButton(familiaString(Res.string.familia_done), onDone, testTag = "horario-pronto")
     }
 }
 
@@ -475,8 +542,9 @@ fun FamilyOtherAppsScreen(onBack: () -> Unit, modifier: Modifier = Modifier, cur
  * **Outros apps** de um [catalog] qualquer (2.358.0): os apps do catálogo publicados no Nexus
  * (casados pelo nome, sem acento e sem caixa), sem o [current], com o ícone de cada identidade.
  * Default de catálogo para o app em vigor: [familyOtherAppsCatalogFor] — os 12 cristãos para app da
- * família, **vazio** para app de fora (aí a tela mostra lista vazia; esconda a linha do menu com
- * `onOtherApps = null` ou use [loadFamilyOtherApps] para decidir). Ids `outros-<slug>`.
+ * família, **vazio** para app de fora (esconda a linha do menu com `onOtherApps = null` ou use
+ * [loadFamilyOtherApps] para decidir). Falha de rede mostra o erro com "Tentar de novo" (id
+ * `outros-erro`); nenhum publicado, o vazio (id `outros-vazio`). Ids `outros-<slug>`.
  */
 @Composable
 fun FamilyOtherAppsScreen(
@@ -486,11 +554,28 @@ fun FamilyOtherAppsScreen(
     current: FamilyAppIdentity = FamilyTheme.identity,
 ) {
     var apps by remember { mutableStateOf<List<Pair<FamilyAppIdentity, DeveloperApp>>?>(null) }
-    LaunchedEffect(current, catalog) { apps = loadFamilyOtherApps(current, catalog) }
+    var failed by remember { mutableStateOf(false) }
+    var attempt by remember { mutableIntStateOf(0) }
+    LaunchedEffect(current, catalog, attempt) {
+        failed = false
+        apps = null
+        val loaded = loadFamilyOtherAppsOrNull(current, catalog)
+        apps = loaded
+        failed = loaded == null
+    }
     FamilyScaffold(modifier.testTag("outros-tela"), topBar = { FamilySubTopBar(familiaString(Res.string.familia_other_apps), onBack) }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp)) {
             val list = apps
-            if (list == null) {
+            if (failed) {
+                FamilyErrorState(onRetry = { attempt++ }, testTag = "outros-erro")
+            } else if (list != null && list.isEmpty()) {
+                FamilyEmptyState(
+                    icon = FamilyIcons.Grid,
+                    title = familiaString(Res.string.familia_other_apps_empty_title),
+                    message = familiaString(Res.string.familia_other_apps_empty_text),
+                    testTag = "outros-vazio",
+                )
+            } else if (list == null) {
                 Column(verticalArrangement = Arrangement.spacedBy(14.dp)) { repeat(4) { FamilySkeleton(76.dp) } }
             } else {
                 val see = familiaString(Res.string.familia_see)
@@ -520,14 +605,21 @@ suspend fun loadFamilyOtherApps(current: FamilyApp): List<Pair<FamilyApp, Develo
 
 /**
  * Os apps de [catalog] publicados (com link de loja), sem [current], na ordem do Nexus (2.358.0).
- * Catálogo vazio não consulta a rede e devolve vazio. Lista vazia = esconda "Outros apps" do menu.
+ * Catálogo vazio não consulta a rede e devolve vazio. Lista vazia = esconda "Outros apps" do menu — e
+ * falha de rede também volta vazia aqui; para separar as duas, [loadFamilyOtherAppsOrNull].
  */
 suspend fun loadFamilyOtherApps(
     current: FamilyAppIdentity,
     catalog: List<FamilyAppIdentity> = familyOtherAppsCatalogFor(current),
-): List<Pair<FamilyAppIdentity, DeveloperApp>> {
+): List<Pair<FamilyAppIdentity, DeveloperApp>> = loadFamilyOtherAppsOrNull(current, catalog).orEmpty()
+
+/** Como [loadFamilyOtherApps], com `null` quando a leitura falhou (sem internet, servidor fora). */
+suspend fun loadFamilyOtherAppsOrNull(
+    current: FamilyAppIdentity,
+    catalog: List<FamilyAppIdentity> = familyOtherAppsCatalogFor(current),
+): List<Pair<FamilyAppIdentity, DeveloperApp>>? {
     if (catalog.none { it != current }) return emptyList()
-    return selectFamilyOtherApps(DeveloperInfoService.fetchApps().getOrDefault(emptyList()), current, catalog)
+    return DeveloperInfoService.fetchAppsOrNull()?.let { selectFamilyOtherApps(it, current, catalog) }
 }
 
 /**
@@ -587,9 +679,15 @@ fun FamilyAboutScreen(
 fun familyAboutLinks(translation: AboutExtraLink?, extra: List<AboutExtraLink>): List<AboutExtraLink> =
     (listOfNotNull(translation) + extra).distinctBy { it.testTag }
 
+/** Em que ponto está a leitura do crédito da tradução ([FamilyTranslationScreen]). */
+enum class FamilyTranslationState { LOADING, READY, ERROR }
+
 /**
  * "Sobre a tradução": nome, licença, crédito e link, lidos da tabela `meta` do banco embarcado (o
  * app passa os valores — este módulo não depende do `kmplib-bible`). Ids `traducao-*`.
+ *
+ * @param state enquanto o app lê o banco, `LOADING` (esqueleto; o topo com o voltar já está lá); se a
+ *   leitura falhou, `ERROR` com "Tentar de novo" ([onRetry]). Nos dois, os textos são ignorados.
  */
 @Composable
 fun FamilyTranslationScreen(
@@ -599,11 +697,15 @@ fun FamilyTranslationScreen(
     credit: String,
     url: String?,
     modifier: Modifier = Modifier,
+    state: FamilyTranslationState = FamilyTranslationState.READY,
+    onRetry: () -> Unit = {},
 ) {
     val c = FamilyTheme.colors
     FamilyScaffold(modifier.testTag("traducao-tela"), topBar = { FamilySubTopBar(familiaString(Res.string.familia_about_translation), onBack) }) { inner ->
         Column(Modifier.fillMaxSize().padding(inner).verticalScroll(rememberScrollState()).padding(start = 18.dp, end = 18.dp, top = 8.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            FamilyCard(large = true, gap = 14.dp) {
+            if (state == FamilyTranslationState.LOADING) FamilySkeleton(220.dp)
+            if (state == FamilyTranslationState.ERROR) FamilyErrorState(onRetry, testTag = "traducao-erro")
+            if (state == FamilyTranslationState.READY) FamilyCard(large = true, gap = 14.dp) {
                 Text(name, style = FamilyTheme.type.h1, color = c.fg)
                 FamilyPill(license)
                 Text(credit, style = FamilyTheme.type.body, color = c.fg)

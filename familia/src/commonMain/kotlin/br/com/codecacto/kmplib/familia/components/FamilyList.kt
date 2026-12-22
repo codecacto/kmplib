@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -50,9 +52,10 @@ class FamilyListScope internal constructor() {
         testTag: String? = null,
         role: Role = Role.Button,
         key: Any? = testTag,
+        selected: Boolean? = null,
     ) {
         entries += FamilyListEntry(key) { last ->
-            FamilyRow(title, subtitle, leading = leading, trailing = trailing, onClick = onClick, enabled = enabled, divider = !last, testTag = testTag, role = role)
+            FamilyRow(title, subtitle, leading = leading, trailing = trailing, onClick = onClick, enabled = enabled, divider = !last, testTag = testTag, role = role, selected = selected)
         }
     }
 
@@ -79,6 +82,9 @@ fun FamilyList(modifier: Modifier = Modifier, content: FamilyListScope.() -> Uni
 /**
  * Linha (`.row`): altura mín. 62, gap 12, título `.row-t` + subtítulo `.row-s`, separador `ln` embaixo
  * ([divider]). Clicável inteira quando há [onClick] (regra da fábrica: linha clicável inteira).
+ *
+ * @param selected estado que o leitor de tela anuncia junto da linha: "selecionado" em opção
+ *   (`Role.RadioButton`), "ligado/desligado" em `Role.Switch`/`Role.Checkbox`. `null` = linha sem estado.
  */
 @Composable
 fun FamilyRow(
@@ -92,11 +98,19 @@ fun FamilyRow(
     divider: Boolean = true,
     testTag: String? = null,
     role: Role = Role.Button,
+    selected: Boolean? = null,
 ) {
     val c = FamilyTheme.colors
     Column(modifier.fillMaxWidth()) {
         var m = Modifier.fillMaxWidth().heightIn(min = 62.dp)
-        if (onClick != null) m = m.clickable(enabled = enabled, role = role, onClick = onClick)
+        if (onClick != null) {
+            m = when {
+                selected == null -> m.clickable(enabled = enabled, role = role, onClick = onClick)
+                role == Role.Switch || role == Role.Checkbox ->
+                    m.toggleable(value = selected, enabled = enabled, role = role, onValueChange = { onClick() })
+                else -> m.selectable(selected = selected, enabled = enabled, role = role, onClick = onClick)
+            }
+        }
         if (testTag != null) m = m.testTag(testTag)
         Row(
             m.alpha(if (enabled) 1f else 0.45f).padding(horizontal = 2.dp, vertical = 10.dp),
