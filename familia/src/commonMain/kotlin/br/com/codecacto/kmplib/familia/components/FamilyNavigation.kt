@@ -5,10 +5,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -103,7 +105,7 @@ fun PremiumSeal(isPremium: Boolean, onClick: () -> Unit, modifier: Modifier = Mo
 }
 
 /**
- * Topo de aba (`.hd`): altura 68, padding 12 8 0 20 — ícone do app 34 · título Fraunces (reticências) ·
+ * Topo de aba (`.hd`): altura mín. 68 (cresce com a letra), padding 12 8 0 20 — ícone do app 34 · título Fraunces (reticências) ·
  * selo Premium · ☰ (abre "Mais"). Pinta o fundo `bg` por trás da barra de status antes do inset.
  * [showPremiumSeal] = `false` em app sem Premium. Ids `topo-titulo`, `topo-selo-premium`, `topo-menu`.
  */
@@ -124,7 +126,7 @@ fun FamilyTopBar(
             .fillMaxWidth()
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.statusBars)
-            .height(68.dp)
+            .heightIn(min = 68.dp)
             .padding(start = 20.dp, end = 8.dp, top = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -161,7 +163,7 @@ fun FamilySubTopBar(
             .fillMaxWidth()
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.statusBars)
-            .height(68.dp)
+            .heightIn(min = 68.dp)
             .padding(start = 8.dp, end = 8.dp, top = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -185,7 +187,7 @@ fun FamilySubTopBar(
 data class FamilyTab(val id: String, val label: String, val icon: ImageVector)
 
 /**
- * Abas (`.tabs`): altura 78, fundo `sf`, borda-topo `ln`, padding 6 4 14; pílula do ícone 58×32 raio 16
+ * Abas (`.tabs`): altura mín. 78 (cresce com a letra), fundo `sf`, borda-topo `ln`, padding 6 4 14; pílula do ícone 58×32 raio 16
  * (ativa `acs`/`acd`, rótulo `fg`; inativa `mu`). Pinta o fundo por trás da barra de gestos. Ids
  * `aba-<id>`.
  */
@@ -195,14 +197,14 @@ fun FamilyBottomBar(tabs: List<FamilyTab>, selectedId: String, onSelect: (String
     Column(modifier.fillMaxWidth().background(c.sf)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(c.ln))
         Row(
-            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).height(77.dp).padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 14.dp),
+            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.navigationBars).heightIn(min = 77.dp).height(IntrinsicSize.Min).padding(start = 4.dp, end = 4.dp, top = 6.dp, bottom = 14.dp),
         ) {
             tabs.forEach { tab ->
                 val on = tab.id == selectedId
                 Column(
                     Modifier
                         .weight(1f)
-                        .fillMaxSize()
+                        .fillMaxHeight()
                         .selectable(selected = on, role = Role.Tab) { onSelect(tab.id) }
                         .testTag("aba-${tab.id}"),
                     horizontalAlignment = Alignment.CenterHorizontally,
