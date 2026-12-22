@@ -9,7 +9,10 @@
 
 > O `VERSION_NAME` sobe na publicação.
 >
-> PROVA_AQUI
+> **Provado** (no servidor, 22/12, sobre `df4d03d5`, antes de juntar o bloqueio do app): a suíte inteira, 6.506 testes, 0
+> falhas e 15 pulados; todos os módulos e o umbrella compilam em Android e `iosArm64`. Os testes novos da compra e do backup
+> reprovam no código anterior (25). **Não provado:** compra de verdade nas lojas (sandbox), a conferência de conta dentro
+> do repositório da RevenueCat, link do framework e aparelho (`docs/mutirao-kit-pendente.md`).
 
 Aditivo na API. Muda o comportamento do paywall da lib: há uma leitura da loja a mais por compra.
 
