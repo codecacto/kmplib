@@ -469,6 +469,42 @@ class StoreIdentityBinderTest {
     }
 
     @Test
+    fun `a conta esperada segue a sessao mesmo com a troca presa na loja`() = runTest {
+        val store = RecordingStore()
+        val binder = StoreIdentityBinder(store)
+        val gate = CompletableDeferred<Unit>()
+        store.identifyGate = gate
+        val subjects = MutableSharedFlow<String?>(replay = 3)
+        val job = launch { binder.bind(subjects) }
+        subjects.emit("u1")
+        subjects.emit("u2")
+        testScheduler.runCurrent()
+        assertEquals("u1", binder.subject.value, "a troca para u1 ainda está na loja")
+        assertEquals(ExpectedStoreAccount.Account("u2"), binder.expected.value)
+
+        store.identifyGate = null
+        gate.complete(Unit)
+        testScheduler.advanceUntilIdle()
+        assertEquals(listOf("identify:u1", "identify:u2"), store.calls)
+        job.cancel()
+    }
+
+    @Test
+    fun `abrir sem sessao nao espera conta, sair espera a anonima`() = runTest {
+        val binder = StoreIdentityBinder(RecordingStore())
+        binder.sync(null)
+        assertEquals(ExpectedStoreAccount.Undeclared, binder.expected.value)
+        binder.sync("u1")
+        assertTrue(binder.expected.value.accepts("u1"))
+        assertFalse(binder.expected.value.accepts("u2"))
+        assertTrue(binder.expected.value.accepts(null), "repositório que não sabe a conta vale como antes")
+        binder.sync(null)
+        assertEquals(ExpectedStoreAccount.Anonymous, binder.expected.value)
+        assertFalse(binder.expected.value.accepts("u1"))
+        assertTrue(binder.expected.value.accepts(PurchaseIdentity.ANONYMOUS_ID_PREFIX + "x"))
+    }
+
+    @Test
     fun `tela fechada no meio do identify tambem reconcilia`() = runTest {
         val store = RecordingStore()
         val binder = StoreIdentityBinder(store)

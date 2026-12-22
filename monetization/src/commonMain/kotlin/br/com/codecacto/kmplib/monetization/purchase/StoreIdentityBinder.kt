@@ -4,9 +4,13 @@ import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertKind
 import br.com.codecacto.kmplib.monetization.alert.PaymentAlertReporter
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -14,6 +18,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -91,6 +96,27 @@ sealed interface StoreSubject {
 }
 
 /**
+ * De que conta na loja a assinatura pode ser publicada agora (2.403.0).
+ *
+ * Sair da conta espera a anônima. Abrir o app **sem** sessão não espera ninguém ainda ([Undeclared]): a sessão
+ * costuma nascer nula e ser restaurada um instante depois, e a loja também não é chamada nesse caso.
+ */
+internal sealed interface ExpectedStoreAccount {
+    data object Undeclared : ExpectedStoreAccount
+    data object Anonymous : ExpectedStoreAccount
+    data class Account(val id: String) : ExpectedStoreAccount {
+        override fun toString(): String = "ExpectedStoreAccount.Account(…)"
+    }
+
+    /** Conta desconhecida (`null`) passa: é o repositório que não sabe dizer. */
+    fun accepts(appUserId: String?): Boolean = appUserId == null || when (this) {
+        Undeclared -> true
+        Anonymous -> PurchaseIdentity.isAnonymous(appUserId)
+        is Account -> appUserId == id
+    }
+}
+
+/**
  * O que o [StoreIdentityBinder] precisa da loja — três chamadas, para o binder ser testável sem SDK.
  * Em produção é o `PurchaseManager` (via `MonetizationManager`).
  */
@@ -146,6 +172,14 @@ class StoreIdentityBinder internal constructor(
     /** Sujeito (conta ou organização) que a loja deve refletir agora; `null` = ninguém logado. */
     val subject: StateFlow<String?> = _subject.asStateFlow()
 
+    private val _expected = MutableStateFlow<ExpectedStoreAccount>(ExpectedStoreAccount.Undeclared)
+
+    /**
+     * A conta da sessão **de agora**. Muda antes de a loja ser chamada, e antes de [subject], que espera a
+     * vez na trava: com uma troca presa na loja, o premium anterior já não vale.
+     */
+    internal val expected: StateFlow<ExpectedStoreAccount> = _expected.asStateFlow()
+
     private val _managed = MutableStateFlow(false)
 
     /**
@@ -175,10 +209,31 @@ class StoreIdentityBinder internal constructor(
      * Como [bind], mas pelo estado completo ([StoreSubject]) — a forma do app em que uma sessão pode
      * existir **sem** quem assine (emita [StoreSubject.Anonymous] para ela). Gerenciado desde já.
      */
+    @OptIn(ExperimentalCoroutinesApi::class)
     suspend fun bindSubjects(subjects: Flow<StoreSubject>, alerts: PaymentAlertReporter? = null) {
         if (alerts != null) this.alerts = alerts
         declareManaged()
-        subjects.distinctUntilChanged().collect { sync(it) }
+        coroutineScope {
+            // A sessão é ouvida mesmo com uma troca presa na loja; as trocas seguem uma por vez, em ordem.
+            val queue = Channel<StoreSubject>(Channel.UNLIMITED)
+            launch(start = CoroutineStart.UNDISPATCHED) {
+                subjects.distinctUntilChanged().collect {
+                    declareExpected(it)
+                    queue.send(it)
+                }
+                queue.close()
+            }
+            for (subject in queue) applySubject(subject)
+        }
+    }
+
+    private fun declareExpected(subject: StoreSubject) = _expected.update { current ->
+        when (val next = normalize(subject)) {
+            is StoreSubject.Account -> ExpectedStoreAccount.Account(next.id)
+            StoreSubject.Anonymous -> ExpectedStoreAccount.Anonymous
+            StoreSubject.SignedOut ->
+                if (current == ExpectedStoreAccount.Undeclared) current else ExpectedStoreAccount.Anonymous
+        }
     }
 
     /**
@@ -201,6 +256,11 @@ class StoreIdentityBinder internal constructor(
      * não estiver anônima** (reemitir é seguro: com a loja já anônima não há chamada).
      */
     suspend fun sync(subject: StoreSubject) {
+        declareExpected(subject)
+        applySubject(subject)
+    }
+
+    private suspend fun applySubject(subject: StoreSubject) {
         lock.withLock {
             _managed.value = true
             val previous = _subject.value
@@ -281,6 +341,7 @@ class StoreIdentityBinder internal constructor(
     /** Volta ao estado de fábrica (testes / `MonetizationManager.reset()`). */
     internal fun reset() {
         _subject.value = null
+        _expected.value = ExpectedStoreAccount.Undeclared
         _managed.value = false
         anonymousByRule = false
         alerts = null

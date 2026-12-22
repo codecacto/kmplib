@@ -22,3 +22,14 @@ enum class SubscriptionReadState {
     /** A primeira leitura falhou e nenhuma deu certo depois. */
     FAILED,
 }
+
+/**
+ * Uma resposta da loja e de quem ela é (2.403.0). Ver [PurchaseRepository.subscriptionReading].
+ *
+ * @property appUserId a conta na loja a que [info] pertence; `null` = o repositório não sabe dizer.
+ */
+class SubscriptionReading(
+    val info: SubscriptionInfo,
+    val readState: SubscriptionReadState,
+    val appUserId: String? = null,
+)

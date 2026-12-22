@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.monetization.purchase
 
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOf
 
 /**
@@ -24,6 +25,16 @@ interface PurchaseRepository {
      */
     val subscriptionReadState: Flow<SubscriptionReadState>
         get() = flowOf(SubscriptionReadState.READ)
+
+    /**
+     * [subscriptionState], [subscriptionReadState] e **de que conta** é a resposta, numa emissão só (2.403.0).
+     * O `MonetizationManager` só publica a que for da conta esperada pela sessão.
+     *
+     * Default: conta desconhecida (`null`), que vale para qualquer sessão, como antes. Quem sobrescreve deve
+     * tirar os três do mesmo estado: combinados de fluxos separados, sai um premium novo com a conta velha.
+     */
+    val subscriptionReading: Flow<SubscriptionReading>
+        get() = combine(subscriptionState, subscriptionReadState) { info, read -> SubscriptionReading(info, read) }
 
     /** Verifica se o usuario tem assinatura premium ativa. */
     suspend fun isPremium(): Boolean

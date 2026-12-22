@@ -47,15 +47,19 @@ internal class RevenueCatPurchaseRepository(
     private val holder = SubscriptionStateHolder(onActive = { onActiveRead(it) })
     override val subscriptionState: Flow<SubscriptionInfo> = holder.subscriptionState
     override val subscriptionReadState: Flow<SubscriptionReadState> = holder.readState
+    override val subscriptionReading: Flow<SubscriptionReading> = holder.reading
 
     /** Assinatura ativa, lida em qualquer ponto do app, encerra a compra em dúvida (2.403.0). */
     private fun onActiveRead(info: SubscriptionInfo) {
         if (!detached) PurchaseGuard.shared.onSubscriptionRead(info)
     }
 
-    /** Estado vindo de um `CustomerInfo` do sujeito corrente (compra, restauração, listener). */
-    private fun publish(info: SubscriptionInfo) {
-        if (!detached) holder.publish(info)
+    /**
+     * Estado vindo de um `CustomerInfo` (compra, restauração, listener). [account] é a conta que comprou ou, no
+     * listener, a corrente. Se ela não é a última confirmada, a resposta não vale: lê-se a corrente (2.403.0).
+     */
+    private fun publish(info: SubscriptionInfo, account: String?) {
+        if (!detached && !holder.publish(info, account)) rereadCurrentAccount()
     }
 
     /** `true` depois de [detach]: este repositório saiu de uso e não publica mais nada. */
@@ -79,6 +83,12 @@ internal class RevenueCatPurchaseRepository(
             }
         }
     }
+
+    /**
+     * Escopo próprio: o aviso do SDK chega fora de qualquer tela, e a folha não pode cair com uma. Declarado
+     * **antes** do `init`: o SDK pode avisar assim que o delegate entra.
+     */
+    private val sdkScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     init {
         installCustomerInfoListener()
@@ -106,7 +116,7 @@ internal class RevenueCatPurchaseRepository(
             previousDelegate = previous
             val delegate = object : PurchasesDelegate {
                 override fun onCustomerInfoUpdated(customerInfo: CustomerInfo) {
-                    publish(customerInfo.toSubscriptionInfo())
+                    publish(customerInfo.toSubscriptionInfo(), currentAppUserId())
                     previous?.onCustomerInfoUpdated(customerInfo)
                 }
 
@@ -124,11 +134,12 @@ internal class RevenueCatPurchaseRepository(
                         previous.onPurchasePromoProduct(product, guardedStart)
                         return
                     }
+                    val buyer = currentAppUserId()
                     guardedStart(
                         { error, userCancelled ->
                             if (!userCancelled) AppLogger.w(TAG, "Compra promovida falhou [${error.code.toPurchaseErrorCode()}]")
                         },
-                        { _, customerInfo -> publish(customerInfo.toSubscriptionInfo()) },
+                        { _, customerInfo -> publish(customerInfo.toSubscriptionInfo(), buyer) },
                     )
                 }
             }
@@ -137,16 +148,13 @@ internal class RevenueCatPurchaseRepository(
         }.onFailure { AppLogger.e(TAG, "Listener de CustomerInfo nao registrado (${it::class.simpleName})") }
     }
 
-    /** Escopo próprio: o aviso do SDK chega fora de qualquer tela, e a folha não pode cair com uma. */
-    private val promoScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
-
     private fun startPromoPurchase(
         product: StoreProduct,
         startPurchase: (PromoError, PromoSuccess) -> Unit,
         onError: PromoError,
         onSuccess: PromoSuccess,
     ) {
-        promoScope.launch {
+        sdkScope.launch {
             try {
                 guardPromoPurchase(
                     guard = PurchaseGuard.shared,
@@ -304,6 +312,7 @@ internal class RevenueCatPurchaseRepository(
         // nao ha opcao sem a oferta no mesmo produto — compra o pacote (docs/43 §6).
         val planoBase = if (withoutFreeTrial) pkg.storeProduct.subscriptionOptions?.basePlan else null
 
+        val buyer = currentAppUserId()
         val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
             val onError: (PurchasesError, Boolean) -> Unit = { error, userCancelled ->
                 continuation.resume(error.toPurchaseResult(userCancelled))
@@ -311,7 +320,7 @@ internal class RevenueCatPurchaseRepository(
             val onSuccess: (com.revenuecat.purchases.kmp.models.StoreTransaction, com.revenuecat.purchases.kmp.models.CustomerInfo) -> Unit =
                 { _, customerInfo ->
                     val subscriptionInfo = customerInfo.toSubscriptionInfo()
-                    publish(subscriptionInfo)
+                    publish(subscriptionInfo, buyer)
                     continuation.resume(PurchaseResult.Success(subscriptionInfo))
                 }
             if (planoBase != null) {
@@ -348,6 +357,7 @@ internal class RevenueCatPurchaseRepository(
                 code = PurchaseErrorCode.CONFIGURATION_ERROR,
             )
         }
+        val buyer = currentAppUserId()
         val result: PurchaseResult = suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.purchase(
                 packageToPurchase = pkg,
@@ -356,7 +366,7 @@ internal class RevenueCatPurchaseRepository(
                 },
                 onSuccess = { _, customerInfo ->
                     val subscriptionInfo = customerInfo.toSubscriptionInfo()
-                    publish(subscriptionInfo)
+                    publish(subscriptionInfo, buyer)
                     continuation.resume(PurchaseResult.Success(subscriptionInfo))
                 },
                 isPersonalizedPrice = null,
@@ -407,6 +417,7 @@ internal class RevenueCatPurchaseRepository(
                 code = PurchaseErrorCode.PRODUCT_NOT_FOUND
             )
 
+        val buyer = currentAppUserId()
         return suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.purchase(
                 storeProduct = product,
@@ -415,7 +426,7 @@ internal class RevenueCatPurchaseRepository(
                 },
                 onSuccess = { _, customerInfo ->
                     val subscriptionInfo = customerInfo.toSubscriptionInfo()
-                    publish(subscriptionInfo)
+                    publish(subscriptionInfo, buyer)
                     continuation.resume(PurchaseResult.Success(subscriptionInfo))
                 }
             )
@@ -477,6 +488,7 @@ internal class RevenueCatPurchaseRepository(
     }
 
     override suspend fun restorePurchases(): RestoreResult = restoreBehindParentalGate {
+        val buyer = currentAppUserId()
         suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.restorePurchases(
                 onError = { error ->
@@ -488,7 +500,7 @@ internal class RevenueCatPurchaseRepository(
                 },
                 onSuccess = { customerInfo ->
                     val subscriptionInfo = customerInfo.toSubscriptionInfo()
-                    publish(subscriptionInfo)
+                    publish(subscriptionInfo, buyer)
 
                     if (subscriptionInfo.isActive) {
                         continuation.resume(RestoreResult.Success(subscriptionInfo))
@@ -721,6 +733,7 @@ internal class RevenueCatPurchaseRepository(
         if (!ParentalGate.awaitPassOrRecent()) {
             return ItemRestoreResult.Failed(PurchaseErrorCode.USER_CANCELLED, "portao de pais nao passou")
         }
+        val buyer = currentAppUserId()
         return suspendCancellableCoroutine { continuation ->
             Purchases.sharedInstance.restorePurchases(
                 onError = { error ->
@@ -733,7 +746,7 @@ internal class RevenueCatPurchaseRepository(
                     // chamada, então este método também publica a assinatura em vez de obrigar o app
                     // a chamar `restorePurchases()` logo depois e pedir a senha duas vezes.
                     val subscription = customerInfo.toSubscriptionInfo()
-                    publish(subscription)
+                    publish(subscription, buyer)
                     val claim = customerInfo.toStorePurchaseClaim()
                     continuation.resume(
                         if (claim.isEmpty && !subscription.isActive) {
@@ -846,7 +859,7 @@ internal class RevenueCatPurchaseRepository(
                     )
                 },
                 onSuccess = { customerInfo, created ->
-                    onIdentityChanged(customerInfo)
+                    onIdentityChanged(customerInfo, isExpected = { it == id })
                     AppLogger.d(TAG, "App user identificado no RevenueCat (novo=$created)")
                     continuation.resume(Result.success(Unit))
                 }
@@ -872,7 +885,7 @@ internal class RevenueCatPurchaseRepository(
                     )
                 },
                 onSuccess = { customerInfo ->
-                    onIdentityChanged(customerInfo)
+                    onIdentityChanged(customerInfo, isExpected = PurchaseIdentity::isAnonymous)
                     continuation.resume(Result.success(Unit))
                 }
             )
@@ -890,14 +903,36 @@ internal class RevenueCatPurchaseRepository(
      *    atribui a compra; comprar um objeto buscado para o sujeito anterior atribui a receita errado;
      * 2. **republica o entitlement** do novo sujeito, para a UI não continuar mostrando o premium de
      *    quem saiu (nem esconder o de quem entrou).
+     *
+     * @param isExpected a conta corrente do SDK é a que esta resposta anunciou? Outra troca pode ter
+     *   terminado antes (2.403.0): aí a resposta não é publicada, e a conta corrente é lida.
      */
     private fun onIdentityChanged(
-        customerInfo: com.revenuecat.purchases.kmp.models.CustomerInfo
+        customerInfo: com.revenuecat.purchases.kmp.models.CustomerInfo,
+        isExpected: (String?) -> Boolean,
     ) {
         cachedPackages = emptyMap()
         cachedProducts = emptyList()
         cachedItems = emptyMap()
-        holder.identityChanged(customerInfo.toSubscriptionInfo())
+        val account = currentAppUserId()
+        if (isExpected(account)) {
+            holder.identityChanged(customerInfo.toSubscriptionInfo(), account)
+        } else {
+            rereadCurrentAccount()
+        }
+    }
+
+    private fun rereadCurrentAccount() {
+        if (detached) return
+        sdkScope.launch {
+            try {
+                readAndPublish(CacheFetchPolicy.CACHED_OR_FETCHED)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLogger.w(TAG, "Releitura da conta corrente falhou (${e::class.simpleName})")
+            }
+        }
     }
 
     private fun identityFailure(reason: PurchaseIdentityError, message: String): Result<Unit> =
@@ -952,9 +987,9 @@ internal class RevenueCatPurchaseRepository(
      * @return o que a loja respondeu; `null` = não respondeu, ou a resposta era de outro sujeito.
      */
     private suspend fun readAndPublish(policy: CacheFetchPolicy): SubscriptionInfo? {
-        val token = holder.beginRead()
+        val token = holder.beginRead(currentAppUserId())
         val info = fetchSubscriptionInfo(policy)
-        val applied = holder.completeRead(token, info)
+        val applied = holder.completeRead(token, info, currentAppUserId())
         when {
             info == null -> AppLogger.w(TAG, "Subscription state NAO sincronizado: mantendo o ultimo estado lido")
             !applied -> AppLogger.d(TAG, "Leitura descartada: a identidade mudou durante a leitura")

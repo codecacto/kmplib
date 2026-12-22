@@ -25,6 +25,7 @@ import br.com.codecacto.kmplib.monetization.purchase.hasStoreApiKey
 import br.com.codecacto.kmplib.monetization.purchase.PurchaseRepository
 import br.com.codecacto.kmplib.monetization.purchase.StoreIdentityBinder
 import br.com.codecacto.kmplib.monetization.purchase.StoreSubject
+import br.com.codecacto.kmplib.monetization.purchase.ExpectedStoreAccount
 import br.com.codecacto.kmplib.monetization.purchase.StoreIdentityGateway
 import br.com.codecacto.kmplib.monetization.purchase.StoreIdentityStatus
 import br.com.codecacto.kmplib.monetization.purchase.StoreItemsOutcome
@@ -97,6 +98,8 @@ object MonetizationManager {
     // ([isPremium], [premiumStatus], [shouldShowAds]) são sempre recalculadas por [publish].
     private val _storeStatus = MutableStateFlow<PremiumStatus>(PremiumStatus.Unknown)
     private val _storeActive = MutableStateFlow(false)
+    /** A loja ainda responde por outra conta (2.403.0): sem anúncio até resolver. */
+    private val _awaitingAccount = MutableStateFlow(false)
     private val _central = MutableStateFlow(CentralAccessSnapshot())
     /** Publicado no FIM do [publish]: quem lê o estado da central já vê o premium coerente com ele. */
     private val _centralState = MutableStateFlow(CentralAccessState.DISABLED)
@@ -146,8 +149,10 @@ object MonetizationManager {
 
     /**
      * **Premium com resolução explícita** (2.249.0): [PremiumStatus.Unknown] até a loja responder,
-     * depois [PremiumStatus.Premium] ou [PremiumStatus.Free] — e nunca volta a `Unknown` (exceto na troca
-     * de repositório da loja, que é uma geração nova — ver `applyStoreSnapshot`).
+     * depois [PremiumStatus.Premium] ou [PremiumStatus.Free]. Só volta a `Unknown` quando a resposta deixa
+     * de ser de quem está usando: na troca de repositório da loja e, com `bindIdentity`/`bindStoreSubject`, na
+     * **troca ou saída de conta** (2.403.0), até a loja responder pela nova, com o mesmo teto da abertura.
+     * Nessa espera [isPremium] é `false` e [shouldShowAds] também: quem paga não vê anúncio piscar.
      *
      * É o que um **gate premium** deve ler: [isPremium] nasce `false` e não distingue "não é
      * assinante" de "a loja ainda não respondeu", então o gate decidido na abertura do app trata o
@@ -341,8 +346,15 @@ object MonetizationManager {
                     if (repo == null) {
                         flowOf(StoreSnapshot(null, SubscriptionInfo(isActive = false), SubscriptionReadState.FAILED))
                     } else {
-                        combine(repo.subscriptionState, repo.subscriptionReadState) { info, read ->
-                            StoreSnapshot(repo, info, read)
+                        combine(repo.subscriptionReading, storeIdentity.expected) { reading, expected ->
+                            if (expected.accepts(reading.appUserId)) {
+                                StoreSnapshot(repo, reading.info, reading.readState)
+                            } else {
+                                // De outra conta: para esta sessão, nada foi lido ainda.
+                                StoreSnapshot(
+                                    repo, SubscriptionInfo(isActive = false), SubscriptionReadState.PENDING, expected,
+                                )
+                            }
                         }
                     }
                 }
@@ -573,8 +585,9 @@ object MonetizationManager {
      * ```
      *
      * ⚠️ **Exibição do premium:** com sessões que não compram, [isPremium], [premiumStatus] e
-     * [shouldShowAds] são GLOBAIS da loja — se o reset para anônima falhar, ainda refletem o assinante
-     * anterior do aparelho. Para decidir o que a sessão vê, leia [premiumForSubject]/[isPremiumForSubject]
+     * [shouldShowAds] são GLOBAIS da loja. Desde a 2.403.0 a resposta de outra conta não é publicada neles,
+     * mas um repositório que não informa a conta (dublê) ainda reflete o assinante anterior. Para decidir o
+     * que a sessão vê, leia [premiumForSubject]/[isPremiumForSubject]
      * (premium só quando a loja está identificada com AQUELE sujeito), e chame [reconcileIdentity] ao
      * voltar ao primeiro plano.
      */
@@ -662,7 +675,12 @@ object MonetizationManager {
         val repo: PurchaseRepository?,
         val info: SubscriptionInfo,
         val read: SubscriptionReadState,
+        /** A conta por que se espera, quando a resposta corrente é de outra; `null` = a resposta vale. */
+        val awaited: ExpectedStoreAccount? = null,
     )
+
+    /** A conta por que a coleta já está esperando. Só a coleta escreve. */
+    private var awaitedAccount: ExpectedStoreAccount? = null
 
     /** O repositório que o manager está ouvindo, para detectar a troca. Só a coleta escreve. */
     private var observedRepository: PurchaseRepository? = null
@@ -671,14 +689,40 @@ object MonetizationManager {
     /**
      * Aplica um estado de loja. Na **troca de repositório** começa uma geração nova: o
      * [premiumStatus] é REAVALIADO a partir de `Unknown` (resolve na hora se o novo já nasce lido,
-     * como os dublês; senão espera a 1ª leitura dele, com teto próprio) — é a única exceção ao
-     * "resolvido nunca volta a `Unknown`", e existe porque a resposta anterior era de OUTRA loja.
+     * como os dublês; senão espera a 1ª leitura dele, com teto próprio) — é uma das duas
+     * exceções ao "resolvido nunca volta a `Unknown`", e existe porque a resposta anterior era de OUTRA loja.
      * Sem loja (`repo == null`, `PurchaseTestHooks.limpar()`), resolve `Free(NOT_SOLD)`.
+     *
+     * A **troca de conta** ([StoreSnapshot.awaited]) faz o mesmo, uma vez por conta esperada: outro aviso da
+     * conta anterior não recomeça a espera nem desfaz o teto.
      */
     private fun applyStoreSnapshot(config: MonetizationConfig, snapshot: StoreSnapshot, timeout: Duration) {
+        val startsWaiting = snapshot.awaited != null && snapshot.awaited != awaitedAccount
+        awaitedAccount = snapshot.awaited
+        // Ligada antes e desligada depois do resto: um [publish] no meio não mostra anúncio.
+        if (snapshot.awaited != null) _awaitingAccount.value = true
+        if (startsWaiting && hasObservedRepository) _storeStatus.value = PremiumStatus.Unknown
+        applyStoreState(config, snapshot, timeout, startsWaiting)
+        if (snapshot.awaited == null && _awaitingAccount.value) {
+            _awaitingAccount.value = false
+            publish()
+        }
+    }
+
+    private fun applyStoreState(
+        config: MonetizationConfig,
+        snapshot: StoreSnapshot,
+        timeout: Duration,
+        startsWaiting: Boolean,
+    ) {
         _storeActive.value = snapshot.info.isActive
 
         val switched = !hasObservedRepository || snapshot.repo !== observedRepository
+        if (!switched && startsWaiting) {
+            publish()
+            startResolutionTimeout(timeout)
+            return
+        }
         if (!switched) {
             updatePremiumStatus { current -> resolvePremiumStatus(current, snapshot.info, snapshot.read) }
             return
@@ -719,6 +763,11 @@ object MonetizationManager {
             runCatching { repo.syncSubscriptionState() }
                 .onFailure { AppLogger.w(TAG, "Primeira leitura da assinatura falhou (${it::class.simpleName})") }
         }
+        startResolutionTimeout(timeout)
+    }
+
+    private fun startResolutionTimeout(timeout: Duration) {
+        resolutionTimeoutJob?.cancel()
         resolutionTimeoutJob = scope.launch {
             delay(timeout)
             updatePremiumStatus { current ->
@@ -730,7 +779,7 @@ object MonetizationManager {
         }
     }
 
-    /** Aplica a transição garantindo que um estado resolvido nunca volta a `Unknown`. */
+    /** Aplica a transição garantindo que ela não devolve um estado resolvido a `Unknown`. */
     internal fun updatePremiumStatus(transition: (PremiumStatus) -> PremiumStatus) {
         _storeStatus.update { current ->
             val candidate = transition(current)
@@ -749,16 +798,19 @@ object MonetizationManager {
             val store = _storeStatus.value
             val active = _storeActive.value
             val central = _central.value
+            val awaiting = _awaitingAccount.value
             val cfg = _config
             // Modo que não vende assinatura (AdsOnly, StoreItemsOnly) não tem "premium" a liberar.
             val effective = if (cfg != null && !cfg.sellsSubscription) CentralAccessState.DISABLED else central.state
             val premium = active || effective.isGranted
-            _premiumStatus.value = combinePremiumStatus(_premiumStatus.value, store, effective)
+            val status = combinePremiumStatus(_premiumStatus.value, store, effective)
+            _premiumStatus.value = status
             _isPremium.value = premium
-            _shouldShowAds.value = cfg?.shouldShowAds(premium) ?: false
+            val undecided = awaiting && !status.isResolved
+            _shouldShowAds.value = !undecided && cfg?.shouldShowAds(premium) == true
             _centralState.value = central.state
             if (store == _storeStatus.value && active == _storeActive.value &&
-                central == _central.value && cfg === _config
+                central == _central.value && awaiting == _awaitingAccount.value && cfg === _config
             ) return
         }
     }
@@ -837,6 +889,8 @@ object MonetizationManager {
         resolutionTimeoutJob = null
         observedRepository = null
         hasObservedRepository = false
+        awaitedAccount = null
+        _awaitingAccount.value = false
         _config = null
         _initialized.value = false
         centralTracker?.stop()

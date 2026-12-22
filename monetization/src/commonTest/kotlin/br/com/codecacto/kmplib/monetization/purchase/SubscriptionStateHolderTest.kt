@@ -111,6 +111,40 @@ class SubscriptionStateHolderTest {
         assertEquals(ativa, holder.info)
     }
 
+    // ------------------------------------------------------------------ conta da resposta (2.403.0)
+
+    @Test
+    fun `compra da conta anterior nao entra na conta corrente`() {
+        val seen = mutableListOf<SubscriptionInfo>()
+        val holder = SubscriptionStateHolder(onActive = { seen += it })
+        holder.identityChanged(inativa, "B")
+
+        assertFalse(holder.publish(ativa, "A"))
+
+        assertEquals(inativa, holder.info)
+        assertTrue(seen.isEmpty())
+        assertTrue(holder.publish(ativa, "B"))
+    }
+
+    @Test
+    fun `leitura e descartada quando a conta do SDK mudou antes do aviso da troca`() {
+        val holder = SubscriptionStateHolder()
+        assertFalse(holder.completeRead(holder.beginRead("A"), ativa, account = "B"))
+        assertFalse(holder.info.isActive)
+    }
+
+    @Test
+    fun `a leitura leva a conta junto do estado`() = runTest {
+        val holder = SubscriptionStateHolder()
+        assertEquals(null, holder.reading.first().appUserId)
+        holder.completeRead(holder.beginRead("A"), ativa, "A")
+        val reading = holder.reading.first()
+        assertEquals("A", reading.appUserId)
+        assertEquals(ativa, reading.info)
+        holder.identityChanged(inativa, "B")
+        assertEquals("B", holder.reading.first().appUserId)
+    }
+
     @Test
     fun `toda leitura ativa aplicada e avisada, e a descartada nao`() {
         val seen = mutableListOf<SubscriptionInfo>()

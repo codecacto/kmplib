@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.update
  *    geração, e uma leitura **iniciada antes** da troca ([beginRead]) é **descartada** ao chegar
  *    ([completeRead]). Sem isto, a leitura de boot que respondesse depois de um `logIn` publicaria o
  *    `CustomerInfo` do sujeito ANTERIOR — o premium de quem saiu na conta de quem entrou.
+ * 3. **A conta da resposta** (2.403.0): toda resposta entra com a conta na loja a que pertence, no mesmo
+ *    estado. A de uma conta que não é a última confirmada é recusada ([publish]).
  *
  * Tudo num único `MutableStateFlow` atualizado por `update {}`: conferir a geração e publicar é UMA
  * operação atômica, então uma troca de identidade em outra thread não entra no meio.
@@ -33,7 +35,12 @@ internal class SubscriptionStateHolder(
         val info: SubscriptionInfo = SubscriptionInfo(isActive = false),
         val readState: SubscriptionReadState = SubscriptionReadState.PENDING,
         val generation: Long = 0,
+        /** A conta na loja a que [info] pertence; `null` = ainda não se sabe. */
+        val account: String? = null,
     )
+
+    /** Início de uma leitura: a geração e a conta que a pediu. */
+    internal data class ReadToken(val generation: Long, val account: String?)
 
     private val snapshot = MutableStateFlow(Snapshot())
 
@@ -46,46 +53,67 @@ internal class SubscriptionStateHolder(
 
     val readState: Flow<SubscriptionReadState> = snapshot.map { it.readState }.distinctUntilChanged()
 
+    val reading: Flow<SubscriptionReading> =
+        snapshot.map { SubscriptionReading(it.info, it.readState, it.account) }
+
     /**
-     * Publica um estado que vale para o sujeito **corrente** — resposta de compra, restauração,
-     * listener de atualização do SDK. Não confere geração: essas respostas são do sujeito atual.
+     * Publica uma resposta de compra, de restauração ou do listener do SDK.
+     *
+     * @param account a conta na loja a que [info] pertence.
+     * @return `false` = recusada: a última conta confirmada é outra.
      */
-    fun publish(info: SubscriptionInfo) {
-        snapshot.update { it.copy(info = info, readState = nextReadState(it.readState, succeeded = true)) }
-        notifyActive(info)
+    fun publish(info: SubscriptionInfo, account: String? = null): Boolean {
+        var applied = false
+        snapshot.update { current ->
+            applied = account == null || current.account == null || current.account == account
+            if (!applied) return@update current
+            current.copy(
+                info = info,
+                readState = nextReadState(current.readState, succeeded = true),
+                account = account ?: current.account,
+            )
+        }
+        if (applied) notifyActive(info)
+        return applied
     }
 
     /** O sujeito mudou (`logIn`/`logOut`): leituras em voo ficam velhas, e [info] é o do novo sujeito. */
-    fun identityChanged(info: SubscriptionInfo) {
+    fun identityChanged(info: SubscriptionInfo, account: String? = null) {
         snapshot.update {
             it.copy(
                 info = info,
                 readState = nextReadState(it.readState, succeeded = true),
                 generation = it.generation + 1,
+                account = account,
             )
         }
         notifyActive(info)
     }
 
     /** Marca o início de uma leitura; devolva o token a [completeRead]. */
-    fun beginRead(): Long = snapshot.value.generation
+    fun beginRead(account: String? = null): ReadToken = ReadToken(snapshot.value.generation, account)
 
     /**
      * Conclui a leitura iniciada em [token]: [info] `null` = a leitura falhou.
      *
+     * @param account a conta na loja agora; diferente da que pediu, a resposta é descartada.
      * @return `true` se a leitura foi aplicada; `false` se foi descartada por ser de antes da última
      *   troca de identidade, ou se falhou.
      */
-    fun completeRead(token: Long, info: SubscriptionInfo?): Boolean {
+    fun completeRead(token: ReadToken, info: SubscriptionInfo?, account: String? = token.account): Boolean {
         var applied = false
         snapshot.update { current ->
             applied = false
             when {
-                current.generation != token -> current
+                current.generation != token.generation || account != token.account -> current
                 info == null -> current.copy(readState = nextReadState(current.readState, succeeded = false))
                 else -> {
                     applied = true
-                    current.copy(info = info, readState = nextReadState(current.readState, succeeded = true))
+                    current.copy(
+                        info = info,
+                        readState = nextReadState(current.readState, succeeded = true),
+                        account = account ?: current.account,
+                    )
                 }
             }
         }

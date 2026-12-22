@@ -62,6 +62,12 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   últimos 2 minutos, só em memória e só para restaurar ou para a continuação imediata da mesma tela.
 - **monetization, identidade da loja:** troca de conta que a loja só conclui depois dos 15 s é comparada com quem está
   logado agora; diferente, a loja volta para a conta corrente (ou para anônima, se a pessoa saiu).
+  - **O premium publicado é sempre o da conta da sessão (mudança de comportamento).** Com `bindIdentity`/`bindStoreSubject`,
+    na troca e na saída `premiumStatus` volta a `Unknown` até a loja responder pela conta certa (mesmo teto da abertura),
+    `isPremium` fica `false` e `shouldShowAds` também, sem piscar anúncio para quem paga. Resposta atrasada da conta
+    anterior (troca, leitura, compra ou aviso do SDK) não é publicada. Quem decide por `isPremium` na troca de conta deve
+    ler `premiumStatus` ou `awaitPremiumResolved()`. Abrir o app sem sessão não muda. Novo:
+    `PurchaseRepository.subscriptionReading`; repositório que não o sobrescreve segue como antes.
 - **monetization, `DailyQuotaStore` (mudança de comportamento):** a contagem só zera quando a data AVANÇA. Data que recua
   mantém a contagem e a fila offline e passa a ser o dia corrente (antes, qualquer data diferente devolvia a cota). App
   que entregava datas fictícias a partir de 1970 para obter esse efeito não precisa mais do contorno; ao trocar para a
