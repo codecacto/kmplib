@@ -5916,3 +5916,13 @@ e põe frase própria no lugar do "limite atingido". Proposta (aditiva): no ramo
 ## GAP-KM-PORTAO-DESAFIO: o desafio do portão de pais já é resolvido por quem sabe ler (22/dez/2026)
 - [ ] (P2) Criança de 6 a 8 anos lê "sete, dois, nove" e passa. A espera de 30 s após 3 erros (2.403.0) só freia a
   tentativa ao acaso. Estudar outro desafio conforme a faixa etária do app; o tipo de desafio não mudou nesta versão.
+
+## GAP-KM-SEGURANCA-2403: itens baixos da 5ª conferência da 2.403.0 (22/dez/2026)
+- [ ] `PurchaseGuard.preserveDuring`: limpeza que lança erro depois de já ter apagado um registro não lido perde a dúvida.
+  Não basta marcar na falha: se o registro ainda existir, a marca apagaria uma dúvida mais forte. Reler antes de marcar.
+- [ ] `DefaultSyncEngine.kt:161,345` e `RestCrudSyncEngine.kt:195`: `SyncState.Error` leva o texto do erro à tela
+  (`SyncBanner.kt:77`). Frase fixa no estado e só o tipo no log.
+- [ ] `ContactService.send`: aplicar a regra do modo infantil dentro do envio, para cobrir tela própria.
+- [ ] MinhaVistoria: usar `PreviousPurchaseQuestionHost` ao subir para a 2.403.0 (a mensagem pode ficar fora da vista).
+- [ ] Apps que decidem só por `isPremium` (super8, super8-nova, Acervo, ControleDeValidade, MinhaAgenda): `premiumStatus` ou
+  `awaitPremiumResolved()` na troca de conta.

@@ -897,7 +897,9 @@ class PaywallViewModel(
         }
         launchAtStore { turn ->
             if (!identityAllowsPurchase()) return@launchAtStore
-            if (guard.state.value.doubt != null && !mayBuyAgain(packageId, saidUnpaid)) return@launchAtStore
+            // Sempre: registro que não pôde ser lido não tem dúvida visível, e é aqui que a tela diz a saída.
+            // Sem dúvida guardada, a resposta é imediata e não vai à loja.
+            if (!mayBuyAgain(packageId, saidUnpaid)) return@launchAtStore
             val kind = tierPurchaseFor(packageId)
             if (kind == TierPurchase.OtherStore) {
                 val m = messages()

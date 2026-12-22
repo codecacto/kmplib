@@ -32,6 +32,9 @@ interface PurchaseRepository {
      *
      * Default: conta desconhecida (`null`), que vale para qualquer sessão, como antes. Quem sobrescreve deve
      * tirar os três do mesmo estado: combinados de fluxos separados, sai um premium novo com a conta velha.
+     *
+     * Repositório feito com `by outro` que troca só [subscriptionState] precisa sobrescrever este também: o
+     * manager lê daqui, e o valor viria do delegado.
      */
     val subscriptionReading: Flow<SubscriptionReading>
         get() = combine(subscriptionState, subscriptionReadState) { info, read -> SubscriptionReading(info, read) }

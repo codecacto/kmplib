@@ -72,6 +72,9 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
     anterior (troca, leitura, compra ou aviso do SDK) não é publicada. Quem decide por `isPremium` na troca de conta deve
     ler `premiumStatus` ou `awaitPremiumResolved()`. Abrir o app sem sessão não muda. Novo:
     `PurchaseRepository.subscriptionReading`; repositório que não o sobrescreve segue como antes.
+  - Repositório próprio com `by outro` que troca só `subscriptionState` precisa sobrescrever também `subscriptionReading`.
+  - Suporte: quem assinou sem entrar na conta e a loja recusou identificar deixa de ver o premium até a próxima conferência
+    da conta (`reconcile`).
 - **monetization, `DailyQuotaStore` (mudança de comportamento):** a contagem só zera quando a data AVANÇA. Data que recua
   mantém a contagem e a fila offline e passa a ser o dia corrente (antes, qualquer data diferente devolvia a cota). App
   que entregava datas fictícias a partir de 1970 para obter esse efeito não precisa mais do contorno; ao trocar para a
