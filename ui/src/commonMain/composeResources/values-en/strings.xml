@@ -938,11 +938,11 @@
     <string name="kmplib_help_question_too_short">Type at least 3 letters.</string>
     <string name="kmplib_help_suggestions">Common questions</string>
     <string name="kmplib_help_steps">Step by step</string>
-    <string name="kmplib_help_not_found">I couldn\'t find that here</string>
+    <string name="kmplib_help_not_found">I couldn't find that here</string>
     <string name="kmplib_help_support">Talk to support</string>
     <string name="kmplib_help_open_library">Open the Library</string>
-    <string name="kmplib_help_ask_error">We couldn\'t get the answer.</string>
-    <string name="kmplib_help_load_error">We couldn\'t load help.</string>
+    <string name="kmplib_help_ask_error">We couldn't get the answer.</string>
+    <string name="kmplib_help_load_error">We couldn't load help.</string>
     <string name="kmplib_help_inactive">Help unavailable</string>
     <string name="kmplib_help_library_title">Library</string>
     <string name="kmplib_help_library_search">Search the Library</string>
@@ -950,9 +950,9 @@
     <string name="kmplib_help_library_search_empty">Nothing found</string>
     <string name="kmplib_help_library_videos">Videos</string>
     <string name="kmplib_help_library_flows">How to</string>
-    <string name="kmplib_help_refresh_failed">We couldn\'t refresh.</string>
+    <string name="kmplib_help_refresh_failed">We couldn't refresh.</string>
     <string name="kmplib_help_new_conversation">New conversation</string>
-    <string name="kmplib_help_needs_details">I didn\'t understand. Could you explain a bit more?</string>
+    <string name="kmplib_help_needs_details">I didn't understand. Could you explain a bit more?</string>
     <string name="kmplib_help_searching">Searching…</string>
     <string name="kmplib_help_see_steps">See step by step</string>
     <string name="kmplib_help_retry">Try again</string>

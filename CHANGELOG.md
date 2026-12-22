@@ -50,6 +50,8 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
 - **platform, dados apagados:** cancelar tudo com o registro ilegível usa os ids guardados à parte e, se não souber
   quais são, mantém o aviso; `cleanUpSharedFiles` implementado no Desktop e "incompleto" por padrão.
 - **core:** `AppPreferences.removeConfirmed(key)` e `clearConfirmed()` devolvem se a remoção foi gravada; o padrão da interface é `false`.
+- **textos em inglês (`ui` e `familia`):** 13 frases apareciam com uma barra antes do apóstrofo (`couldn\'t`): o
+  `compose-resources` não trata esse escape. Corrigidas, com teste que reprova a volta em qualquer módulo.
 - **mask:** `InternationalPhoneOutputTransformation(defaultRegion)`, a máscara de exibição que faltava ao par.
 - **central:** `DeveloperInfoService.fetchAppsOrNull()` separa falha (`null`) de lista vazia.
 - **widget:** `Widgets.scheduleDailyRefresh(enabled, extraTimes)`.

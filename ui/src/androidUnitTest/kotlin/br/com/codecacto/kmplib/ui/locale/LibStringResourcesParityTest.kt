@@ -72,4 +72,24 @@ class LibStringResourcesParityTest {
             }
         }
     }
+
+    /**
+     * O `compose-resources` só trata `\n`, `\t`, `\uXXXX` e `\\`. Qualquer outro escape (o `\'` do
+     * recurso Android) deixa a barra aparecer na tela: "couldn\'t". Vale para todo módulo da lib.
+     */
+    @Test
+    fun `nenhum texto de modulo algum tem barra que apareceria na tela`() {
+        val arquivos = File("..").canonicalFile.listFiles().orEmpty()
+            .map { File(it, "src/commonMain/composeResources") }
+            .filter { it.isDirectory }
+            .flatMap { pasta -> pasta.walkTopDown().filter { it.name == "strings.xml" } }
+        assertTrue(arquivos.size > pastas.size, "achei só ${arquivos.size} strings.xml: o caminho mudou?")
+        val tratados = Regex("""\\\\|\\n|\\t|\\u[a-fA-F\d]{4}""")
+        val defeitos = arquivos.flatMap { arquivo ->
+            arquivo.readLines().mapIndexedNotNull { i, linha ->
+                if ('\\' in linha.replace(tratados, "")) "${arquivo.path}:${i + 1}" else null
+            }
+        }
+        assertEquals(emptyList<String>(), defeitos, "escape que o compose-resources não trata")
+    }
 }
