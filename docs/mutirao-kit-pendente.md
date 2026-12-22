@@ -27,6 +27,10 @@ Conferir o nome do módulo de `mask` e `central`. Depois: revisão de segurança
     rotulo: "lembrete que confere hasPermission()"
 
   - versao: 2.403.0
+    motivo: "paywall podia travar em 'comprando' e abrir segunda cobrança com a primeira em dúvida"
+    simbolos: [PaywallHost, PaywallViewModel, FamilyPremiumScreen]
+
+  - versao: 2.403.0
     motivo: "kit da família: boas-vindas, folhas e diálogos cortavam os botões com letra grande; Outros apps ficava em branco sem internet"
     simbolos: [FamilyOnboarding, FamilyShareSheet, FamilyConfirmDialog, FamilyOtherAppsScreen]
 ```
@@ -39,8 +43,10 @@ Versão **2.403.0** no cabeçalho, e acrescentar no início da linha de cada mó
   `cancelNotifications(ids)`, `scheduleRegistryState()`/`acknowledgeUnreadableRegistry()`, ícone pelo meta-data
   `br.com.codecacto.kmplib.notification_icon`; `ShareHandler.shareImageWithText`, `cleanUpSharedFiles()`;
   `TtsController.lastFailure`.
-- **monetization:** 2.403.0: `PurchaseErrorCode.PAID_WITHOUT_ACCESS` e `EntitlementProvider.refreshFromStore()`.
-- **core:** 2.403.0: `AppPreferences.removeConfirmed(key)`/`clearConfirmed()`.
+- **monetization:** 2.403.0: `PurchaseErrorCode.PAID_WITHOUT_ACCESS` e `EntitlementProvider.refreshFromStore()`;
+  `StoreSubscriptionReader.readSubscriptionFromStore()` (`null` = a loja não respondeu).
+- **core:** 2.403.0: `AppPreferences.removeConfirmed(key)`/`clearConfirmed()` (implementação escrita à mão devolve `false`
+  até sobrescrever).
 - **mask:** 2.403.0: `InternationalPhoneOutputTransformation(defaultRegion)`.
 - **widget:** 2.403.0: `Widgets.scheduleDailyRefresh(enabled, extraTimes)`.
 - **central/developer:** 2.403.0: `DeveloperInfoService.fetchAppsOrNull()`.
@@ -88,6 +94,10 @@ if (scheduler.scheduleRegistryState() == ScheduleRegistryState.UNREADABLE) {
 val limpeza = getShareHandler().cleanUpSharedFiles(olderThanMillis = 0L)   // limpeza.isComplete
 ```
 
+`cancelAllNotifications()` no Android com registro ilegível cancela pelos ids guardados à parte. Se eles também não
+existirem (registro gravado antes da 2.403.0), o estado continua `UNREADABLE`: cancele pelos ids que o app conhece.
+`ShareHandler` escrito à mão responde limpeza incompleta até sobrescrever `cleanUpSharedFiles`.
+
 ```xml
 <meta-data android:name="br.com.codecacto.kmplib.notification_icon" android:resource="@drawable/ic_notificacao" />
 ```
@@ -95,8 +105,16 @@ val limpeza = getShareHandler().cleanUpSharedFiles(olderThanMillis = 0L)   // li
 ## 6. Catálogo, `references/monetization.md`
 
 `PurchaseOutcome.Ativado` passou a garantir assinatura ativa. Compra concluída sem acesso devolve
-`Falha(code = PAID_WITHOUT_ACCESS)`: mostre como espera e ofereça "Restaurar compras", nunca como recusa. Quem compra
-direto pelo `PurchaseManager.repository` não tem essa conferência.
+`Falha(code = PAID_WITHOUT_ACCESS)`: mostre como espera e ofereça "Restaurar compras", nunca como recusa.
+
+- **Compra direta** (`PurchaseManager.repository.purchasePackage`/`changeSubscription`): continua `Success`, agora com o
+  `subscriptionInfo` relido sem cache. Libere só com `subscriptionInfo.isActive`. `purchase(productId)` não mudou.
+- **Compra em dúvida** (pendente, paga sem acesso, resposta perdida): a orientação volta a cada releitura e ao reabrir a
+  tela; a próxima compra confere a loja antes e, sem resposta, não abre. Vale até fechar o app.
+- **Prazos:** 15 s nas leituras, 60 s na restauração, nenhum na folha de compra.
+- **Restaurar** só responde `Ativado` com a assinatura ativa.
+- **Paywall próprio** (sem `PaywallViewModel`): copie as três regras; para saber se a loja respondeu, use
+  `(provider as? StoreSubscriptionReader)?.readSubscriptionFromStore()`.
 
 ## 7. Mapa, `docs/47-mapa-das-bibliotecas.md`
 

@@ -23,7 +23,14 @@ Tudo aditivo: parâmetro novo tem padrão, método novo de interface tem corpo.
   (`EntitlementProvider.refreshFromStore()`) e devolve `PurchaseErrorCode.PAID_WITHOUT_ACCESS`, tratada como espera;
   "Verificar agora" com compra pendente também relê sem cache; o cartão de erro do paywall fica fora da rolagem.
   **Atenção:** `when` exaustivo sobre `PurchaseErrorCode` no app precisa do ramo novo.
-- **core:** `AppPreferences.removeConfirmed(key)` e `clearConfirmed()` devolvem se a remoção foi gravada.
+- **monetization, segurança da compra:** exceção não deixa mais o paywall em "comprando"; leituras com prazo (15 s;
+  60 s na restauração); com compra em dúvida, a orientação permanece e a próxima compra confere a loja antes de abrir;
+  só a assinatura da loja prova a compra; restaurar exige assinatura ativa; oferta em carregamento não sobrescreve o
+  resultado; `purchasePackage`/`changeSubscription` diretos devolvem o `subscriptionInfo` relido; log e alerta só com
+  código ou tipo. Novo: `StoreSubscriptionReader`.
+- **platform, dados apagados:** cancelar tudo com o registro ilegível usa os ids guardados à parte e, se não souber
+  quais são, mantém o aviso; `cleanUpSharedFiles` implementado no Desktop e "incompleto" por padrão.
+- **core:** `AppPreferences.removeConfirmed(key)` e `clearConfirmed()` devolvem se a remoção foi gravada; o padrão da interface é `false`.
 - **mask:** `InternationalPhoneOutputTransformation(defaultRegion)`, a máscara de exibição que faltava ao par.
 - **central:** `DeveloperInfoService.fetchAppsOrNull()` separa falha (`null`) de lista vazia.
 - **widget:** `Widgets.scheduleDailyRefresh(enabled, extraTimes)`.
