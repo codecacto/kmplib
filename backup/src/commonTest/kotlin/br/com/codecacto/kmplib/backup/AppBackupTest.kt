@@ -112,4 +112,24 @@ class AppBackupTest {
         val src = Source().apply { failReplace = true }
         assertEquals(BackupRestoreResult.Failed(BackupRestoreError.FAILED), AppBackupManager(src, clock).restore(file.bytes))
     }
+
+    @Test
+    fun `arquivo cortado em qualquer ponto e recusado com motivo e nunca lanca`() = runTest {
+        val manager = AppBackupManager(Source(), clock) { TimeZone.UTC }
+        val bytes = manager.create().bytes
+        for (n in 0 until bytes.size) {
+            val r = assertIs<BackupReadResult.Rejected>(manager.inspect(bytes.copyOf(n)), "cortado em $n")
+            assertEquals(BackupRestoreError.CORRUPT, r.error)
+            assertTrue(!r.reason.isNullOrBlank())
+        }
+        // Byte trocado em qualquer lugar: aceita ou recusa, mas não derruba o app.
+        for (i in bytes.indices) manager.inspect(bytes.copyOf().also { it[i] = (it[i].toInt() xor 0xFF).toByte() })
+    }
+
+    @Test
+    fun `a copia diz quantos registros ilegiveis ficaram de fora`() = runTest {
+        val com = object : BackupSource by Source() { override suspend fun unreadableCount() = 2 }
+        assertEquals(2, AppBackupManager(com, clock).create().leftOut)
+        assertEquals(0, AppBackupManager(Source(), clock).create().leftOut)
+    }
 }

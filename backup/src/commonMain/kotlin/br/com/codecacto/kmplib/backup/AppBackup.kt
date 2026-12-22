@@ -88,6 +88,10 @@ object BackupArchive {
  * - [replaceAll]: apaga e grava tudo **numa transação** (SQLDelight `transaction {}`): ou fica tudo
  *   novo, ou nada muda. Lançar exceção aqui = restauração falhou, nada foi alterado.
  *
+ * - [unreadableCount]: quantos registros gravados o app NÃO consegue ler (`LocalRepository.unreadableIds()`).
+ *   Eles não entram na cópia, e [BackupFile.leftOut] conta à pessoa. No [replaceAll], **não os apague**: a
+ *   cópia não os tem (`LocalRepository.replaceAll` já os poupa).
+ *
  * O que a regra do app manda NÃO guardar (ex.: marcas da Confissão) simplesmente não entra no export.
  */
 interface BackupSource {
@@ -97,12 +101,18 @@ interface BackupSource {
 
     suspend fun exportData(): String
     suspend fun exportAttachments(): Map<String, ByteArray> = emptyMap()
+    suspend fun unreadableCount(): Int = 0
     suspend fun migrate(data: String, fromSchema: Int): String = data
     suspend fun replaceAll(data: String, attachments: Map<String, ByteArray>)
 }
 
-/** Uma cópia gerada: o nome proposto e os bytes. */
-class BackupFile(val fileName: String, val bytes: ByteArray, val manifest: BackupManifest)
+/**
+ * Uma cópia gerada: o nome proposto e os bytes.
+ *
+ * @property leftOut quantos registros ficaram DE FORA por estarem ilegíveis ([BackupSource.unreadableCount]).
+ *   Maior que zero: avise antes de entregar o arquivo como cópia completa.
+ */
+class BackupFile(val fileName: String, val bytes: ByteArray, val manifest: BackupManifest, val leftOut: Int = 0)
 
 /** Por que a restauração não aconteceu (nada foi alterado em nenhum dos casos). */
 enum class BackupRestoreError {
@@ -122,7 +132,11 @@ enum class BackupRestoreError {
 /** Resultado da leitura prévia (antes de confirmar) e da restauração. */
 sealed interface BackupReadResult {
     data class Ready(val content: BackupContent) : BackupReadResult
-    data class Rejected(val error: BackupRestoreError) : BackupReadResult
+    data class Rejected(val error: BackupRestoreError) : BackupReadResult {
+        /** O motivo técnico, para log (nunca traz conteúdo da cópia); a frase da tela sai de [error]. Fora do `equals`. */
+        var reason: String? = null
+            internal set
+    }
 }
 
 /** Resultado de [AppBackupManager.restore]. */
@@ -144,24 +158,32 @@ class AppBackupManager(
     suspend fun create(): BackupFile {
         val now = clock.now()
         val manifest = BackupManifest(source.appSlug, source.schemaVersion, now.toString(), source.appVersion)
+        val leftOut = source.unreadableCount()
         val bytes = BackupArchive.write(BackupContent(manifest, source.exportData(), source.exportAttachments()))
-        return BackupFile(BackupArchive.fileName(source.appSlug, now.toLocalDateTime(timeZone()).date), bytes, manifest)
+        return BackupFile(BackupArchive.fileName(source.appSlug, now.toLocalDateTime(timeZone()).date), bytes, manifest, leftOut)
     }
 
     /**
      * Lê e confere [bytes] SEM gravar nada — para o diálogo "Restaurar esta cópia?" mostrar a data. A
      * data local da cópia: `manifest.generatedInstant`.
+     *
+     * Nunca lança: qualquer falha de leitura (arquivo truncado, ZIP estranho) é [BackupRestoreError.CORRUPT].
      */
     fun inspect(bytes: ByteArray): BackupReadResult {
         val content = try {
             BackupArchive.read(bytes)
-        } catch (_: BackupFormatException) {
-            return BackupReadResult.Rejected(BackupRestoreError.CORRUPT)
+        } catch (e: BackupFormatException) {
+            return corrupt(e.message)
+        } catch (e: Exception) {
+            // Só o tipo: a mensagem de um erro de leitura pode citar trecho do arquivo.
+            return corrupt(e::class.simpleName)
         }
         if (content.manifest.app != source.appSlug) return BackupReadResult.Rejected(BackupRestoreError.WRONG_APP)
         if (content.manifest.schema > source.schemaVersion) return BackupReadResult.Rejected(BackupRestoreError.NEWER_SCHEMA)
         return BackupReadResult.Ready(content)
     }
+
+    private fun corrupt(reason: String?) = BackupReadResult.Rejected(BackupRestoreError.CORRUPT).also { it.reason = reason }
 
     /** Restaura [bytes]: confere, migra o esquema antigo e troca tudo (transação do app). */
     suspend fun restore(bytes: ByteArray): BackupRestoreResult {
