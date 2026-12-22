@@ -49,16 +49,18 @@ interface AppPreferences {
      * [remove] que **confirma**: só volta depois de o sistema dizer que gravou. `false` = o valor pode
      * reaparecer na próxima abertura. Para "apagar meus dados", onde [remove] não basta (no Android a
      * gravação dele é assíncrona e a falha não é informada). Mais lento: não use em preferência comum.
+     *
+     * Default (implementação escrita à mão): apaga e devolve `false` — sem saber se gravou, não confirma.
      */
     suspend fun removeConfirmed(key: String): Boolean {
         remove(key)
-        return !has(key)
+        return false
     }
 
     /** [clear] que **confirma**, com o mesmo contrato de [removeConfirmed]. */
     suspend fun clearConfirmed(): Boolean {
         clear()
-        return true
+        return false
     }
 
     fun observeString(key: String, default: String = ""): Flow<String>
@@ -74,6 +76,13 @@ interface AppPreferences {
  * a interface [AppPreferences] e injete via DI.
  */
 expect fun appPreferences(): AppPreferences
+
+/**
+ * A remoção pode ser confirmada? Só com o sistema dizendo que gravou ([synced]) **e** com as chaves lidas
+ * de volta sem nenhuma de [removed]. [remaining] `null` = não deu para ler: não confirma.
+ */
+internal fun isRemovalConfirmed(synced: Boolean, remaining: Set<Any?>?, removed: Set<Any?>?): Boolean =
+    synced && remaining != null && removed != null && removed.none { it in remaining }
 
 /**
  * Chaves sugeridas para uso comum entre apps. Cada app pode adicionar suas próprias

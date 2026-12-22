@@ -83,6 +83,17 @@ class InMemoryAppPreferences : AppPreferences {
         changes.tryEmit(WILDCARD)
     }
 
+    // A memória é o próprio armazenamento: ler de volta É a confirmação.
+    override suspend fun removeConfirmed(key: String): Boolean {
+        remove(key)
+        return !has(key)
+    }
+
+    override suspend fun clearConfirmed(): Boolean {
+        clear()
+        return data.isEmpty()
+    }
+
     override fun observeString(key: String, default: String): Flow<String> = flow {
         emit(data[key] as? String ?: default)
         changes.filter { it == key || it == WILDCARD }.collect {

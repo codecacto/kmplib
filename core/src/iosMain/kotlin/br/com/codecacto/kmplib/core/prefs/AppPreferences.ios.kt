@@ -72,17 +72,18 @@ internal class IosAppPreferences : AppPreferences {
     // gravou em disco. A conferência é no domínio do APP (o `objectForKey` também olha o global).
     override suspend fun removeConfirmed(key: String): Boolean {
         remove(key)
-        return defaults.synchronize() && key !in appDomainKeys()
+        return isRemovalConfirmed(defaults.synchronize(), remaining = appDomainKeys(), removed = setOf(key))
     }
 
     override suspend fun clearConfirmed(): Boolean {
         val before = appDomainKeys()
         clear()
-        return defaults.synchronize() && appDomainKeys().none { it in before }
+        return isRemovalConfirmed(defaults.synchronize(), remaining = appDomainKeys(), removed = before)
     }
 
-    private fun appDomainKeys(): Set<Any?> {
-        val bundleId = NSBundle.mainBundle.bundleIdentifier ?: return emptySet()
+    /** `null` = sem identificador do app não há domínio para conferir. Domínio ausente = sem chave nenhuma. */
+    private fun appDomainKeys(): Set<Any?>? {
+        val bundleId = NSBundle.mainBundle.bundleIdentifier ?: return null
         return defaults.persistentDomainForName(bundleId)?.keys.orEmpty()
     }
 

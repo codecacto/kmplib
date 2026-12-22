@@ -205,13 +205,28 @@ class AppPreferencesTest {
     }
 
     @Test
-    fun `removeConfirmed diz falso quando o valor continua la`() = runTest {
-        val teimosa = object : AppPreferences by prefs {
-            override suspend fun remove(key: String) = Unit
+    fun `implementacao que nao sabe confirmar apaga e devolve falso`() = runTest {
+        val semConfirmacao = object : AppPreferences by prefs {
             override suspend fun removeConfirmed(key: String) = super<AppPreferences>.removeConfirmed(key)
+            override suspend fun clearConfirmed() = super<AppPreferences>.clearConfirmed()
         }
-        teimosa.setString("a", "1")
-        assertFalse(teimosa.removeConfirmed("a"))
+        semConfirmacao.setString("a", "1")
+        semConfirmacao.setString("b", "2")
+        assertFalse(semConfirmacao.removeConfirmed("a"))
+        assertFalse(semConfirmacao.has("a"))
+        assertFalse(semConfirmacao.clearConfirmed())
+        assertFalse(semConfirmacao.has("b"))
+    }
+
+    @Test
+    fun `remocao so se confirma com gravacao e leitura de volta`() {
+        assertTrue(isRemovalConfirmed(synced = true, remaining = setOf("b"), removed = setOf("a")))
+        assertTrue(isRemovalConfirmed(synced = true, remaining = emptySet(), removed = emptySet()))
+        assertFalse(isRemovalConfirmed(synced = false, remaining = emptySet(), removed = setOf("a")))
+        assertFalse(isRemovalConfirmed(synced = true, remaining = setOf("a"), removed = setOf("a")))
+        // Sem como ler o domínio do app, não se afirma que apagou.
+        assertFalse(isRemovalConfirmed(synced = true, remaining = null, removed = setOf("a")))
+        assertFalse(isRemovalConfirmed(synced = true, remaining = emptySet(), removed = null))
     }
 
     // ====== distinctUntilChanged ======
