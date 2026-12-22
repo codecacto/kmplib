@@ -47,7 +47,7 @@ class NotificationPlanningTest {
         assertEquals(29, NotificationPlanning.lastDayOfMonth(2028, 2))
     }
 
-    private class Recorder : NotificationScheduler {
+    private open class Recorder : NotificationScheduler {
         val scheduled = mutableMapOf<Int, Pair<String, Instant>>()
         val cancelled = mutableListOf<Int>()
         override fun hasPermission() = true
@@ -59,6 +59,17 @@ class NotificationPlanningTest {
         override fun cancelNotification(id: Int) { cancelled += id; scheduled.remove(id) }
         override fun cancelAllNotifications() = scheduled.clear()
         override fun showNotificationNow(id: Int, title: String, body: String, data: Map<String, String>, channelId: String?, actions: List<NotificationAction>) = Unit
+    }
+
+    @Test
+    fun `cancelar a janela rolante e a mensal vai num pedido so`() {
+        val lotes = mutableListOf<List<Int>>()
+        val r = object : Recorder() {
+            override fun cancelNotifications(ids: Collection<Int>) { lotes += ids.toList() }
+        }
+        r.cancelRollingDaily(1000)
+        r.cancelMonthly(2000)
+        assertEquals(listOf(NotificationPlanning.MAX_ROLLING_DAYS, 24), lotes.map { it.size })
     }
 
     @Test

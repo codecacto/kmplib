@@ -37,9 +37,22 @@ import kotlinx.datetime.LocalDate
  */
 interface NotificationScheduler {
     /**
-     * Verifica se tem permissão para enviar notificações.
+     * Verifica se tem permissão para enviar notificações — resposta **imediata**.
+     *
+     * ⚠️ No iOS o sistema só responde de forma assíncrona, então aqui vale a **última resposta
+     * conhecida** (guardada no aparelho); na primeira execução do app, antes de qualquer resposta,
+     * é `false`. Para decidir algo que não se desfaz (desligar um lembrete, avisar que está
+     * bloqueado), use [currentPermission], que espera o sistema.
      */
     fun hasPermission(): Boolean
+
+    /**
+     * A permissão **como está agora no sistema**. No iOS espera a resposta de
+     * `getNotificationSettings`; no Android é a mesma leitura de [hasPermission].
+     *
+     * O corpo default existe para o `NotificationScheduler` escrito à mão (fake de teste, decorator).
+     */
+    suspend fun currentPermission(): Boolean = hasPermission()
 
     /**
      * Solicita permissão para notificações.
@@ -167,6 +180,14 @@ interface NotificationScheduler {
      * @param id ID da notificação a cancelar
      */
     fun cancelNotification(id: Int)
+
+    /**
+     * Cancela várias de uma vez. No iOS a fila do sistema é reconciliada **uma vez só**, no fim —
+     * cancelar uma a uma refaz a fila inteira a cada id.
+     */
+    fun cancelNotifications(ids: Collection<Int>) {
+        ids.forEach { cancelNotification(it) }
+    }
 
     /**
      * Cancela todas as notificações agendadas.
@@ -345,7 +366,7 @@ interface NotificationScheduler {
 
     /** Cancela a janela de [scheduleRollingDaily] de [idBase]. */
     fun cancelRollingDaily(idBase: Int) {
-        NotificationPlanning.ids(idBase, NotificationPlanning.MAX_ROLLING_DAYS).forEach { cancelNotification(it) }
+        cancelNotifications(NotificationPlanning.ids(idBase, NotificationPlanning.MAX_ROLLING_DAYS).toList())
     }
 
     /**
@@ -382,7 +403,7 @@ interface NotificationScheduler {
 
     /** Cancela os disparos de [scheduleMonthly] de [idBase]. */
     fun cancelMonthly(idBase: Int) {
-        NotificationPlanning.ids(idBase, 24).forEach { cancelNotification(it) }
+        cancelNotifications(NotificationPlanning.ids(idBase, 24).toList())
     }
 }
 

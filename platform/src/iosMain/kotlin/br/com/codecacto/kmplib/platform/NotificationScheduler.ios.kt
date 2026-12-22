@@ -6,11 +6,15 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 import platform.Foundation.NSDateComponents
 import platform.Foundation.NSTimeZone
+import platform.Foundation.NSUserDefaults
 import platform.Foundation.timeZoneWithName
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionBadge
 import platform.UserNotifications.UNAuthorizationOptionSound
+import platform.UserNotifications.UNAuthorizationStatus
 import platform.UserNotifications.UNAuthorizationStatusAuthorized
+import platform.UserNotifications.UNAuthorizationStatusEphemeral
+import platform.UserNotifications.UNAuthorizationStatusProvisional
 import platform.UserNotifications.UNCalendarNotificationTrigger
 import platform.UserNotifications.UNMutableNotificationContent
 import platform.UserNotifications.UNNotificationAction
@@ -24,7 +28,8 @@ import platform.UserNotifications.UNNotificationTrigger
 import platform.UserNotifications.UNUserNotificationCenter
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.core.util.currentTimeMillis
-import kotlin.concurrent.AtomicInt
+import kotlin.coroutines.resume
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * Identificadores das requisições registradas no `UNUserNotificationCenter`.
@@ -88,33 +93,50 @@ class IosNotificationScheduler : NotificationScheduler {
 
     companion object {
         private const val TAG = "NotificationScheduler"
+        private const val PERMISSION_KEY = "kmplib.notifications.lastKnownPermission"
+
+        /**
+         * Do PROCESSO, não da instância: cada `getNotificationScheduler()` devolve um agendador novo,
+         * e com o cache nele a primeira pergunta de cada um respondia `false` com a permissão dada.
+         */
+        private val permission = NotificationPermissionCache(
+            load = {
+                val defaults = NSUserDefaults.standardUserDefaults
+                if (defaults.objectForKey(PERMISSION_KEY) == null) null else defaults.boolForKey(PERMISSION_KEY)
+            },
+            save = { NSUserDefaults.standardUserDefaults.setBool(it, forKey = PERMISSION_KEY) },
+        )
+
+        /**
+         * `provisional` (entrega silenciosa) e `ephemeral` (App Clip) também notificam — o mesmo
+         * critério do `PermissionManager`.
+         */
+        private fun allowsNotifications(status: UNAuthorizationStatus?): Boolean =
+            status == UNAuthorizationStatusAuthorized ||
+                status == UNAuthorizationStatusProvisional ||
+                status == UNAuthorizationStatusEphemeral
     }
 
     private val notificationCenter = UNUserNotificationCenter.currentNotificationCenter()
-    private val permissionGranted = AtomicInt(0) // 0 = unknown, 1 = granted, -1 = denied
     private val store: NotificationScheduleStore = IosNotificationScheduleStore()
 
+    init {
+        // Adianta a leitura: quando o app perguntar, a resposta desta execução costuma já ter chegado.
+        checkPermission { }
+    }
+
     /**
-     * Verifica se tem permissão para notificações.
-     *
-     * NOTA: Na primeira chamada, retorna o valor em cache ou `false` como fallback
-     * seguro, pois a verificação real é assíncrona. Para garantir um resultado
-     * preciso, chame `requestPermission()` primeiro ou use `checkPermission(callback)`.
+     * Última resposta conhecida do sistema (a leitura do iOS é assíncrona). Cada chamada dispara uma
+     * releitura, então a mudança feita nos Ajustes aparece na pergunta seguinte. Para a resposta de
+     * agora, [currentPermission].
      */
     override fun hasPermission(): Boolean {
-        // Retorna cache se disponível
-        if (permissionGranted.value != 0) {
-            return permissionGranted.value == 1
-        }
+        checkPermission { }
+        return permission.lastKnown()
+    }
 
-        // Inicia verificação assíncrona para atualizar cache
-        notificationCenter.getNotificationSettingsWithCompletionHandler { settings ->
-            val granted = settings?.authorizationStatus == UNAuthorizationStatusAuthorized
-            permissionGranted.value = if (granted) 1 else -1
-        }
-
-        // Retorna false como fallback seguro (melhor pedir permissão do que assumir que tem)
-        return false
+    override suspend fun currentPermission(): Boolean = suspendCancellableCoroutine { cont ->
+        checkPermission { granted -> if (cont.isActive) cont.resume(granted) }
     }
 
     /**
@@ -122,8 +144,8 @@ class IosNotificationScheduler : NotificationScheduler {
      */
     fun checkPermission(onResult: (Boolean) -> Unit) {
         notificationCenter.getNotificationSettingsWithCompletionHandler { settings ->
-            val granted = settings?.authorizationStatus == UNAuthorizationStatusAuthorized
-            permissionGranted.value = if (granted) 1 else -1
+            val granted = allowsNotifications(settings?.authorizationStatus)
+            permission.update(granted)
             onResult(granted)
         }
     }
@@ -134,7 +156,7 @@ class IosNotificationScheduler : NotificationScheduler {
                 UNAuthorizationOptionBadge
 
         notificationCenter.requestAuthorizationWithOptions(options) { granted, error ->
-            permissionGranted.value = if (granted) 1 else -1
+            permission.update(granted)
             if (error != null) {
                 AppLogger.e(TAG, "Erro ao solicitar permissão: ${error.localizedDescription}")
             }
@@ -247,12 +269,15 @@ class IosNotificationScheduler : NotificationScheduler {
         pruneDeferred()
     }
 
-    override fun cancelNotification(id: Int) {
-        val identifiers = IosNotificationRequests.all(id)
+    override fun cancelNotification(id: Int) = cancelNotifications(listOf(id))
+
+    override fun cancelNotifications(ids: Collection<Int>) {
+        if (ids.isEmpty()) return
+        val identifiers = ids.flatMap { IosNotificationRequests.all(it) }
         notificationCenter.removePendingNotificationRequestsWithIdentifiers(identifiers)
         notificationCenter.removeDeliveredNotificationsWithIdentifiers(identifiers)
-        store.remove(id)
-        AppLogger.d(TAG, "Notificação cancelada: id=$id")
+        ids.forEach { store.remove(it) }
+        AppLogger.d(TAG, "Notificações canceladas: ${ids.size}")
         // Cancelar libera vaga no teto de 64: promove quem estava esperando na fila da lib.
         refreshScheduledNotifications()
     }
