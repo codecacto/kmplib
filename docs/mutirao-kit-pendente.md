@@ -14,8 +14,8 @@ defeito: corrige numa versão nova. Este arquivo sai quando a lista fechar.
 
 ## 2.404.0: o que falta provar
 
-- [ ] Conferência de segurança: dono da fila (`DomainApiClient.boundTo`, `DomainSessionAccount`, `OfflineFirstRestRepository`,
-      `RestUploadOutbox`), registro de lembretes, 503.
+- [ ] Segunda conferência de segurança, sobre as correções da primeira: conta lida antes da trava, "sem credencial"
+      separado de "outra conta", espera do 429 dividida, exclusão de conta, pasta dos lembretes.
 - [ ] Dois aparelhos ou duas contas de teste, num app com fila: sair de A e entrar em B com envio em curso; nada de A em B.
 - [ ] No Mac: `IosNotificationScheduleStoreTest` (migração e pasta fora do backup, com arquivo de verdade).
 - [ ] iPhone com lembretes agendados na 2.403.0: atualizar por cima e conferir que nenhum sumiu e que os de repetição tocam.
@@ -34,8 +34,23 @@ defeito: corrige numa versão nova. Este arquivo sai quando a lista fechar.
 - [ ] Quem baixa a lista por conta própria e chama `mirror.reconcile`: envolver em `mirror.readingList`.
 - [ ] App com lembrete e "apagar meus dados" por `AppPreferences.clear()`: chamar também `cancelAllNotifications()`.
 
+### 2.405.0: compra (`PaywallViewModel`, `PurchaseGuard`), os cinco juntos
+
+- [ ] Reler a loja sem cache antes de **toda** compra: ativa não compra e aparece ativa; sem resposta não vende, com motivo
+      próprio, sem deixar compra em dúvida. Retira o contorno de Backhand, Todos a Bordo, MinhaAgenda, MinhaDespensa,
+      ControleDeValidade e Acervo.
+- [ ] Dúvida encerrada na abertura ou por confirmação tardia (`refreshAccess`, `observeGuard`): passar antes pelo
+      `identityGate`. A loja pode estar com a conta de quem usou antes.
+- [ ] Releitura sem resposta: evento próprio no `PaymentAlertReporter`, sem dado pessoal, separado de falta de rede. Pede
+      que a leitura da loja diga o motivo; hoje ela devolve só `null`.
+- [ ] `PurchaseGuard.end`: `Ativado` não apaga a dúvida de outra conta, e a anterior volta quando nada foi à loja.
+- [ ] Dúvida gravada sem a conta: reaberto o app com outra conta já assinante, ela é confirmada como compra dessa conta.
+      Gravar o id interno da conta junto e confirmar só para a mesma; dúvida antiga, sem conta, continua sendo lida.
+
 ### Candidato à versão seguinte
 
+- [ ] `DirectUploadOutbox`: conferir também a credencial que sai (`boundTo(job.accountId)`). Pede antes garantir que
+      `accountId` do app e `sessionAccount` devolvem o mesmo id; diferentes, o vídeo nunca subiria.
 - [ ] `PlanoConferido.kt`, copiado em Esquecido, Call Recorder e Chamada Fácil: "não consegui conferir a sua assinatura",
       com "Tentar de novo", quando a loja não responde para quem está no limite do plano grátis.
 

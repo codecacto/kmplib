@@ -53,6 +53,10 @@ pisos:
     motivo: "fila offline: item de uma conta podia subir na conta de quem entrou depois (ligue sessionAccount no DomainApiClient), lote de fotos desistia no 429 e item salvo durante o download sumia"
     simbolos: [RestCrudSyncEngine, RestUploadOutbox, OfflineFirstRestRepository]
 
+  - versao: 2.404.0
+    motivo: "restaurar uma cópia de segurança corrompida podia fechar o app"
+    simbolos: [AppBackupManager, BackupArchive]
+
   - versao: 2.403.0
     motivo: "compra concluída sem o acesso aparecer era mostrada como assinatura ativada"
     simbolos: [PaywallHost, PaywallViewModel, FamilyPremiumScreen]
