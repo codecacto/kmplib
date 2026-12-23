@@ -29,7 +29,7 @@ fun AppBottomSheet(
     skipPartiallyExpanded: Boolean = false,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    if (isVisible) {
+    if (isVisible && !closedByAccountChange(onDismiss)) {
         val sheetState = rememberModalBottomSheetState(
             skipPartiallyExpanded = skipPartiallyExpanded
         )

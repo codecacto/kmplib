@@ -52,7 +52,7 @@ fun AppDialog(
     dismissOnBackPress: Boolean = true,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    if (show) {
+    if (show && !closedByAccountChange(onDismiss)) {
         Dialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(

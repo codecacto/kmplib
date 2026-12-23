@@ -263,6 +263,7 @@ fun AppDatePickerDialog(
     maxDate: LocalDate? = null,
     ephemeral: Boolean = false,
 ) {
+    if (closedByAccountChange(onDismiss)) return
     val initialMillis = selectedDate?.let(::dataParaMillisDoCalendario)
     val selectableDates = remember(minDate, maxDate) {
         if (minDate == null && maxDate == null) DatePickerDefaults.AllDates else DateRangeSelectableDates(minDate, maxDate)

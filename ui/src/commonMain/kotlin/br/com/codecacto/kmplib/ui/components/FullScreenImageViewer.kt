@@ -193,6 +193,7 @@ fun FullScreenImageViewer(
     isDownloading: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
+    if (closedByAccountChange(onDismiss)) return
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -312,7 +313,7 @@ fun FullScreenGallery(
     indiceInicial: Int = 0,
     descricao: String? = null,
 ) {
-    if (fotos.isEmpty()) return
+    if (fotos.isEmpty() || closedByAccountChange(onDismiss)) return
     val paginas = androidx.compose.foundation.pager.rememberPagerState(
         initialPage = paginaInicialDaGaleria(indiceInicial, fotos.size),
         pageCount = { fotos.size },

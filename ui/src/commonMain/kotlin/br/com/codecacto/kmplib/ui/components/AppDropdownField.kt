@@ -248,7 +248,7 @@ private fun AncoraDeMenu(
         }
 
         DropdownMenu(
-            expanded = aberto,
+            expanded = aberto && !closedByAccountChange { aberto = false },
             onDismissRequest = { aberto = false },
             // O menu é um `Popup` — outra janela; religa o `testTagsAsResourceId` da raiz.
             modifier = Modifier

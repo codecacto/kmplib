@@ -65,7 +65,7 @@ fun ConfirmationDialog(
     dismissOnClickOutside: Boolean = true,
     primaryContentColor: Color = readableContentColorFor(primaryColor),
 ) {
-    if (show) {
+    if (show && !closedByAccountChange(onDismiss)) {
         Dialog(
             onDismissRequest = onDismiss,
             properties = DialogProperties(
@@ -281,7 +281,7 @@ fun InputDialog(
     isPassword: Boolean = false,
     keepTextLocally: Boolean = true,
 ) {
-    if (show) {
+    if (show && !closedByAccountChange(onDismiss)) {
         AlertDialog(
             onDismissRequest = onDismiss,
             title = { Text(title, modifier = Modifier.testTag(DialogTestTags.TITULO)) },

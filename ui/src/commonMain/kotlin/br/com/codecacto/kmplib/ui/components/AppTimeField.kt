@@ -321,6 +321,7 @@ internal fun TimePickerDialogCore(
     title: String? = null,
     pickerModifier: Modifier = Modifier,
 ) {
+    if (closedByAccountChange(onDismiss)) return
     val initial = remember { initialPickerTime(selectedTime, minTime, maxTime, nowLocalTime()) }
     val state = rememberTimePickerState(
         initialHour = initial.hour,

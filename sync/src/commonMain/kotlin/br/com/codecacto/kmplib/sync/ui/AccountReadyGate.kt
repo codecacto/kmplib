@@ -17,6 +17,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -45,6 +46,8 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_account_ready_write_re
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_ready_write_refused_ok
 import br.com.codecacto.kmplib.sync.AccountChangedException
 import br.com.codecacto.kmplib.sync.SyncStore
+import br.com.codecacto.kmplib.ui.KmpLibUiInternalApi
+import br.com.codecacto.kmplib.ui.components.LocalAccountChanging
 import br.com.codecacto.kmplib.ui.locale.kmpStringResource
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
@@ -73,13 +76,16 @@ object AccountReadyGateTestTags {
  * - Fundo opaco, sem toque, sem teclado e fora do leitor de tela. **Nunca libera por prazo**: depois de alguns segundos
  *   explica e oferece "Sair", e segue coberta até [onSignedOut] terminar.
  * - Mostra "Não foi salvo. Tente de novo." a cada gravação da pessoa recusada ([SyncStore.refusedWrites]).
- * - Diálogo, folha e menu do [content] abrem em janela própria e não são cobertos: feche-os na troca de conta.
+ * - Diálogo, folha, menu e visor de foto da `kmplib-ui` abertos dentro do [content] (`AppAlertDialog`, `AppBottomSheet`,
+ *   `ConfirmationDialog`…) se fecham sozinhos, chamando o `onDismiss` deles. Janela aberta direto pelo Compose
+ *   (`AlertDialog`, `Dialog`, `ModalBottomSheet`) não é alcançada: troque pela da lib ou feche-a na troca.
  * - Só para app que chama `setAccountScope`. No que não declara dono, a cobertura não sairia com alguém logado.
  *
  * @param signOut encerra a sessão, com a limpeza do produto. `false` ou exceção = a sessão continua aberta: a tela segue
  *   coberta e a pessoa pode tentar de novo.
  * @param onSignedOut leva à tela de entrar e só retorna quando ela estiver na frente.
  */
+@OptIn(KmpLibUiInternalApi::class)
 @Composable
 fun AccountReadyGate(
     store: SyncStore,
@@ -97,7 +103,9 @@ fun AccountReadyGate(
     val covered = !ready || leaving
 
     Box(modifier.fillMaxSize()) {
-        Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) { content() }
+        Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) {
+            CompositionLocalProvider(LocalAccountChanging provides covered, content = content)
+        }
         if (covered) {
             Cover(leaving = leaving, failed = failed) {
                 if (leaving) return@Cover

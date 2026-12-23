@@ -67,6 +67,8 @@ import br.com.codecacto.kmplib.platform.automation.exposeTestTagsAsResourceId
 // No iOS o modificador é o próprio `Modifier` (a `testTag` já vira `accessibilityIdentifier` em
 // qualquer janela) — as funções delegam ao original sem custo.
 //
+// Dentro do `AccountReadyGate` (kmplib-sync), fecham-se sozinhas na troca de conta (2.406.0).
+//
 // Não acrescentam id nenhum: o `testTag` é do app (no `modifier` ou nos filhos). Também não mudam
 // comportamento (teclado, insets, cores) — por isso são seguras de trocar por `sed`.
 // ─────────────────────────────────────────────────────────────────────────────────────────────────
@@ -93,6 +95,7 @@ fun AppAlertDialog(
     tonalElevation: Dp = AlertDialogDefaults.TonalElevation,
     properties: DialogProperties = DialogProperties(),
 ) {
+    if (closedByAccountChange(onDismissRequest)) return
     AlertDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = confirmButton,
@@ -120,6 +123,7 @@ fun AppBasicAlertDialog(
     properties: DialogProperties = DialogProperties(),
     content: @Composable () -> Unit,
 ) {
+    if (closedByAccountChange(onDismissRequest)) return
     BasicAlertDialog(
         onDismissRequest = onDismissRequest,
         modifier = modifier.exposeTestTagsAsResourceId(),
@@ -141,6 +145,7 @@ fun AppDialog(
     properties: DialogProperties = DialogProperties(),
     content: @Composable () -> Unit,
 ) {
+    if (closedByAccountChange(onDismissRequest)) return
     Dialog(onDismissRequest = onDismissRequest, properties = properties) {
         // Sem `modifier` no `Dialog`/`Popup`: um nó só com a flag. `propagateMinConstraints`
         // repassa as restrições da janela ao conteúdo — o tamanho medido é o mesmo de antes.
@@ -166,6 +171,7 @@ fun AppDatePickerDialog(
     properties: DialogProperties = DialogProperties(usePlatformDefaultWidth = false),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (closedByAccountChange(onDismissRequest)) return
     DatePickerDialog(
         onDismissRequest = onDismissRequest,
         confirmButton = confirmButton,
@@ -201,6 +207,7 @@ fun AppModalBottomSheet(
     properties: ModalBottomSheetProperties = ModalBottomSheetProperties(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (closedByAccountChange(onDismissRequest)) return
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         modifier = modifier.exposeTestTagsAsResourceId(),
@@ -238,6 +245,7 @@ fun AppDropdownMenu(
     border: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (expanded && closedByAccountChange(onDismissRequest)) return
     DropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -281,6 +289,7 @@ fun ExposedDropdownMenuBoxScope.AppExposedDropdownMenu(
     border: BorderStroke? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
+    if (expanded && closedByAccountChange(onDismissRequest)) return
     ExposedDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
@@ -305,6 +314,7 @@ fun AppPopup(
     properties: PopupProperties = PopupProperties(),
     content: @Composable () -> Unit,
 ) {
+    if (closedByAccountChange(onDismissRequest)) return
     Popup(alignment = alignment, offset = offset, onDismissRequest = onDismissRequest, properties = properties) {
         // Sem `modifier` no `Dialog`/`Popup`: um nó só com a flag. `propagateMinConstraints`
         // repassa as restrições da janela ao conteúdo — o tamanho medido é o mesmo de antes.
@@ -320,6 +330,7 @@ fun AppPopup(
     properties: PopupProperties = PopupProperties(),
     content: @Composable () -> Unit,
 ) {
+    if (closedByAccountChange(onDismissRequest)) return
     Popup(popupPositionProvider = popupPositionProvider, onDismissRequest = onDismissRequest, properties = properties) {
         // Sem `modifier` no `Dialog`/`Popup`: um nó só com a flag. `propagateMinConstraints`
         // repassa as restrições da janela ao conteúdo — o tamanho medido é o mesmo de antes.

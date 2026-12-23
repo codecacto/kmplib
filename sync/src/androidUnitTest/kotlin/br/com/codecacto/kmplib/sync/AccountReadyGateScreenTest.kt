@@ -9,6 +9,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.AndroidComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -24,16 +27,20 @@ import br.com.codecacto.kmplib.core.identity.SignedInAccount
 import br.com.codecacto.kmplib.sync.db.SyncDatabase
 import br.com.codecacto.kmplib.sync.ui.AccountReadyGate
 import br.com.codecacto.kmplib.sync.ui.AccountReadyGateTestTags
+import br.com.codecacto.kmplib.ui.components.AppAlertDialog
+import br.com.codecacto.kmplib.ui.components.AppBottomSheet
+import br.com.codecacto.kmplib.ui.components.AppDialog
+import br.com.codecacto.kmplib.ui.components.AppDropdownMenu
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlinx.coroutines.CompletableDeferred
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
 
 /** A cobertura da troca de conta, com toque, em celular pequeno. */
 @OptIn(ExperimentalTestApi::class)
@@ -136,6 +143,56 @@ class AccountReadyGateScreenTest {
         waitForIdle()
         onNodeWithTag(AccountReadyGateTestTags.WRITE_REFUSED).assertDoesNotExist()
         assertEquals(0, store.refusedWrites.value)
+    }
+
+    @Test
+    fun `janelas da lib se fecham na troca e nao voltam na conta nova`() {
+        var dialogo by mutableStateOf(true)
+        var folha by mutableStateOf(false)
+        var menu by mutableStateOf(false)
+        conteudo = {
+            AccountReadyGate(store, signOut = { true }, onSignedOut = {}) {
+                Text("tela")
+                if (dialogo) AppAlertDialog(onDismissRequest = { dialogo = false }, confirmButton = {}, text = { Text("segredo no diálogo") })
+                AppBottomSheet(isVisible = folha, onDismiss = { folha = false }) { Text("segredo na folha") }
+                AppDropdownMenu(expanded = menu, onDismissRequest = { menu = false }) { Text("segredo no menu") }
+            }
+        }
+        runAndroidComposeUiTest(Tela::class.java) {
+            onNodeWithText("segredo no diálogo").assertIsDisplayed()
+            for ((nome, conta) in listOf("segredo no diálogo" to "conta-b", "segredo na folha" to "conta-c", "segredo no menu" to "conta-d")) {
+                if (nome.endsWith("folha")) folha = true
+                if (nome.endsWith("menu")) menu = true
+                waitForIdle()
+                onNodeWithText(nome).assertExists()
+                SignedInAccount.publish(conta)
+                waitForIdle()
+                onNodeWithText(nome).assertDoesNotExist()
+                store.setAccountScope(conta)
+                waitForIdle()
+                onNodeWithText("tela").assertIsDisplayed()
+                onNodeWithText(nome).assertDoesNotExist()
+            }
+        }
+        assertEquals(listOf(false, false, false), listOf(dialogo, folha, menu), "dispensadas de vez")
+    }
+
+    @Test
+    fun `janela que nao aceita dispensa some na troca e volta depois`() {
+        conteudo = {
+            AccountReadyGate(store, signOut = { true }, onSignedOut = {}) {
+                AppDialog(show = true, onDismiss = {}) { Text("crie sua senha") }
+            }
+        }
+        runAndroidComposeUiTest(Tela::class.java) {
+            onNodeWithText("crie sua senha").assertIsDisplayed()
+            SignedInAccount.publish("conta-b")
+            waitForIdle()
+            onNodeWithText("crie sua senha").assertDoesNotExist()
+            store.setAccountScope("conta-b")
+            waitForIdle()
+            onNodeWithText("crie sua senha").assertIsDisplayed()
+        }
     }
 
     private companion object {

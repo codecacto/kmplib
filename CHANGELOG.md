@@ -42,9 +42,14 @@
     como "nenhum registro".
   - **Novo, `store.withAccount(api) { conta -> … }`:** baixar e gravar, ou enviar e marcar enviado, preso a uma conta. Dentro dele use
     `conta.api` e `conta.of(repositorio)`. **Obrigatório** onde `serverIdOf` é sempre nulo e o app grava o que baixou: ali a lib não
-    distingue o baixado do criado no aparelho. O que uma limpeza da conta apagou não volta.
+    distingue o baixado do criado no aparelho, e o baixado esperaria e entraria na conta nova. Vale hoje para **RondAki, GotaScan,
+    VazaoCerta, MeuCacambeiro, MinhaBoleia e AppDoPersonal**: ao subir, cada download gravado por `LocalRepository` entra em
+    `withAccount`. O que uma limpeza da conta apagou não volta.
   - **Novo, `AccountReadyGate` (`sync.ui`):** cobre a área logada até o espelho ser da conta da sessão, oferece "Sair" se demorar e
-    mostra "Não foi salvo. Tente de novo." a cada gravação recusada. Quatro idiomas. Diálogos e folhas abertos não são cobertos.
+    mostra "Não foi salvo. Tente de novo." a cada gravação recusada. Quatro idiomas. Diálogo, folha, menu e
+    visor de foto da `kmplib-ui` abertos dentro dele se fecham sozinhos na troca, pelo `onDismiss` de sempre. **Janela aberta direto
+    pelo Compose (`AlertDialog`, `Dialog`, `ModalBottomSheet`) não é coberta**: use a da lib (`AppAlertDialog` e afins). Os
+    menus do vídeo, a avaliação do app, o aviso de atualização e o anúncio em tela cheia seguem abertos: não mostram dado da conta.
   - `DefaultSyncEngine`: a página baixada, o cursor e as exclusões vão só para a conta que pediu. `RestUploadQueue`: o item que
     entrou sem ninguém na sessão vira falha visível, em vez de esperar para sempre.
   - **Não resolve sozinho:** chamada própria do app com `api` sem `boundTo(conta)` sai com a credencial de quem estiver na sessão.

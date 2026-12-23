@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import br.com.codecacto.kmplib.platform.automation.DialogTestTags
+import br.com.codecacto.kmplib.ui.components.closedByAccountChange
 import br.com.codecacto.kmplib.platform.automation.exposeTestTagsAsResourceId
 import br.com.codecacto.kmplib.ui.components.PhotoSource
 import br.com.codecacto.kmplib.ui.components.SegmentedControl
@@ -256,6 +257,7 @@ fun PhotoCompareDialog(
     formatDate: ((String) -> String)? = null,
     texts: PhotoCompareTexts = rememberPhotoCompareTexts(),
 ) {
+    if (closedByAccountChange(onDismiss)) return
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false),

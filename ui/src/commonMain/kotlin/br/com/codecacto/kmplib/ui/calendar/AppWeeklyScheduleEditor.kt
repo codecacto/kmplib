@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.ui.calendar
 
 import br.com.codecacto.kmplib.platform.automation.exposeTestTagsAsResourceId
+import br.com.codecacto.kmplib.ui.components.closedByAccountChange
 import br.com.codecacto.kmplib.platform.automation.DialogTestTags
 import androidx.compose.ui.platform.testTag
 import androidx.compose.foundation.layout.Arrangement
@@ -264,7 +265,7 @@ private fun CopyDayMenu(
             Text(label)
         }
         DropdownMenu(
-            expanded = expanded,
+            expanded = expanded && !closedByAccountChange { expanded = false },
             onDismissRequest = { expanded = false },
             // O menu é um `Popup` — outra janela; religa o `testTagsAsResourceId` da raiz.
             modifier = Modifier
