@@ -20,6 +20,14 @@
   mistura, já composta sobre a superfície do tema). Translúcidos, deixavam ver a sombra por dentro do botão flutuante. Sobre
   a superfície a cor é igual; sobre outro fundo muda pouco. **Atenção:** `primaryContainer.copy(alpha = …)` antes devolvia a
   marca pura naquela opacidade e agora devolve o tom claro: troque por `primary.copy(alpha = …)`.
+- **auth, exclusão da conta: aviso da assinatura, opcional e desligado.** A assinatura feita pela loja do aparelho não para com
+  a exclusão, e só quem assinou cancela. Com `AccountDeletionGate(renewal = …)`, a tela dos 30 dias mostra a situação, "Cancelar a
+  renovação da assinatura" (cartão, com pergunta antes, uma por vez, e nova consulta depois) e "Gerenciar assinatura" (loja).
+  Com `AccountDeletionDialog(renewal = rememberAccountRenewalController(repo))`, o mesmo aviso aparece já no pedido, sem botão de
+  cancelar: o pedido já para a renovação no cartão. Use `RestAccountRenewalRepository` (`GET {me}/renewal` e `POST
+  /v1/subscription/cancel`, contrato do `RenewalStop` da backlib e da weblib 0.383.0). Servidor sem a rota: nada muda. **Antes de
+  ligar:** o backend libera as duas rotas para a conta na carência (`extraAllowedPaths`). No computador, passe
+  `onManageSubscription = null` à tela.
 - **ui, `AppColorPalette(brandSurfaceContainers = true)`, opcional e desligado:** no tema sem superfícies próprias, os cartões,
   menus e diálogos do Material saem com um toque da cor do app, em vez do lilás padrão.
 

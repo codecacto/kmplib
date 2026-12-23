@@ -95,11 +95,13 @@ sealed interface AccountDeletionGateEffect {
  *
  * @param recentAuth o coordenador do app (`ownAuth.recentAuth(social)`, normalmente o `single` do
  *   Koin). `null` = sem reautenticação aqui.
+ * @param renewal liga o aviso da renovação da assinatura na tela dos 30 dias. `null` (default) = a tela de sempre.
  */
 class AccountDeletionGateViewModel(
     private val repository: AccountDeletionRepository,
     private val deletionState: AccountDeletionState = AccountDeletionState.Shared,
     recentAuth: RecentAuthCoordinator? = null,
+    renewal: AccountRenewalRepository? = null,
 ) : BaseViewModel<AccountDeletionGateState, AccountDeletionGateAction, AccountDeletionGateEffect>(
     AccountDeletionGateState(pending = deletionState.pending.value),
 ) {
@@ -108,6 +110,9 @@ class AccountDeletionGateViewModel(
      * o `RecentAuthHost`; mora aqui para sobreviver à rotação junto com a restauração em curso.
      */
     val recentAuthState: RecentAuthState? = recentAuth?.let { RecentAuthState(it) }
+
+    /** A renovação da assinatura; `null` = desligada. Mora aqui para o cancelamento em curso sobreviver à rotação. */
+    val renewalController: AccountRenewalController? = renewal?.let { AccountRenewalController(it, viewModelScope) }
 
     private var checkedAccount: Any? = null
     private var hasAccount = false
@@ -124,6 +129,8 @@ class AccountDeletionGateViewModel(
                         isRestoring = if (status == null) false else isRestoring,
                     )
                 }
+                // Só com a conta na carência; saiu dela, o que se sabia não vale mais.
+                if (status != null) renewalController?.load() else renewalController?.reset()
             }
         }
     }
@@ -144,17 +151,23 @@ class AccountDeletionGateViewModel(
         checkedAccount = accountKey
         checkJob?.cancel()
         // O bloqueio era da conta anterior (ou de ninguém): a seguinte não o herda.
-        if (trocou || accountKey == null) deletionState.clear()
+        if (trocou || accountKey == null) {
+            deletionState.clear()
+            renewalController?.reset()
+        }
         if (accountKey == null) return
         checkJob = viewModelScope.launch {
-            repository.deletionStatus().onFailure {
-                AppLogger.w(TAG, "Consulta da exclusão após o login falhou; o 403 do servidor cobre")
-            }
+            repository.deletionStatus()
+                // A conta seguinte com a MESMA situação não muda o estado observado: a leitura parte daqui.
+                .onSuccess { if (it.pending) renewalController?.load() }
+                .onFailure { AppLogger.w(TAG, "Consulta da exclusão após o login falhou; o 403 do servidor cobre") }
         }
     }
 
+    private val isCancelingRenewal: Boolean get() = renewalController?.state?.value?.isCanceling == true
+
     private fun restore() {
-        if (currentState.isRestoring || currentState.pending == null) return
+        if (currentState.isRestoring || currentState.pending == null || isCancelingRenewal) return
         setState { copy(isRestoring = true, restoreError = null) }
         viewModelScope.launch {
             val reauth = recentAuthState
@@ -179,7 +192,7 @@ class AccountDeletionGateViewModel(
     }
 
     private fun signOut() {
-        if (currentState.isRestoring) return
+        if (currentState.isRestoring || isCancelingRenewal) return
         checkJob?.cancel()
         // O bloqueio NÃO sai aqui: a cobertura fica até a sessão acabar de fato (a conta vira `null`
         // em [AccountChanged]) — tirá-la antes mostraria a área logada por um instante, e as chamadas

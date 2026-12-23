@@ -66,6 +66,7 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_account_pending_remain
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_pending_remaining_one_day
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_pending_title
 import br.com.codecacto.kmplib.auth.RecentAuthCoordinator
+import br.com.codecacto.kmplib.platform.getUrlLauncher
 import br.com.codecacto.kmplib.ui.components.AppButton
 import br.com.codecacto.kmplib.ui.components.AppOutlinedButton
 import br.com.codecacto.kmplib.ui.components.RecentAuthHost
@@ -202,6 +203,9 @@ fun AccountDeletionDialog(
  * `emailCode.handleFailure(e)` (código errado/vencido/esgotado vai para o campo) e, se devolver `false`,
  * mostre a frase em [errorMessage]. O código válido dispensa a reautenticação por senha (servidor).
  *
+ * [renewal] (opcional, desligado por padrão) avisa da assinatura: a da loja do aparelho **não para com a exclusão**, e só
+ * quem assinou cancela, lá. Passe `rememberAccountRenewalController(repositório)`; não impede nem atrasa o pedido.
+ *
  * [emailCode] `null` = o diálogo de antes (só a palavra; [onConfirm] recebe `code = null`) — para o
  * projeto cujo servidor ainda não ligou `AccountDeletionConfig(emailCode = true)`.
  *
@@ -224,8 +228,9 @@ fun AccountDeletionDialog(
     errorMessage: String? = null,
     codeTexts: SensitiveCodeTexts = rememberSensitiveCodeTexts(),
     confirmWithCodeText: String = kmpStringResource(Res.string.kmplib_account_deletion_code_confirm),
+    renewal: AccountRenewalController? = null,
 ) {
-    if (emailCode == null) {
+    if (emailCode == null && renewal == null) {
         AccountDeletionDialog(
             show = show,
             onDismiss = onDismiss,
@@ -244,12 +249,14 @@ fun AccountDeletionDialog(
         if (!show) {
             typed = ""
             noCodigo = false
-            emailCode.reset()
+            emailCode?.reset()
+            renewal?.reset()
         }
     }
-    val codigo by emailCode.state.collectAsState()
+    LaunchedEffect(show, renewal) { if (show) renewal?.load() }
+    val codigo = emailCode?.state?.collectAsState()?.value
     val confere = typedConfirmationMatches(typed, confirmationWord)
-    val confirmar = { if (confere && codigo.canSubmit && !isLoading) onConfirm(typed, codigo.code) }
+    val confirmar = { if (confere && codigo?.canSubmit != false && !isLoading) onConfirm(typed, codigo?.code) }
 
     AppDialog(
         show = show,
@@ -259,29 +266,41 @@ fun AccountDeletionDialog(
         dismissOnBackPress = !isLoading,
         modifier = modifier,
     ) {
-        if (!noCodigo) {
-            DialogMessage(texts.message)
-            DialogWordField(
-                typed = typed,
-                onTyped = { typed = it },
-                label = texts.fieldLabel,
-                placeholder = confirmationWord,
-                error = accountDeletionFieldError(typed, confirmationWord, texts.fieldError),
-                enabled = !isLoading,
-            )
+        if (emailCode == null || !noCodigo) {
+            // Com o aviso da assinatura o texto cresce: só ele rola, e os botões ficam sempre à vista.
+            val rolagem = rememberScrollState()
+            Column(
+                modifier = if (renewal == null) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rolagem),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(16.dp),
+            ) {
+                DialogMessage(texts.message)
+                renewal?.let { AccountRenewalNotice(it, beforeRequest = true, enabled = !isLoading) }
+                DialogWordField(
+                    typed = typed,
+                    onTyped = { typed = it },
+                    label = texts.fieldLabel,
+                    placeholder = confirmationWord,
+                    error = accountDeletionFieldError(typed, confirmationWord, texts.fieldError),
+                    enabled = !isLoading,
+                )
+            }
+            if (emailCode == null) DialogError(errorMessage)
             DialogButtons(
                 dismissText = texts.cancel,
                 onDismiss = onDismiss,
-                confirmText = codeTexts.continueLabel,
+                confirmText = if (emailCode == null) texts.confirm else codeTexts.continueLabel,
                 onConfirm = {
-                    if (confere) {
+                    if (emailCode == null) {
+                        confirmar()
+                    } else if (confere) {
                         noCodigo = true
                         if (emailCode.state.value.sent == null) emailCode.request()
                     }
                 },
                 confirmEnabled = confere,
-                isLoading = false,
-                destructive = false,
+                isLoading = emailCode == null && isLoading,
+                destructive = emailCode == null,
             )
         } else {
             SensitiveCodeStep(controller = emailCode, enabled = !isLoading, texts = codeTexts, onDone = confirmar)
@@ -291,7 +310,7 @@ fun AccountDeletionDialog(
                 onDismiss = { noCodigo = false },
                 confirmText = confirmWithCodeText,
                 onConfirm = confirmar,
-                confirmEnabled = codigo.canSubmit,
+                confirmEnabled = codigo?.canSubmit == true,
                 isLoading = isLoading,
                 destructive = true,
             )
@@ -382,6 +401,8 @@ internal fun fillDaysTemplate(template: String, days: Int): String =
  *
  * [signOutIsPrimary] (2.302.0): a restauração só funciona entrando de novo — o **Sair** vira o botão
  * cheio e o **Restaurar** passa a contorno (continua tocável: a pessoa pode ter reautenticado).
+ *
+ * [renewal] (opcional) mostra a renovação da assinatura abaixo dos botões; [onManageSubscription] `null` = sem o botão da loja.
  */
 @OptIn(ExperimentalTime::class)
 @Composable
@@ -395,7 +416,12 @@ fun AccountPendingDeletionScreen(
     texts: AccountPendingDeletionTexts = rememberAccountPendingDeletionTexts(),
     nowEpochMillis: Long = remember(status) { Clock.System.now().toEpochMilliseconds() },
     signOutIsPrimary: Boolean = false,
+    renewal: AccountRenewalController? = null,
+    renewalTexts: AccountRenewalTexts = rememberAccountRenewalTexts(),
+    onManageSubscription: (() -> Unit)? = { getUrlLauncher().openSubscriptionManagement() },
 ) {
+    // Cancelar a renovação e restaurar/sair não correm juntos.
+    val cancelando = renewal?.state?.collectAsState()?.value?.isCanceling == true
     Surface(
         color = MaterialTheme.colorScheme.background,
         modifier = modifier.fillMaxSize().testTag(AccountDeletionTestTags.TELA),
@@ -463,7 +489,7 @@ fun AccountPendingDeletionScreen(
                     AppButton(
                         text = texts.signOut,
                         onClick = onSignOut,
-                        enabled = !isRestoring,
+                        enabled = !isRestoring && !cancelando,
                         modifier = Modifier.fillMaxWidth().testTag(AccountDeletionTestTags.BTN_SAIR),
                     )
                     Spacer(Modifier.height(16.dp))
@@ -471,6 +497,7 @@ fun AccountPendingDeletionScreen(
                         text = texts.restore,
                         onClick = onRestore,
                         isLoading = isRestoring,
+                        enabled = !cancelando,
                         modifier = Modifier.fillMaxWidth().testTag(AccountDeletionTestTags.BTN_RESTAURAR),
                     )
                 } else {
@@ -478,16 +505,26 @@ fun AccountPendingDeletionScreen(
                         text = texts.restore,
                         onClick = onRestore,
                         isLoading = isRestoring,
+                        enabled = !cancelando,
                         modifier = Modifier.fillMaxWidth().testTag(AccountDeletionTestTags.BTN_RESTAURAR),
                     )
                     Spacer(Modifier.height(16.dp))
                     TextButton(
                         onClick = onSignOut,
-                        enabled = !isRestoring,
+                        enabled = !isRestoring && !cancelando,
                         modifier = Modifier.height(48.dp).testTag(AccountDeletionTestTags.BTN_SAIR),
                     ) {
                         Text(text = texts.signOut)
                     }
+                }
+                renewal?.let {
+                    AccountRenewalNotice(
+                        controller = it,
+                        modifier = Modifier.padding(top = 16.dp),
+                        enabled = !isRestoring,
+                        texts = renewalTexts,
+                        onManageSubscription = onManageSubscription,
+                    )
                 }
             }
         }
@@ -524,6 +561,8 @@ fun AccountPendingDeletionScreen(
  * - **Sair** → [onSignOut]; o pedido de exclusão segue. A cobertura fica até [accountKey] virar `null`.
  * - [accountKey] é **obrigatório** (o id da conta logada, `null` deslogado): é o que dispara a consulta
  *   pós-login e impede a conta seguinte de herdar o bloqueio da anterior.
+ * - **Renovação da assinatura** (opcional, desligada por padrão): com [renewal], a tela mostra a situação, o botão de cancelar
+ *   a do cartão e "Gerenciar assinatura" para a da loja do aparelho, que não para com a exclusão. Servidor sem a rota: nada muda.
  * - A consulta que falha (sem rede) não bloqueia: o servidor recusa toda rota protegida com 403, e
  *   esse 403 cobre a tela.
  */
@@ -537,10 +576,13 @@ fun AccountDeletionGate(
     state: AccountDeletionState = AccountDeletionState.Shared,
     texts: AccountPendingDeletionTexts = rememberAccountPendingDeletionTexts(),
     recentAuth: RecentAuthCoordinator? = null,
+    renewal: AccountRenewalRepository? = null,
+    renewalTexts: AccountRenewalTexts = rememberAccountRenewalTexts(),
+    onManageSubscription: (() -> Unit)? = { getUrlLauncher().openSubscriptionManagement() },
     content: @Composable () -> Unit,
 ) {
     val viewModel = viewModel(key = GATE_VIEW_MODEL_KEY) {
-        AccountDeletionGateViewModel(repository, state, recentAuth)
+        AccountDeletionGateViewModel(repository, state, recentAuth, renewal)
     }
     AccountDeletionGate(
         viewModel = viewModel,
@@ -549,6 +591,8 @@ fun AccountDeletionGate(
         modifier = modifier,
         onRestored = onRestored,
         texts = texts,
+        renewalTexts = renewalTexts,
+        onManageSubscription = onManageSubscription,
         content = content,
     )
 }
@@ -562,6 +606,8 @@ fun AccountDeletionGate(
     modifier: Modifier = Modifier,
     onRestored: () -> Unit = {},
     texts: AccountPendingDeletionTexts = rememberAccountPendingDeletionTexts(),
+    renewalTexts: AccountRenewalTexts = rememberAccountRenewalTexts(),
+    onManageSubscription: (() -> Unit)? = { getUrlLauncher().openSubscriptionManagement() },
     content: @Composable () -> Unit,
 ) {
     val gate by viewModel.state.collectAsState()
@@ -600,6 +646,9 @@ fun AccountDeletionGate(
                     onSignOut = { viewModel.dispatch(AccountDeletionGateAction.SignOut) },
                     texts = texts,
                     signOutIsPrimary = gate.restoreError?.needsSignIn == true,
+                    renewal = viewModel.renewalController,
+                    renewalTexts = renewalTexts,
+                    onManageSubscription = onManageSubscription,
                 )
             }
             // O pedido de senha da restauração (2.302.0): janela própria, por cima da cobertura.

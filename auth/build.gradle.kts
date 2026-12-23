@@ -35,6 +35,14 @@ kotlin {
             implementation(libs.ktor.serialization.kotlinx.json)
         }
 
+        // Teste de TELA com o Android de verdade (Robolectric): o aviso da renovação na exclusão da conta.
+        androidUnitTest.dependencies {
+            @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+            implementation(compose.uiTest)
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.robolectric)
+        }
+
         androidMain.dependencies {
             // Credential Manager — o caminho oficial do Google Sign-In nativo no Android.
             implementation(libs.androidx.credentials)
@@ -52,4 +60,9 @@ kotlin {
             implementation(libs.jna.platform)
         } }
     }
+}
+
+android {
+    // O Robolectric lê o manifesto e os textos.
+    testOptions.unitTests.isIncludeAndroidResources = true
 }
