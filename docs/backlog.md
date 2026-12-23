@@ -5928,14 +5928,12 @@ e põe frase própria no lugar do "limite atingido". Proposta (aditiva): no ramo
   `awaitPremiumResolved()` na troca de conta.
 
 ## GAP-KM-SUBTOPBAR-TITULO: título longo cortado na barra das subtelas da família (23/dez/2026)
-- [ ] A `FamilySubTopBar` ainda corta título longo com reticências; a `FamilyTopBar` já cabe inteira desde a 2.405.2.
-  A correção está no ramo `proxima/subtopbar-titulo` (mesma régua, com testes). Entra na próxima versão que sair por outro
-  motivo; sozinha não justifica uma versão nova.
+- [x] 2.406.0: a `FamilySubTopBar` usa a mesma régua da `FamilyTopBar`.
 
 ## GAP-KM-CARTAO-LILAS: cartão lilás em app sem superfícies próprias (23/dez/2026)
 - [ ] **Decisão pendente do fundador:** ligar `brandSurfaceContainers` por padrão. O lilás é a cor padrão do Material
-  (`surfaceContainerHighest` `#E6E0E9`), que o `AppTheme` herda quando o app não informa `lightSurfaces`. A opção está no ramo
-  `proxima/subtopbar-titulo`, desligada. Ligar por padrão muda 46 apps e a casca; publicados numa loja: Meu Frete e Minha Voz.
+  (`surfaceContainerHighest` `#E6E0E9`), que o `AppTheme` herda quando o app não informa `lightSurfaces`. A opção existe desde a
+  2.406.0, desligada. Ligar por padrão muda 46 apps e a casca; publicados numa loja: Meu Frete e Minha Voz.
   Mudam só no escuro: Colinha do Voto e Rede de Ofertas.
-- [ ] Ao subir para a versão dos containers opacos, trocar `primaryContainer.copy(alpha = …)` por `primary.copy(alpha = …)`:
+- [ ] Ao subir para a 2.406.0 (containers opacos), trocar `primaryContainer.copy(alpha = …)` por `primary.copy(alpha = …)`:
   Como To (`HomeContent.kt`), Cardápio Digital (`ProductUpsell.kt`) e LocaSys (`PricingPolicyScreen.kt`).

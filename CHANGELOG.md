@@ -5,7 +5,15 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
-## Próxima versão — ainda não publicada
+## 2.406.0 — na troca de conta, nada é gravado no nome errado (2026-12-23)
+
+> **Muda sozinho ao subir:** a troca de conta no espelho (quem usa `setAccountScope`), senha nova com 8 caracteres, título longo
+> das subtelas da família, `valorPorExtenso` de R$ 101, contêineres opacos do tema, aviso `ToastStyle.BANNER`. **Só com chamada
+> nova:** `withAccount`, `AccountReadyGate`, `try…`, aviso da assinatura na exclusão, `refundPolicyUrl`, `brandSurfaceContainers`.
+>
+> **Provado** (no servidor): @@PROVA@@
+> **Não provado:** o app aberto em aparelho ou simulador e o link no Xcode.
+
 
 - **sync, troca de conta (defeito, segurança):** a troca de dono do espelho espera o pedido em curso. Entre o login e o fim dela,
   o que se gravava saía com o dono da conta anterior, ou sem dono, e o que ficava sem dono era adotado por quem entrasse
@@ -66,7 +74,9 @@
     pilha limpa. Quem envolver o app inteiro com a navegação dentro precisa tirar a tela inicial da sessão.
   - `DefaultSyncEngine`: a página baixada, o cursor e as exclusões vão só para a conta que pediu. `RestUploadQueue`: o item que
     entrou sem ninguém na sessão vira falha visível, em vez de esperar para sempre.
-  - **Não resolve sozinho:** chamada própria do app com `api` sem `boundTo(conta)` sai com a credencial de quem estiver na sessão.
+  - **Não resolve sozinho:** chamada própria do app com `api` sem `boundTo(conta)` sai com a credencial de quem estiver na sessão. E
+    `RestEntityMirror.removeHard` e `SyncStore.deleteHard` seguem sem recusa: confirmam, pelo id, a exclusão que o servidor já fez.
+    Recusá-los deixaria na fila de quem enviou um item já resolvido. Para a exclusão pedida na tela, use `delete` ou `tombstone`.
 - **familia, `FamilySubTopBar`:** o título longo das subtelas aparece inteiro, pela mesma régua da `FamilyTopBar` (encolhe até
   16 sp em uma linha e depois usa duas). Título curto não muda.
 - **core, `valorPorExtenso`:** R$ 101 sai "cento e um reais"; antes saía "cento e um real". O singular vale só para exatamente 1.

@@ -49,10 +49,11 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
-  # AO PUBLICAR a próxima versão, descomente com o número dela:
-  # - versao: <próxima>
-  #   motivo: "na troca de conta, o que se gravava saía com o dono da conta anterior ou sem dono"
-  #   simbolos: [setAccountScope]
+  # Senha nova com 8 é regra que o servidor já aplica; o título da subtela, o extenso de R$ 101 e o aviso BANNER são visuais
+  # ou raros: entram quando o app for tocado, sem piso.
+  - versao: 2.406.0
+    motivo: "na troca de conta, o que se gravava no aparelho saía com o dono da conta anterior ou sem dono, e podia passar para quem entrasse depois"
+    simbolos: [setAccountScope]
 
   - versao: 2.405.2
     motivo: "o app fecha no iPhone ao mostrar o campo de texto da família, do chat ou da vistoria"
