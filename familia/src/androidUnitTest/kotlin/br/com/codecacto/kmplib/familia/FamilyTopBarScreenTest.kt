@@ -20,6 +20,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runAndroidComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
+import br.com.codecacto.kmplib.familia.components.FamilySubTopBar
 import br.com.codecacto.kmplib.familia.components.FamilyTopBar
 import br.com.codecacto.kmplib.familia.theme.FamilyApp
 import br.com.codecacto.kmplib.familia.theme.FamilyTheme
@@ -51,7 +52,11 @@ class FamilyTopBarScreenTest {
             setContent {
                 CompositionLocalProvider(LocalDensity provides Density(1f, letra)) {
                     FamilyTheme(FamilyApp.entries.first(), darkTheme = false) {
-                        FamilyTopBar(nome, isPremium = false, onPremiumClick = {}, onMenuClick = {})
+                        if (subtela) {
+                            FamilySubTopBar(nome, onBack = {})
+                        } else {
+                            FamilyTopBar(nome, isPremium = false, onPremiumClick = {}, onMenuClick = {})
+                        }
                     }
                 }
             }
@@ -62,6 +67,7 @@ class FamilyTopBarScreenTest {
     fun preparar() {
         nome = "Jejuar"
         letra = 1f
+        subtela = false
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, Tela::class.java))
     }
@@ -71,8 +77,12 @@ class FamilyTopBarScreenTest {
     private fun AndroidComposeUiTest<Tela>.medir(titulo: String, letraDoAparelho: Float): TextLayoutResult {
         runOnUiThread { nome = titulo; letra = letraDoAparelho }
         waitForIdle()
-        onNodeWithTag("topo-menu").assertIsDisplayed()
-        onNodeWithTag("topo-selo-premium").assertIsDisplayed().assertHasClickAction()
+        if (subtela) {
+            onNodeWithTag("topo-voltar").assertIsDisplayed().assertHasClickAction()
+        } else {
+            onNodeWithTag("topo-menu").assertIsDisplayed()
+            onNodeWithTag("topo-selo-premium").assertIsDisplayed().assertHasClickAction()
+        }
         val medidas = mutableListOf<TextLayoutResult>()
         onNodeWithTag("topo-titulo").fetchSemanticsNode().config[SemanticsActions.GetTextLayoutResult].action!!(medidas)
         return medidas.single().also { assertEquals(titulo, it.layoutInput.text.text) }
@@ -118,7 +128,29 @@ class FamilyTopBarScreenTest {
         onNodeWithText("Premium").assertIsDisplayed()
     }
 
+    @Test
+    fun `subtela com titulo curto fica como antes`() {
+        subtela = true
+        naTela {
+            val m = medir("Configurações", 1f)
+            assertInteiro(m)
+            assertEquals(1, m.lineCount)
+            assertEquals(22.1f, m.layoutInput.style.fontSize.value, 0.01f)
+        }
+    }
+
+    @Test
+    fun `subtela com titulo longo aparece inteira`() {
+        subtela = true
+        naTela {
+            for (l in listOf(1f, 1.3f, 2f)) {
+                for (n in listOf("Sobre a tradução da Bíblia", "Configurações de notificação")) assertInteiro(medir(n, l))
+            }
+        }
+    }
+
     private companion object {
+        var subtela by mutableStateOf(false)
         var nome by mutableStateOf("Jejuar")
         var letra by mutableStateOf(1f)
     }

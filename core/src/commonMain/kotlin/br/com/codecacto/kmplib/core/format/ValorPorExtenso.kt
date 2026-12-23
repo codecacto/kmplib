@@ -84,15 +84,14 @@ private val CENTENAS = arrayOf(
 /**
  * Singular/plural da unidade "real".
  *
- * Contrato (tabela §2.2/§2.4/§2.7): singular **"real"** APENAS para `1` ("um real")
- * e `101` ("cento e um real"). Todas as demais terminações em "um" usam plural:
+ * Singular **"real"** APENAS para exatamente `1` ("um real"). Toda outra terminação em "um" usa plural:
  *  - `21` → "vinte e um **reais**".
- *  - `201` → "duzentos e um **reais**".
+ *  - `101` → "cento e um **reais**" (o contrato antigo dizia "real", por engano).
  *  - `1.000.001` → "um milhão e um **reais**".
  * (Esta regra é espelhada por `reaisNoSingular` na weblib — manter idêntica.)
  */
 private fun unidadeReal(reais: Long): String =
-    if (reais == 1L || reais == 101L) "real" else "reais"
+    if (reais == 1L) "real" else "reais"
 
 /**
  * Converte um grupo de 0..999 por extenso (com conjunção interna " e " — R7).

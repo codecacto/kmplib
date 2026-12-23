@@ -188,7 +188,7 @@ private const val TITLE_MIN_SP = 16f
 /** Piso final, na medida da tela: com a letra do aparelho muito grande o nome ainda aparece inteiro. */
 private val TitleFloor = 14.dp
 
-/** O título inteiro, sem partir palavra. Sem espaço nem em [TITLE_MIN_SP], chama [onNeedsRoom] uma vez. */
+/** O título inteiro, sem partir palavra. Com [canAskForRoom], sem espaço nem em [TITLE_MIN_SP], chama [onNeedsRoom] uma vez. */
 @Composable
 private fun FittedTitle(title: String, canAskForRoom: Boolean, onNeedsRoom: () -> Unit, modifier: Modifier = Modifier) {
     val style = FamilyTheme.type.hdT
@@ -223,7 +223,10 @@ private fun FittedTitle(title: String, canAskForRoom: Boolean, onNeedsRoom: () -
     }
 }
 
-/** Topo de subtela (`.hd.sub`): voltar + título; sem selo e sem menu. Ids `topo-voltar`, `topo-titulo`. */
+/**
+ * Topo de subtela (`.hd.sub`): voltar + título; sem selo e sem menu. O título cabe pela mesma régua da
+ * [FamilyTopBar]: encolhe até 16 sp em uma linha e depois usa duas. Título curto não muda. Ids `topo-voltar`, `topo-titulo`.
+ */
 @Composable
 fun FamilySubTopBar(
     title: String,
@@ -245,14 +248,7 @@ fun FamilySubTopBar(
         CompositionLocalProvider(LocalContentColor provides c.fg) {
             FamilyIconButton(FamilyIcons.Back, familiaString(Res.string.familia_back), onBack, testTag = "topo-voltar")
         }
-        Text(
-            title,
-            style = FamilyTheme.type.hdT,
-            color = c.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { heading() }.testTag("topo-titulo"),
-        )
+        FittedTitle(title, canAskForRoom = false, onNeedsRoom = {}, modifier = Modifier.weight(1f))
         actions()
     }
 }

@@ -7,8 +7,10 @@
 
 ## Próxima versão — ainda não publicada
 
-- **familia, `FamilySubTopBar` (pendente):** o título longo das subtelas ainda sai com reticências. A correção usa a régua da
-  `FamilyTopBar` e está pronta no ramo `proxima/subtopbar-titulo`; entra junto com a próxima versão que sair.
+- **familia, `FamilySubTopBar`:** o título longo das subtelas aparece inteiro, pela mesma régua da `FamilyTopBar` (encolhe até
+  16 sp em uma linha e depois usa duas). Título curto não muda.
+- **core, `valorPorExtenso`:** R$ 101 sai "cento e um reais"; antes saía "cento e um real". O singular vale só para exatamente 1.
+  A weblib tem a mesma correção, no ramo `proxima/valor-por-extenso`: as duas saem juntas.
 
 ## 2.405.2 — o campo de texto da família fechava o app no iPhone (2026-12-23)
 

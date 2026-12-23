@@ -56,7 +56,7 @@ class ValorPorExtensoTest {
         // 2.4 Centenas — "cem" vs "cento" e conjunção "e"
         10000L to "cem reais",
         10001L to "cem reais e um centavo",
-        10100L to "cento e um real",
+        10100L to "cento e um reais", // antes "real": o contrato estava errado, singular só para exatamente 1
         11000L to "cento e dez reais",
         11500L to "cento e quinze reais",
         19900L to "cento e noventa e nove reais",
@@ -105,11 +105,17 @@ class ValorPorExtensoTest {
         100000001L to "um milhão de reais e um centavo",
         110000000L to "um milhão e cem mil reais",
 
-        // Regressão paridade: "real" singular SÓ em 1 e 101; demais terminações em "um" → plural.
+        // Regressão paridade: "real" singular SÓ em 1; toda outra terminação em "um" → plural.
         20100L to "duzentos e um reais",
         30100L to "trezentos e um reais",
         90100L to "novecentos e um reais",
         110100L to "mil cento e um reais",
+        2101L to "vinte e um reais e um centavo",
+        10101L to "cento e um reais e um centavo",
+        10150L to "cento e um reais e cinquenta centavos",
+        100101L to "mil e um reais e um centavo",
+        10100000L to "cento e um mil reais",
+        10100000000L to "cento e um milhões de reais",
     )
 
     @Test
