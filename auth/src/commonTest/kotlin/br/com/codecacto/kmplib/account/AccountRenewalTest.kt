@@ -38,8 +38,8 @@ class AccountRenewalTest {
     private val cartao = AccountRenewal("a", AccountRenewalSituation.RENEWING, store = false, stopsWithAccount = true)
     private val loja = AccountRenewal("l", AccountRenewalSituation.NONE, store = true, stopsWithAccount = true)
 
-    private class Repo(vararg leituras: Result<List<AccountRenewal>>) : AccountRenewalRepository {
-        val fila = leituras.toMutableList()
+    private class Repo(primeira: Result<List<AccountRenewal>>, depois: Result<List<AccountRenewal>>? = null) : AccountRenewalRepository {
+        val fila = listOfNotNull(primeira, depois).toMutableList()
         var leituras = 0
         val cancelados = mutableListOf<String?>()
         var resposta: Result<Boolean> = Result.success(true)
