@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.405.1
+    motivo: "o app fecha ao tocar em Continuar nas boas-vindas com lembrete (2.403.0 a 2.405.0)"
+    simbolos: [FamilyOnboarding]
+
   - versao: 2.405.0
     motivo: "quem já tinha assinado em outro aparelho podia pagar de novo (a loja não era relida antes da compra), e a compra em dúvida de uma conta podia ser confirmada ou apagada por outra"
     simbolos: [PaywallHost, PaywallViewModel, FamilyPremiumScreen]

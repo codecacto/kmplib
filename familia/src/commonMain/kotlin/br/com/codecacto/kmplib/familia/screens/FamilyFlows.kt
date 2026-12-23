@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.familia.screens
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -23,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -102,8 +101,10 @@ fun FamilyOnboarding(
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             // Cada página tem a própria rolagem. O `verticalScroll` mantém a altura mínima do `weight`: conteúdo
-            // que cabe continua centralizado.
-            val scroll = key(page) { rememberScrollState() }
+            // que cabe continua centralizado. NUNCA `key(page) { rememberScrollState() }` devolvendo valor aqui: um
+            // grupo com chave no meio do layout desalinha a contagem dos filhos do Column, e a troca de página
+            // fechava o app (2.403.0 a 2.405.0).
+            val scroll = rememberSaveable(page, saver = ScrollState.Saver) { ScrollState(0) }
             Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll), verticalArrangement = Arrangement.spacedBy(if (page == 0) 24.dp else 22.dp, Alignment.CenterVertically)) {
                 if (page == 0) {
                     FamilyAppIcon(appIcon, 112.dp)

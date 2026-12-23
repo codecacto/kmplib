@@ -92,5 +92,17 @@ kotlin {
             // Voltar do sistema nas boas-vindas (mesma escolha do kmplib-ui e do kmplib-help).
             implementation(libs.compose.ui.backhandler)
         }
+        // Teste de TELA com o Android de verdade (Robolectric): a queda das boas-vindas só aparece ao recompor.
+        androidUnitTest.dependencies {
+            @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+            implementation(compose.uiTest)
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.robolectric)
+        }
     }
+}
+
+android {
+    // O Robolectric lê o manifesto, os textos e as fontes do kit.
+    testOptions.unitTests.isIncludeAndroidResources = true
 }

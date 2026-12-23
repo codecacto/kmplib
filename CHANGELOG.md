@@ -5,6 +5,20 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.405.1 — o "Continuar" das boas-vindas fechava o app (2026-12-22)
+
+> **Provado** (no servidor): teste de tela com toque (Robolectric, o Android de verdade): no código anterior 5 dos 6 casos
+> caem, com a correção passam os 6, e a suíte do módulo passa inteira; `iosArm64` compila. **Não provado:** aparelho e
+> simulador (a prova final é a do Mac, onde a queda foi achada, no Android e no iPhone).
+
+- **familia, `FamilyOnboarding` com lembrete (defeito da 2.403.0 à 2.405.0):** tocar em "Continuar" fechava o app
+  (`ArrayIndexOutOfBoundsException` dentro do Compose), no Android e no iPhone. A rolagem de cada página nascia de
+  `key(page) { rememberScrollState() }` no meio do `Column`, e a troca de página corrompia a composição. Agora é
+  `rememberSaveable(page, saver = ScrollState.Saver) { ScrollState(0) }`: cada página começa no topo, como antes. API igual.
+- **Não escreva `val x = key(k) { remember… }` dentro de um layout**, no app nem na lib: use a chave do próprio
+  `remember`/`rememberSaveable`. Na kmplib e nas cascas não há outro caso.
+- **testes:** o `kmplib-familia` ganhou teste de tela no `androidUnitTest` (com e sem lembrete, ida, volta, giro e rolagem).
+
 ## 2.405.0 — a compra confere a loja antes de vender, e a dúvida é da conta que comprou (2026-12-22)
 
 > Conferência de segurança: conforme (22/12).
