@@ -12,6 +12,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runAndroidComposeUiTest
+import br.com.codecacto.kmplib.core.initKmpLibCore
 import br.com.codecacto.kmplib.familia.screens.FamilyAboutScreen
 import br.com.codecacto.kmplib.familia.theme.FamilyApp
 import br.com.codecacto.kmplib.familia.theme.FamilyTheme
@@ -22,6 +23,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import java.util.Locale
+import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -51,10 +54,17 @@ class FamilyAboutScreenTest {
         }
     }
 
+    private val idiomaDoProcesso = Locale.getDefault()
+
+    @AfterTest
+    fun restaurar() = Locale.setDefault(idiomaDoProcesso)
+
     @BeforeTest
     fun preparar() {
         reembolso = null
         val app = RuntimeEnvironment.getApplication()
+        // O UrlLauncher lê o contexto do módulo core; sem ele o toque só registra a falha no log.
+        initKmpLibCore(app)
         initKmpLibPlatform(app)
         shadowOf(app.packageManager).addActivityIfNotPresent(ComponentName(app, Tela::class.java))
     }
@@ -104,11 +114,12 @@ class FamilyAboutScreenTest {
     fun `o rotulo sai nos quatro idiomas`() {
         reembolso = URL
         val rotulos = mapOf(
-            "pt-rBR" to "Política de reembolso", "pt-rPT" to "Política de reembolso",
-            "en-rUS" to "Refund policy", "es-rES" to "Política de reembolso",
+            "pt-BR" to "Política de reembolso", "pt-PT" to "Política de reembolso",
+            "en-US" to "Refund policy", "es-ES" to "Política de reembolso",
         )
         for ((idioma, rotulo) in rotulos) {
-            RuntimeEnvironment.setQualifiers("$idioma-w360dp-h640dp")
+            // O compose-resources escolhe a pasta pelo idioma do processo, que setQualifiers não troca.
+            Locale.setDefault(Locale.forLanguageTag(idioma))
             naTela { onNodeWithTag(AboutTestTags.BTN_REEMBOLSO).assertTextContains(rotulo) }
         }
     }

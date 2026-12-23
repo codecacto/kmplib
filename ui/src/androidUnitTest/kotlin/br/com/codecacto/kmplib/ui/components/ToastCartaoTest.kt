@@ -34,6 +34,7 @@ import androidx.core.view.WindowInsetsCompat
 import br.com.codecacto.kmplib.ui.theme.AppColorPalettes
 import br.com.codecacto.kmplib.ui.theme.AppTheme
 import br.com.codecacto.kmplib.ui.theme.ColorContrast
+import br.com.codecacto.kmplib.platform.automation.TopBarTestTags
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
