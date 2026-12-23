@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.firebase.auth
 
+import br.com.codecacto.kmplib.validation.PasswordValidator
 import br.com.codecacto.kmplib.core.locale.FactoryLocales
 import br.com.codecacto.kmplib.core.locale.appLanguageTag
 
@@ -74,10 +75,10 @@ fun authExceptionText(error: AuthException, languageTag: String = appLanguageTag
             "Este e-mail já está a ser utilizado",
         )
         AuthException.WeakPassword -> pick(
-            "Senha muito fraca. Use pelo menos 6 caracteres",
-            "Password is too weak. Use at least 6 characters",
-            "La contraseña es muy débil. Use al menos 6 caracteres",
-            "Palavra-passe demasiado fraca. Use pelo menos 6 caracteres",
+            "Senha muito fraca. Use pelo menos ${PasswordValidator.DEFAULT_MIN_LENGTH} caracteres",
+            "Password is too weak. Use at least ${PasswordValidator.DEFAULT_MIN_LENGTH} characters",
+            "La contraseña es muy débil. Use al menos ${PasswordValidator.DEFAULT_MIN_LENGTH} caracteres",
+            "Palavra-passe demasiado fraca. Use pelo menos ${PasswordValidator.DEFAULT_MIN_LENGTH} caracteres",
         )
         AuthException.TooManyRequests -> pick(
             "Muitas tentativas. Tente novamente mais tarde",

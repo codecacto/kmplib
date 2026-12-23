@@ -2214,7 +2214,7 @@ Pendências que este item deixa à vista (nenhuma bloqueia):
       **Correção:** usar `PasswordValidator.errorMessage(password, rules)` (que diz o mínimo real) e
       as strings do `composeResources`.
 
-- [ ] **CASCA-M-06 — divergência de senha mínima: kmplib valida 6, `backlib-auth-local` exige 8.**
+- [x] **CASCA-M-06 (lado da kmplib feito: padrão 8 no ramo `proxima/subtopbar-titulo`; o login não muda) — divergência de senha mínima: kmplib valida 6, `backlib-auth-local` exige 8.**
       Confirmado nos dois lados: `PasswordValidator.DEFAULT_MIN_LENGTH = 6`
       (`validation/PasswordValidator.kt:62`) × `AuthLocalConfig.minPasswordLength: Int = 8`
       (default; `require(minPasswordLength >= 6)`, ou seja, é configurável mas ninguém configura).

@@ -11,6 +11,11 @@
   16 sp em uma linha e depois usa duas). Título curto não muda.
 - **core, `valorPorExtenso`:** R$ 101 sai "cento e um reais"; antes saía "cento e um real". O singular vale só para exatamente 1.
   A weblib tem a mesma correção, no ramo `proxima/valor-por-extenso`: as duas saem juntas.
+- **core, `PasswordValidator`: o mínimo padrão passa de 6 para 8, só em cadastro e senha nova. Muda sozinho ao subir a versão.**
+  A backlib exige 8 (`minPasswordLength`): a tela aceitava 6 ou 7 e o servidor recusava. **O login não muda**, e quem já tem
+  senha de 6 ou 7 continua entrando (não use o validador em tela de login). `AuthException.WeakPassword` também passa a dizer 8.
+  Ao subir: texto próprio que diga "6 caracteres" precisa dizer 8, e teste de cadastro com senha curta também. Servidor que
+  aceite 6 (Firebase, Meu Barbeiro, Suzy): o cadastro no app só fica mais exigente; para manter 6, `PasswordRules(minLength = 6)`.
 - **ui, tema:** `primaryContainer`, `secondaryContainer`, `tertiaryContainer` e `errorContainer` agora são opacos (a mesma
   mistura, já composta sobre a superfície do tema). Translúcidos, deixavam ver a sombra por dentro do botão flutuante. Sobre
   a superfície a cor é igual; sobre outro fundo muda pouco. **Atenção:** `primaryContainer.copy(alpha = …)` antes devolvia a

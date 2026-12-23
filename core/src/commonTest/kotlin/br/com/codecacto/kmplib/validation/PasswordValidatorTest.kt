@@ -18,13 +18,23 @@ class PasswordValidatorTest {
         assertTrue(PasswordValidator.isValid("Test#2025"))
     }
 
-    // O default da fábrica cobra SÓ comprimento (>= 6). Composição obrigatória é opt-in via
+    // O default da fábrica cobra SÓ comprimento (>= 8 desde a versão seguinte à 2.405.2;
+    // era 6, menos do que a backlib exige, e o cadastro com 6 ou 7 era recusado pelo servidor). Composição obrigatória é opt-in via
     // PasswordRules.strong() — regra de negócio, não default (ver KDoc do validador).
     @Test
-    fun `isValid com o default aceita senha simples de 6 caracteres`() {
-        assertTrue(PasswordValidator.isValid("123456"))
-        assertTrue(PasswordValidator.isValid("senha1"))
-        assertTrue(PasswordValidator.isValid("abcdef"))
+    fun `isValid com o default aceita senha simples de 8 caracteres`() {
+        assertTrue(PasswordValidator.isValid("12345678"))
+        assertTrue(PasswordValidator.isValid("senha123"))
+        assertTrue(PasswordValidator.isValid("abcdefgh"))
+    }
+
+    @Test
+    fun `cadastro com 7 caracteres e recusado e com 8 passa`() {
+        assertEquals(8, PasswordValidator.DEFAULT_MIN_LENGTH)
+        assertFalse(PasswordValidator.isValid("senha12"))
+        assertEquals("A senha deve ter no mínimo 8 caracteres", PasswordValidator.errorMessage("senha12"))
+        assertTrue(PasswordValidator.isValid("senha123"))
+        assertEquals(null, PasswordValidator.errorMessage("senha123"))
     }
 
     @Test
@@ -59,14 +69,14 @@ class PasswordValidatorTest {
 
     @Test
     fun `errorMessage diz o minimo exigido em vez de 'senha fraca'`() {
-        assertEquals("A senha deve ter no mínimo 6 caracteres", PasswordValidator.errorMessage("12345"))
-        assertEquals("A senha deve ter no mínimo 8 caracteres",
-            PasswordValidator.errorMessage("1234567", PasswordRules(minLength = 8)))
+        assertEquals("A senha deve ter no mínimo 8 caracteres", PasswordValidator.errorMessage("1234567"))
+        assertEquals("A senha deve ter no mínimo 6 caracteres",
+            PasswordValidator.errorMessage("12345", PasswordRules(minLength = 6)))
     }
 
     @Test
     fun `errorMessage devolve null quando a senha passa`() {
-        assertEquals(null, PasswordValidator.errorMessage("123456"))
+        assertEquals(null, PasswordValidator.errorMessage("12345678"))
     }
 
     @Test
@@ -89,7 +99,7 @@ class PasswordValidatorTest {
 
     @Test
     fun `validate returns TooShort for short password`() {
-        val result = PasswordValidator.validate("Ab1!")   // 4 chars — abaixo do mínimo padrão (6)
+        val result = PasswordValidator.validate("Ab1!")   // 4 chars — abaixo do mínimo padrão (8)
         assertEquals(1, result.size)
         assertTrue(result[0] is PasswordValidator.ValidationError.TooShort)
     }

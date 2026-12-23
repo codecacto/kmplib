@@ -618,7 +618,7 @@ class OwnAuthApi internal constructor(
                     doCodigo ?: phraseOf(envelope) ?: texts.invalidResetToken,
                     serverCode,
                 )
-                // Validação do backend (ex.: "A senha deve ter ao menos 6 caracteres") — mostrar o motivo
+                // Validação do backend (ex.: "A senha deve ter ao menos 8 caracteres") — mostrar o motivo
                 // real, que é justamente o que a pessoa precisa saber para corrigir.
                 suffix.startsWith("register") || suffix.startsWith("password") -> weakPassword()
                 else -> serverFailure(texts, status, envelope)

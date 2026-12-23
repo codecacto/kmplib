@@ -133,7 +133,7 @@ data class OwnAuthTexts(
     val emailAlreadyInUse: String = "Este e-mail já está em uso.",
     /**
      * Só entra em cena se o servidor NÃO explicar o motivo — o `OwnAuthApi` prefere a mensagem do
-     * backend, que sabe o mínimo real ("A senha deve ter ao menos 6 caracteres"). "Senha fraca" não
+     * backend, que sabe o mínimo real ("A senha deve ter ao menos 8 caracteres"). "Senha fraca" não
      * diz a ninguém o que corrigir.
      */
     val weakPassword: String = "A senha não atende aos requisitos mínimos.",

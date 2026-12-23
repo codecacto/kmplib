@@ -1,17 +1,21 @@
 package br.com.codecacto.kmplib.validation
 
 /**
- * Validador de senha com regras configuráveis.
+ * Validador de senha **de cadastro e de senha nova**, com regras configuráveis.
  *
  * **Padrão da fábrica = só comprimento mínimo ([DEFAULT_MIN_LENGTH] caracteres).** Exigir maiúscula,
  * dígito e caractere especial é opt-in ([PasswordRules.strong]), nunca o default: a composição
  * obrigatória cria atrito no cadastro sem ganho real de segurança (NIST SP 800-63B desaconselha), e
  * o produto sofre na conversão. Quem quiser cobrar força pede explicitamente.
  *
+ * **Nunca no login.** Quem já tem senha de 6 ou 7 (o padrão antigo, a senha temporária `123456`, o
+ * Firebase) precisa continuar entrando: o login só confere se o campo está preenchido, e quem julga
+ * a senha é o servidor.
+ *
  * ```kotlin
- * PasswordValidator.isValid("123456")                        // true — 6 caracteres bastam
- * PasswordValidator.errorMessage("123")                      // "A senha deve ter no mínimo 6 caracteres"
- * PasswordValidator.isValid("abc", PasswordRules(minLength = 8))   // regra própria do app
+ * PasswordValidator.isValid("12345678")                      // true — 8 caracteres bastam
+ * PasswordValidator.errorMessage("1234567")                  // "A senha deve ter no mínimo 8 caracteres"
+ * PasswordValidator.isValid("abc", PasswordRules(minLength = 10))  // regra própria do app
  * PasswordValidator.validate("senha", PasswordRules.strong())      // aí sim cobra composição
  * ```
  *
@@ -58,14 +62,17 @@ object PasswordValidator {
         data object MissingSpecialChar : ValidationError("Senha deve conter caractere especial")
     }
 
-    /** Mínimo padrão do ecossistema — o mesmo do backend (`AuthLocalConfig.minPasswordLength`). */
-    const val DEFAULT_MIN_LENGTH: Int = 6
+    /**
+     * Mínimo padrão do cadastro e da senha nova: o mesmo do backend (`AuthLocalConfig.minPasswordLength`,
+     * 8). Era 6, e a tela aceitava 6 ou 7 caracteres que o servidor recusava.
+     */
+    const val DEFAULT_MIN_LENGTH: Int = 8
 
     private val DEFAULT_RULES = PasswordRules()
 
     /**
      * Motivo da recusa, pronto para exibir no campo — ou `null` se a senha passa. Diz **o que
-     * corrigir** ("A senha deve ter no mínimo 6 caracteres"), em vez do inútil "senha fraca".
+     * corrigir** ("A senha deve ter no mínimo 8 caracteres"), em vez do inútil "senha fraca".
      */
     fun errorMessage(password: String, rules: PasswordRules = DEFAULT_RULES): String? = when {
         password.length < rules.minLength -> "A senha deve ter no mínimo ${rules.minLength} caracteres"

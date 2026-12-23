@@ -437,7 +437,7 @@ CpfValidator.remove("123.456.789-09")         // "12345678909"
 CnpjValidator.isValid("12.345.678/0001-95")  // suporta formato alfanumerico (2026)
 EmailValidator.isValid("user@email.com")
 PhoneValidator.isValid("11999999999")          // 11 digitos
-PasswordValidator.isValid("Senha@123")         // regras configuraveis
+PasswordValidator.isValid("Senha@123")         // cadastro e senha nova: minimo 8 (nunca no login)
 NameValidator.isValid("Joao", minLength = 2)
 NameValidator.validate("", minLength = 2)      // "Nome e obrigatorio"
 CrefitoValidator.isValid("123456F")            // 6 digitos + F/T (apps medicos)
