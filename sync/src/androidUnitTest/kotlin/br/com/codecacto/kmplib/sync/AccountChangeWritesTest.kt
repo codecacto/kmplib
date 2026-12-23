@@ -245,6 +245,60 @@ class AccountChangeWritesTest {
 
     // -- Recusa nunca calada ---------------------------------------------------------
 
+    // -- Apagar -------------------------------------------------------------------
+
+    @Test
+    fun `apagar durante a troca nunca leva a linha da conta anterior`() = runTest {
+        abrirApp()
+        entrar("conta-a")
+        store.setAccountScope("conta-a")
+        notas.put(Nota("a1", "da-a"))
+        entrar("conta-b") // o espelho ainda é da conta A
+        assertFailsWith<AccountChangedException> { notas.delete("a1") }
+        assertFailsWith<AccountChangedException> { notas.clear() }
+        assertFalse(notas.tryDelete("a1"))
+        store.transaction {
+            db.syncEntityQueries.setCursor("conta-a", "prova", "x")
+            notas.tryDelete("a1")
+        }
+        assertEquals("x", db.syncEntityQueries.getCursor("conta-a", "prova").executeAsOne().cursor, "a transação de quem chama fica")
+        assertEquals(mapOf("da-a" to "conta-a"), donos())
+        assertEquals(4, store.refusedWrites.value)
+        assertEquals(4, recusasNoLog())
+        assertEquals(0, currentTime, "apagar não espera")
+    }
+
+    @Test
+    fun `apagar sem dono recusa e depois da troca so alcanca a conta que entrou`() = runTest {
+        aPassouPorAqui()
+        entrar("conta-b")
+        assertFailsWith<AccountChangedException> { notas.delete("a1") }
+        assertFailsWith<AccountChangedException> { notas.clear() }
+        assertFalse(notas.tryDelete("a1"))
+        store.setAccountScope("conta-b")
+        notas.putAll(listOf(Nota("b1", "um"), Nota("b2", "dois"), Nota("b3", "tres")))
+        assertTrue(notas.tryDelete("b1"))
+        notas.delete("b2")
+        assertTrue(notas.tryDelete("a1"), "não é dela: nada a apagar")
+        assertEquals(mapOf("da-a" to "conta-a", "tres" to "conta-b"), donos())
+        notas.clear()
+        assertEquals(mapOf("da-a" to "conta-a"), donos())
+    }
+
+    @Test
+    fun `confirmar o envio apagando da fila alcanca a conta que enviou`() = runTest {
+        abrirApp()
+        entrar("conta-a")
+        store.setAccountScope("conta-a")
+        notas.putAll(listOf(Nota("op-1", "enviada"), Nota("op-2", "outra")))
+        store.withAccount(api()) { conta ->
+            entrar("conta-b")
+            store.setAccountScope("conta-b")
+            conta.of(notas).delete("op-1")
+        }
+        assertEquals(mapOf("outra" to "conta-a"), donos())
+    }
+
     @Test
     fun `recusa engolida continua no log e na contagem sem nenhuma tela`() = runTest {
         abrirApp()

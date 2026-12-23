@@ -25,12 +25,13 @@
     | `LocalRepository.put`/`putAll` de registro criado no aparelho (`serverIdOf` nulo) e `SyncEngine.enqueue` | espera até 5 s e grava na conta de quem estava na sessão no início da chamada | recusa na hora |
     | `LocalRepository.put`/`putAll` de registro com `serverIdOf` | recusa na hora | recusa na hora |
     | `putDirty`, `tombstone`, `upsert`, `replaceAll` (não são `suspend`) | recusa na hora | recusa na hora |
+    | `LocalRepository.delete` e `clear` | recusa na hora | recusa na hora |
     | resposta do servidor: `putClean` (devolve `false`), `mergeClean`, `reconcile`, `confirm` | descarta | descarta |
 
     A espera também recusa se a sessão mudar no meio ou se o registro já for de outra conta neste aparelho.
   - **A recusa é `AccountChangedException`**, um cancelamento: em `launch` encerra só aquela corrotina e a transação em volta se
     desfaz. Por isso `runCatching` e o `await` de um `async` podem engoli-la, e **fora de corrotina ela fecha o app**: ali use
-    `LocalRepository.tryPut`, `RestEntityMirror.tryPutDirty` ou `tryTombstone`, que devolvem `false`. Toda recusa sai no log (tag
+    `LocalRepository.tryPut` ou `tryDelete`, `RestEntityMirror.tryPutDirty` ou `tryTombstone`, que devolvem `false`. Toda recusa sai no log (tag
     `SyncOwner`, sem o id da conta) e a do que a pessoa escreveu conta em `store.refusedWrites`, mesmo engolida.
   - **`LegacyRowsPolicy.Adopt` só vale para a primeira conta do aparelho.** Se o banco já teve dono, a linha sem dono fica onde está
     (`countLegacyRows()`, com aviso no log): antes, a fila de uma pessoa podia passar para a seguinte. **Atenção:** o que o app grava

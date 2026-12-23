@@ -170,17 +170,40 @@ open class LocalRepository<T : Any>(
         }
     }
 
-    /** Remove (físico) o registro por id local. No-op se não existir. */
-    suspend fun delete(localId: String) {
-        store.deleteHard(entity.name, localId)
-    }
+    /**
+     * Remove (físico) o registro por id local. No-op se não existir.
+     *
+     * Durante a troca de conta lança [AccountChangedException], sem esperar (2.406.0): o que estava na tela é da conta
+     * anterior, e quem pede para apagar já pode ser outra pessoa. Para confirmar um envio (`fila.delete(id)` depois do
+     * sucesso), apague dentro do [SyncStore.withAccount] em que enviou; senão a operação fica na fila e sobe de novo.
+     */
+    suspend fun delete(localId: String) = deleteAsOwner(localId)
 
-    /** Remove TODOS os registros visíveis desta entidade (não toca outras entidades). */
-    suspend fun clear() {
-        store.transaction {
-            store.getVisible(entity.name).forEach { store.deleteHard(entity.name, it.local_id) }
+    /** [delete] para quem está FORA de corrotina, ou não quer exceção (2.406.0): `false` = nada foi apagado. */
+    fun tryDelete(localId: String): Boolean {
+        // Antes de abrir transação: recusa dentro dela desfaria também a transação de quem chamou.
+        if (store.isOwnerChanging) {
+            store.refuse(entity.name, madeHere = true)
+            return false
+        }
+        return try {
+            deleteAsOwner(localId)
+            true
+        } catch (_: AccountChangedException) {
+            false
         }
     }
+
+    /**
+     * Remove TODOS os registros visíveis desta entidade (não toca outras entidades). Durante a troca de conta lança
+     * [AccountChangedException] e nada é apagado (2.406.0). Limpeza de saída é do [SyncAccountDataPurger], que diz de quem.
+     */
+    suspend fun clear() = store.writeAs(store.accountScope.value, entity.name) {
+        store.getVisible(entity.name).forEach { store.deleteHard(entity.name, it.local_id) }
+    }
+
+    private fun deleteAsOwner(localId: String) =
+        store.writeAs(store.accountScope.value, entity.name) { store.deleteHard(entity.name, localId) }
 
     private fun upsert(model: T) {
         val clientId = entity.clientIdOf(model)
