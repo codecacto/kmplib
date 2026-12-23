@@ -97,6 +97,10 @@ mlkitTextRecognition = "16.0.1"
 # Leitura de código de barras (GAP-CV-M-01) — ML Kit Barcode Scanning com modelo EMBARCADO
 # (funciona offline no 1º uso; a variante play-services baixa o modelo sob demanda).
 mlkitBarcodeScanning = "17.3.0"
+# Rosto (`kmplib-face`): modelo de detecção embutido, funciona offline no 1º uso.
+mlkitFaceDetection = "16.1.7"
+# Motor do modelo de reconhecimento no Android (`kmplib-face`). minSdk 24, igual ao da lib.
+onnxruntime = "1.26.0"
 
 # SQLDelight (sync offline-first — T1a). 2.0.x suporta Kotlin 2.x / KMP Android+iOS.
 sqldelight = "2.0.2"
@@ -229,6 +233,8 @@ androidx-camera-view = { module = "androidx.camera:camera-view", version.ref = "
 androidx-camera-video = { module = "androidx.camera:camera-video", version.ref = "cameraX" }
 mlkit-text-recognition = { module = "com.google.mlkit:text-recognition", version.ref = "mlkitTextRecognition" }
 mlkit-barcode-scanning = { module = "com.google.mlkit:barcode-scanning", version.ref = "mlkitBarcodeScanning" }
+mlkit-face-detection = { module = "com.google.mlkit:face-detection", version.ref = "mlkitFaceDetection" }
+onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
 
 # SQLDelight (sync offline-first — T1a)
 sqldelight-runtime = { module = "app.cash.sqldelight:runtime", version.ref = "sqldelight" }

@@ -209,6 +209,11 @@ project(":kmplib-location-session").projectDir = file("location-session")
 include(":kmplib-alarm")
 project(":kmplib-alarm").projectDir = file("alarm")
 
+// `kmplib-face` — conferência do rosto no aparelho (detecção, prova de vida, assinatura, comparação). OPT-IN, fora do
+// umbrella: ML Kit Face Detection e ONNX Runtime são dezenas de MB nativos, e o dado é biométrico. O modelo não vem junto.
+include(":kmplib-face")
+project(":kmplib-face").projectDir = file("face")
+
 // `kmplib-desktop-update` (2.386.0) — atualização automática do app desktop Windows por MSI (major
 // upgrade silencioso, manifesto assinado Ed25519 na central). OPT-IN, fora do umbrella: só app desktop
 // declara; o código real é do alvo `jvm` (`kmplib.module.jvm`).
