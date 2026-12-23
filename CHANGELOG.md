@@ -11,9 +11,10 @@
 > das subtelas da família, `valorPorExtenso` de R$ 101, contêineres opacos do tema, aviso `ToastStyle.BANNER`. **Só com chamada
 > nova:** `withAccount`, `AccountReadyGate`, `try…`, aviso da assinatura na exclusão, `refundPolicyUrl`, `brandSurfaceContainers`.
 >
-> **Provado** (no servidor): @@PROVA@@
+> **Provado** (no servidor): a suíte inteira passa (6.687 testes em 41 módulos, 15 pulados, nenhuma falha); `iosArm64` e o Android de
+> release compilam nos 43 módulos; a trava de assinaturas do iPhone dá 0 em 28. Com as correções da troca de conta desfeitas no
+> código, em três rodadas, os testes caem (22 de 84, 21 de 59 e 1 de 28).
 > **Não provado:** o app aberto em aparelho ou simulador e o link no Xcode.
-
 
 - **sync, troca de conta (defeito, segurança):** a troca de dono do espelho espera o pedido em curso. Entre o login e o fim dela,
   o que se gravava saía com o dono da conta anterior, ou sem dono, e o que ficava sem dono era adotado por quem entrasse
