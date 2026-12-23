@@ -69,6 +69,10 @@ interface SyncStore {
      * Define a conta dona do espelho a partir de agora. Não apaga nada da conta anterior — o dado
      * dela apenas deixa de ser visível/drenável até ela voltar.
      *
+     * **Solte o dono (`null`) só na saída que a pessoa pediu.** Sessão que caiu sozinha (renovação recusada, prazo) não
+     * solta: com o dono declarado, o que se grava ainda é dela e volta quando ela entrar; sem dono, a linha não é
+     * de ninguém ([unownedWrites]) e não aparece mais. Se outra pessoa entrar, o espelho se fecha sozinho.
+     *
      * @param accountId id **opaco** da conta (nunca e-mail/CPF — o valor é persistido em claro no
      *   SQLite do aparelho). `null`/vazio volta ao bucket sem escopo.
      * @param legacy o que fazer com as linhas gravadas **antes** desta versão da lib
@@ -421,15 +425,25 @@ class SqlDelightSyncStore private constructor(
     internal val ownerGate: SyncOwnerGate? =
         if (pinnedAccount != null) null else SyncOwnerGate(accountScope, ::hadOwner)
 
+    internal fun isPinnedTo(account: String): Boolean = pinnedAccount == account
+
     /** O mesmo banco, com o dono fixo em [account]. */
     internal fun pinned(account: String, refusesErased: Boolean = false): SqlDelightSyncStore =
         SqlDelightSyncStore(db, ioDispatcher, account, shared, refusesErased)
 
-    private val erasuresAtBirth = erasuresOf(pinnedAccount)
+    /** As limpezas da conta que esta visão conhece: as de antes de ela nascer e as que ela mesma fez. */
+    private val knownErasures = MutableStateFlow(erasuresOf(pinnedAccount))
 
     private fun erasuresOf(conta: String?): Int = shared.erasures.value[conta] ?: 0
 
-    private fun registrarLimpeza(conta: String) = shared.erasures.update { it + (conta to (it[conta] ?: 0) + 1) }
+    private fun registrarLimpeza(conta: String) {
+        shared.erasures.update { it + (conta to (it[conta] ?: 0) + 1) }
+        // Soma, em vez de igualar: uma limpeza de fora que veio antes continua valendo.
+        if (conta == pinnedAccount) knownErasures.update { it + 1 }
+    }
+
+    /** Alguém de fora limpou esta conta do aparelho durante o trabalho da visão. */
+    private fun limpaPorFora(): Boolean = refusesErased && erasuresOf(pinnedAccount) != knownErasures.value
 
     override val accountReady: StateFlow<Boolean> get() = ownerGate?.ready ?: super.accountReady
 
@@ -630,8 +644,7 @@ class SqlDelightSyncStore private constructor(
     }
 
     private fun foiApagada(row: Synced_entity): Boolean =
-        refusesErased && erasuresOf(pinnedAccount) != erasuresAtBirth &&
-            getByLocalId(row.entity, row.local_id) == null && getByClientId(row.entity, row.client_id) == null
+        limpaPorFora() && getByLocalId(row.entity, row.local_id) == null && getByClientId(row.entity, row.client_id) == null
 
     override fun markClean(entity: String, localId: String, serverId: String?, updatedAt: String?, baseUpdatedAt: String?) {
         q.markClean(serverId, updatedAt, baseUpdatedAt, account, entity, localId)
@@ -659,7 +672,13 @@ class SqlDelightSyncStore private constructor(
 
     override fun rememberServerId(entity: String, clientId: String, serverId: String) {
         if (clientId.isBlank() || serverId.isBlank() || clientId == serverId) return
-        q.rememberRemap(account, clientId, serverId, entity)
+        q.transaction {
+            // A linha que ficou na limpeza ainda migra de id; a tradução da que foi apagada não volta.
+            if (limpaPorFora() && getByClientId(entity, clientId) == null && getByServerId(entity, serverId) == null) {
+                throw refuse(entity, madeHere = false)
+            }
+            q.rememberRemap(account, clientId, serverId, entity)
+        }
     }
 
     override fun resolveServerId(clientId: String): String? =
@@ -688,7 +707,9 @@ class SqlDelightSyncStore private constructor(
     override fun getCursor(entity: String): String? =
         q.getCursor(account, entity).executeAsOneOrNull()?.cursor
 
-    override fun setCursor(entity: String, cursor: String?) {
+    override fun setCursor(entity: String, cursor: String?) = q.transaction {
+        // Cursor sem as linhas que a limpeza levou: a próxima baixa não as traria de volta.
+        if (cursor != null && limpaPorFora()) throw refuse(entity, madeHere = false)
         q.setCursor(account, entity, cursor)
     }
 

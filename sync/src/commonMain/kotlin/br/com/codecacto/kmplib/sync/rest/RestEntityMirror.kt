@@ -259,8 +259,10 @@ class RestEntityMirror<T : Any>(
      *
      * @param read a leitura de onde [serverModels] veio ([readingList]): o que o servidor confirmou depois de ela
      *   começar (criação, edição ou exclusão) fica como está e se resolve na leitura seguinte.
+     * @return `false` se a lista foi descartada inteira porque o espelho está trocando de conta (2.406.0): não avance
+     *   cursor nem marque "atualizado".
      */
-    fun reconcile(serverModels: List<T>, read: RestListRead? = null) {
+    fun reconcile(serverModels: List<T>, read: RestListRead? = null): Boolean =
         unlessOwnerChanged { store.writeCopyAsOwner(name) {
             val serverIds = serverModels.mapTo(mutableSetOf()) { idOf(it) }
             // Remove linhas limpas locais que sumiram do servidor (soft-delete server-side refletido).
@@ -277,7 +279,6 @@ class RestEntityMirror<T : Any>(
                 if (existing == null || existing.dirty == 0L) writeClean(model, id, null, handle = id)
             }
         } }
-    }
 
     /**
      * Upsert LIMPO de [serverModels] **preservando** linhas com edição local pendente (dirty) — a
@@ -285,8 +286,10 @@ class RestEntityMirror<T : Any>(
      * com paginação/busca **server-side pura** (o espelho é cache PARCIAL de janelas visitadas, não o
      * dataset completo): ali apagar "o que não veio nesta página" removeria itens de outras páginas.
      * Diferente da [reconcile], que assume o conjunto COMPLETO e pode `deleteHard` os ausentes.
+     *
+     * @return ver [reconcile].
      */
-    fun mergeClean(serverModels: List<T>, read: RestListRead? = null) {
+    fun mergeClean(serverModels: List<T>, read: RestListRead? = null): Boolean =
         unlessOwnerChanged { store.writeCopyAsOwner(name) {
             serverModels.forEach { model ->
                 val id = idOf(model)
@@ -295,7 +298,6 @@ class RestEntityMirror<T : Any>(
                 if (existing == null || existing.dirty == 0L) writeClean(model, id, null, handle = id)
             }
         } }
-    }
 
     /**
      * Grava SUJO (offline) enfileirando [op] na outbox — **preservando a operação pendente enquanto

@@ -30,6 +30,15 @@ import kotlinx.coroutines.withTimeoutOrNull
  * `async` escondem a recusa; e FORA de corrotina (toque que chama função comum) ela fecha o app. Nesses casos use
  * `tryPut`/`tryPutDirty`, que devolvem `false`. Toda recusa sai no log e a do que a pessoa escreveu conta em
  * [SyncStore.refusedWrites], com ou sem captura.
+ *
+ * **Para tratá-la, capture-a ANTES de `CancellationException`:** na ordem contrária ela é relançada como cancelamento
+ * comum, a mensagem não aparece e a tela fica presa em "salvando".
+ *
+ * ```kotlin
+ * try { notas.put(nota); mostrar(salvo) }
+ * catch (e: AccountChangedException) { salvando = false; mostrar(naoFoiSalvo) }
+ * catch (e: CancellationException) { throw e }
+ * ```
  */
 class AccountChangedException internal constructor() :
     CancellationException("O espelho não é da conta que está gravando: nada foi gravado (setAccountScope).")
@@ -110,10 +119,11 @@ internal suspend fun <R> SyncStore.changingOwnerTo(accountId: String?, block: su
 
 /**
  * O mesmo espelho, preso ao dono [account]: é por ele que a resposta de um pedido feito em nome de uma conta é gravada
- * na fila **dela**, mesmo que o espelho já seja de outra. Dono em branco ou espelho falso de teste: o próprio.
+ * na fila **dela**, mesmo que o espelho já seja de outra. Dono em branco ou espelho falso de teste: o próprio. O que já
+ * está preso a [account] (o de [withAccount]) também: outro no lugar dele aceitaria de volta o que uma limpeza apagou.
  */
 internal fun SyncStore.pinnedTo(account: String): SyncStore =
-    if (account.isBlank()) this else (this as? SqlDelightSyncStore)?.pinned(account) ?: this
+    if (account.isBlank()) this else (this as? SqlDelightSyncStore)?.let { if (it.isPinnedTo(account)) it else it.pinned(account) } ?: this
 
 /** `true` se [pinnedTo] prende de verdade. */
 internal fun SyncStore.canPin(account: String): Boolean = account.isNotBlank() && this is SqlDelightSyncStore
@@ -171,19 +181,24 @@ private fun SyncStore.ownedByAnother(owner: String, entity: String, ids: Collect
  * @param mayWait registro NOVO espera um pouco pela troca. O que altera um registro que estava na tela não espera se o
  *   espelho era de outra conta: o registro é dela.
  * @param requiresOwner espelho sem dono, com alguém na sessão, recusa (a API sabe de quem é a credencial).
+ * @param parentEntity a entidade do registro a que este pertence (a foto de uma vistoria), e [parentIds] os ids dele:
+ *   depois da espera, o que pertence a registro de outra conta também não passa à nova.
  */
 internal suspend fun SyncStore.ownerForWrite(
     entity: String,
     ids: Collection<String>,
     mayWait: Boolean,
     requiresOwner: Boolean,
+    parentEntity: String = "",
+    parentIds: Collection<String> = emptyList(),
 ): String? {
     // Quem pediu a gravação é quem está na sessão agora, antes de qualquer espera.
     val quemPediu = SignedInAccount.id.value
     val dono = accountScope.value
     if (!isOwnerChanging && !(requiresOwner && dono.isBlank() && quemPediu != null)) return dono
     val novo = if (!mayWait && dono.isNotBlank()) null else awaitOwner(quemPediu)
-    return novo?.takeIf { !ownedByAnother(it, entity, ids) } ?: null.also { logRefusal(entity) }
+    return novo?.takeIf { !ownedByAnother(it, entity, ids) && !ownedByAnother(it, parentEntity, parentIds) }
+        ?: null.also { logRefusal(entity) }
 }
 
 /**

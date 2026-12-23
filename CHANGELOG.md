@@ -26,13 +26,22 @@
     | `LocalRepository.put`/`putAll` de registro com `serverIdOf` | recusa na hora | recusa na hora |
     | `putDirty`, `tombstone`, `upsert`, `replaceAll` (não são `suspend`) | recusa na hora | recusa na hora |
     | `LocalRepository.delete` e `clear` | recusa na hora | recusa na hora |
-    | resposta do servidor: `putClean` (devolve `false`), `mergeClean`, `reconcile`, `confirm` | descarta | descarta |
+    | resposta do servidor: `putClean`, `mergeClean`, `reconcile` (devolvem `false`), `confirm` | descarta | descarta |
+    | `OfflineFirstRestRepository.create` e foto (`RestUploadOutbox.enqueue`) | espera até 5 s e grava na conta de quem estava na sessão no início da chamada | **também espera** |
+    | `OfflineFirstRestRepository.update` e `delete` | espera e grava, se o registro não for de outra conta | recusa na hora |
 
-    A espera também recusa se a sessão mudar no meio ou se o registro já for de outra conta neste aparelho.
+    A espera também recusa se a sessão mudar no meio ou se o registro já for de outra conta neste aparelho; na foto, também se o
+    registro a que ela pertence (`ownerEntity`, `ownerHandle`) for de outra conta. **O `create` espera onde o `put` recusa** porque a
+    sincronização lenta segura a troca, e quem acabou de entrar não pode perder o registro. "Quem estava na sessão" é medido no
+    início da chamada, não no toque: o que demora antes de gravar (comprimir a foto, chamar a API) entra em `withAccount`.
   - **A recusa é `AccountChangedException`**, um cancelamento: em `launch` encerra só aquela corrotina e a transação em volta se
     desfaz. Por isso `runCatching` e o `await` de um `async` podem engoli-la, e **fora de corrotina ela fecha o app**: ali use
     `LocalRepository.tryPut` ou `tryDelete`, `RestEntityMirror.tryPutDirty` ou `tryTombstone`, que devolvem `false`. Toda recusa sai no log (tag
     `SyncOwner`, sem o id da conta) e a do que a pessoa escreveu conta em `store.refusedWrites`, mesmo engolida.
+    **Capture `AccountChangedException` ANTES de `CancellationException`:** na ordem contrária ela é relançada, a mensagem não aparece e
+    a tela fica presa em "salvando".
+  - **Só a saída pedida pela pessoa solta o dono** (`setAccountScope(null)`). Sessão que caiu sozinha não solta: com o dono declarado, o
+    que se grava volta quando ela entrar; sem dono, a linha fica guardada e não aparece para ninguém.
   - **`LegacyRowsPolicy.Adopt` só vale para a primeira conta do aparelho.** Se o banco já teve dono, a linha sem dono fica onde está
     (`countLegacyRows()`, com aviso no log): antes, a fila de uma pessoa podia passar para a seguinte. **Atenção:** o que o app grava
     ANTES de restaurar a sessão, em aparelho que já teve conta, deixa de ser adotado, mesmo que seja da própria pessoa. Declare o
@@ -44,12 +53,17 @@
     `conta.api` e `conta.of(repositorio)`. **Obrigatório** onde `serverIdOf` é sempre nulo e o app grava o que baixou: ali a lib não
     distingue o baixado do criado no aparelho, e o baixado esperaria e entraria na conta nova. Vale hoje para **RondAki, GotaScan,
     VazaoCerta, MeuCacambeiro, MinhaBoleia e AppDoPersonal**: ao subir, cada download gravado por `LocalRepository` entra em
-    `withAccount`. O que uma limpeza da conta apagou não volta.
+    `withAccount`. O que uma limpeza da conta apagou não volta, nem o cursor; para limpar a cópia e baixar de novo, chame a limpeza por
+    `conta.store`. Só avance o cursor se nenhum `putClean`, `mergeClean` ou `reconcile` devolveu `false`. **`sessionAccount` no
+    `DomainApiClient` é obrigatório** em quem usa `withAccount`: sem ele a credencial não é conferida.
   - **Novo, `AccountReadyGate` (`sync.ui`):** cobre a área logada até o espelho ser da conta da sessão, oferece "Sair" se demorar e
     mostra "Não foi salvo. Tente de novo." a cada gravação recusada. Quatro idiomas. Diálogo, folha, menu e
     visor de foto da `kmplib-ui` abertos dentro dele se fecham sozinhos na troca, pelo `onDismiss` de sempre. **Janela aberta direto
     pelo Compose (`AlertDialog`, `Dialog`, `ModalBottomSheet`) não é coberta**: use a da lib (`AppAlertDialog` e afins). Os
     menus do vídeo, a avaliação do app, o aviso de atualização e o anúncio em tela cheia seguem abertos: não mostram dado da conta.
+    Ao abrir para **outra** conta, o conteúdo é recriado: campo preenchido e tela criados dentro dele não passam de uma pessoa para a outra.
+    O que nasce fora (`NavController` da raiz, `ViewModel` da `Activity`) o app recria, com `key(conta)` ou voltando ao início com a
+    pilha limpa. Quem envolver o app inteiro com a navegação dentro precisa tirar a tela inicial da sessão.
   - `DefaultSyncEngine`: a página baixada, o cursor e as exclusões vão só para a conta que pediu. `RestUploadQueue`: o item que
     entrou sem ninguém na sessão vira falha visível, em vez de esperar para sempre.
   - **Não resolve sozinho:** chamada própria do app com `api` sem `boundTo(conta)` sai com a credencial de quem estiver na sessão.

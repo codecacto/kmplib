@@ -5,12 +5,15 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.Column
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.AndroidComposeUiTest
@@ -192,6 +195,73 @@ class AccountReadyGateScreenTest {
             store.setAccountScope("conta-b")
             waitForIdle()
             onNodeWithText("crie sua senha").assertIsDisplayed()
+        }
+    }
+
+    /** Uma área logada com o que a pessoa digitou: um campo comum e um que sobrevive ao giro. */
+    private fun comFormulario(bloco: AndroidComposeUiTest<Tela>.() -> Unit) {
+        conteudo = {
+            AccountReadyGate(store, signOut = { true }, onSignedOut = {}) {
+                var campo by remember { mutableStateOf("campo vazio") }
+                var salvo by rememberSaveable { mutableStateOf("salvo vazio") }
+                Column {
+                    Button(onClick = { campo = "campo cheio"; salvo = "salvo cheio" }) { Text("preencher") }
+                    Text(campo)
+                    Text(salvo)
+                }
+            }
+        }
+        runAndroidComposeUiTest(Tela::class.java) { bloco() }
+    }
+
+    private fun AndroidComposeUiTest<Tela>.formulario(estado: String) {
+        waitForIdle()
+        onNodeWithText("campo $estado").assertIsDisplayed()
+        onNodeWithText("salvo $estado").assertIsDisplayed()
+    }
+
+    private fun trocarPara(conta: String?) {
+        SignedInAccount.publish(conta)
+        store.setAccountScope(conta)
+    }
+
+    @Test
+    fun `o que uma conta digitou nao aparece para a outra`() = comFormulario {
+        onNodeWithText("preencher").performClick()
+        formulario("cheio")
+        SignedInAccount.publish("conta-b")
+        waitForIdle()
+        store.setAccountScope("conta-b")
+        formulario("vazio")
+        onNodeWithText("preencher").performClick()
+        trocarPara("conta-c") // tão rápido que a cobertura nem chega a aparecer
+        formulario("vazio")
+        onNodeWithText("preencher").performClick()
+        trocarPara(null)
+        formulario("cheio") // a saída ainda leva à tela de entrar: nada recomeça antes disso
+        trocarPara("conta-a")
+        formulario("vazio")
+    }
+
+    @Test
+    fun `primeiro login volta da mesma conta e giro nao recomecam a tela`() {
+        trocarPara(null)
+        comFormulario {
+            onNodeWithText("preencher").performClick()
+            trocarPara("conta-a")
+            formulario("cheio")
+            trocarPara(null)
+            waitForIdle()
+            trocarPara("conta-a")
+            formulario("cheio")
+            trocarPara("conta-b")
+            formulario("vazio")
+            onNodeWithText("preencher").performClick()
+            waitForIdle()
+            runOnUiThread { activity!!.recreate() }
+            waitForIdle()
+            onNodeWithText("salvo cheio").assertIsDisplayed()
+            onNodeWithText("campo vazio").assertIsDisplayed()
         }
     }
 

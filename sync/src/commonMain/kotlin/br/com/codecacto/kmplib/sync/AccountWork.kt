@@ -44,11 +44,13 @@ class AccountWork internal constructor(
  * É **obrigatório** na entidade cujo `serverIdOf` é sempre nulo, em que a lib não distingue o baixado do criado aqui.
  * Use SEMPRE [AccountWork.api] e [AccountWork.of] dentro do bloco: o repositório de fora segue a conta do momento.
  *
- * - A conferência da credencial precisa de `sessionAccount` no `DomainApiClient`.
+ * - **`sessionAccount` no `DomainApiClient` é obrigatório.** Sem ele a API não sabe de quem é a credencial: depois da troca,
+ *   o pedido sairia em nome de quem entrou, e com o espelho sem dono o trabalho não fica preso a conta nenhuma.
  * - Espelho sem dono espera até 5 s; espelho ainda da conta anterior, ou sessão que mudou na espera, lança
  *   [AccountChangedException] sem chamar [block].
- * - Se a conta for limpa do aparelho durante o trabalho (exclusão de conta, saída), a linha apagada não volta: a gravação
- *   dela lança a mesma exceção.
+ * - Se a conta for limpa do aparelho durante o trabalho (exclusão de conta, saída), a linha apagada não volta, nem o cursor:
+ *   a gravação lança a mesma exceção. Para limpar a cópia e baixar de novo, limpe por [AccountWork.store], não pelo de fora.
+ * - `putClean`, `mergeClean` e `reconcile` devolvem `false` em vez de lançar: só avance o cursor se nenhum devolveu.
  */
 suspend fun <R> SyncStore.withAccount(api: DomainApiClient, block: suspend (AccountWork) -> R): R {
     val dono = ownerForWrite("withAccount", emptyList(), mayWait = false, requiresOwner = api.queueLacksOwner(""))

@@ -21,9 +21,12 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,11 +73,16 @@ object AccountReadyGateTestTags {
  *     store = store,
  *     signOut = { auth.signOut(); auth.currentUserSync == null },
  *     onSignedOut = { nav.irParaEntrar() }, // só volta quando a tela anterior saiu
- * ) { AppNavHost(nav) }
+ * ) { AreaLogada() } // a navegação da área logada nasce aqui dentro
  * ```
  *
  * - Fundo opaco, sem toque, sem teclado e fora do leitor de tela. **Nunca libera por prazo**: depois de alguns segundos
  *   explica e oferece "Sair", e segue coberta até [onSignedOut] terminar.
+ * - **Recria o [content] quando abre para outra conta**: campo preenchido, rolagem e pilha de telas criados dentro dele
+ *   não passam de uma pessoa para a outra. O primeiro login, a volta da mesma conta e o giro da tela não recriam. O que
+ *   nasce FORA dele não é alcançado: `NavController` da raiz, `ViewModel` da `Activity`, `single` do Koin. Crie a
+ *   navegação da área logada aqui dentro ou volte ao início com a pilha limpa. Envolvendo o app inteiro com a
+ *   navegação dentro, a tela inicial tem de sair da sessão: quem acabou de entrar recomeça por ela.
  * - Mostra "Não foi salvo. Tente de novo." a cada gravação da pessoa recusada ([SyncStore.refusedWrites]).
  * - Diálogo, folha, menu e visor de foto da `kmplib-ui` abertos dentro do [content] (`AppAlertDialog`, `AppBottomSheet`,
  *   `ConfirmationDialog`…) se fecham sozinhos, chamando o `onDismiss` deles. Janela aberta direto pelo Compose
@@ -97,14 +105,19 @@ fun AccountReadyGate(
     val scope = rememberCoroutineScope()
     val ready by store.accountReady.collectAsState()
     val refused by store.refusedWrites.collectAsState()
+    val owner by store.accountScope.collectAsState()
+    val shown = rememberSaveable(saver = ShownAccount.Saver) { ShownAccount() }
     // Sair zera a sessão, e sem sessão a tela estaria liberada: segue coberta até a tela de entrar aparecer.
     var leaving by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf(false) }
     val covered = !ready || leaving
+    if (!covered) shown.show(owner)
 
     Box(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)) {
-            CompositionLocalProvider(LocalAccountChanging provides covered, content = content)
+            key(shown.generation) {
+                CompositionLocalProvider(LocalAccountChanging provides covered, content = content)
+            }
         }
         if (covered) {
             Cover(leaving = leaving, failed = failed) {
@@ -121,6 +134,27 @@ fun AccountReadyGate(
             }
         }
         if (refused > 0) RefusedNotice(store::acknowledgeRefusedWrites, Modifier.align(Alignment.BottomCenter))
+    }
+}
+
+/**
+ * De quem é o conteúdo na tela. Guarda só o resumo do id: isto vai para o estado salvo da `Activity`, que não é lugar de
+ * identidade. Sem dono não conta: entre a saída de uma conta e a entrada da outra, o conteúdo ainda é da primeira.
+ */
+private class ShownAccount(private var digest: Int = NOBODY, generation: Int = 0) {
+    var generation: Int = generation
+        private set
+
+    fun show(owner: String) {
+        if (owner.isEmpty()) return
+        val novo = owner.hashCode()
+        if (digest != NOBODY && digest != novo) generation++
+        digest = novo
+    }
+
+    companion object {
+        private const val NOBODY = 0
+        val Saver = listSaver<ShownAccount, Int>({ listOf(it.digest, it.generation) }, { ShownAccount(it[0], it[1]) })
     }
 }
 

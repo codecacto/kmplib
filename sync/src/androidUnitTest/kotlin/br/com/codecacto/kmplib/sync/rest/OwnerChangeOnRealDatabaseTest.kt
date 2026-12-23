@@ -421,6 +421,28 @@ class OwnerChangeOnRealDatabaseTest {
         assertEquals(emptyList(), retornos, "o retorno gravaria no espelho de quem entrou")
     }
 
+    @Test
+    fun `foto de registro da conta anterior tirada na espera nao nasce na conta que entrou`() = runTest {
+        abrir()
+        val blobs = InMemoryBlobStore()
+        val fila = RestUploadOutbox(api(), store, blobs, isMetered = { false })
+        sessaoDe("conta-a")
+        store.setAccountScope("conta-a")
+        LocalRepository(NotaLocal, store).put(Nota("n1", "da-a"))
+        sessaoDe("conta-b")
+        fun foto(id: String, dono: String) = async {
+            fila.enqueue(byteArrayOf(1), "$id.jpg", "image/jpeg", "/v1/fotos", ownerEntity = "nota", ownerHandle = dono, id = id)
+        }
+        val daAnterior = foto("f1", " n1 ")
+        val nova = foto("f2", "n2")
+        runCurrent()
+        store.setAccountScope("conta-b")
+        assertIs<UploadEnqueueResult.Rejected>(daAnterior.await())
+        assertIs<UploadEnqueueResult.Queued>(nova.await())
+        assertEquals(listOf("f2" to "conta-b"), store.getRowsAcrossAccounts(DEFAULT_UPLOAD_ENTITY).map { it.local_id to it.account_id })
+        assertEquals(1L, blobs.totalBytes(), "a foto recusada não fica no disco")
+    }
+
     @Suppress("DEPRECATION")
     @Test
     fun `fila em memoria so envia o que e da conta da sessao`() = runTest {

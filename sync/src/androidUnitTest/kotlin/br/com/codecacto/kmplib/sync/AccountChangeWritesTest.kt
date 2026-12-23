@@ -142,12 +142,47 @@ class AccountChangeWritesTest {
             comServidor.putAll(listOf(Nota("n", "nova"), Nota("s1", "baixada", servidor = "s1")))
         }
         assertFalse(espelho.putClean(Nota("s1", "baixada")))
-        espelho.mergeClean(listOf(Nota("s2", "baixada")))
-        espelho.reconcile(listOf(Nota("s2", "baixada")))
+        assertFalse(espelho.mergeClean(listOf(Nota("s2", "baixada"))), "quem baixou sabe que não entrou")
+        assertFalse(espelho.reconcile(listOf(Nota("s2", "baixada"))))
         assertEquals(0L, currentTime, "dado baixado não espera")
         assertEquals(mapOf("da-a" to "conta-a"), donos())
         assertEquals(5, recusasNoLog(), "toda recusa fica no log")
         assertEquals(0, store.refusedWrites.value, "cópia do servidor não é trabalho da pessoa")
+        store.setAccountScope("conta-b")
+        assertTrue(espelho.mergeClean(listOf(Nota("s2", "uniu"))))
+        assertTrue(espelho.reconcile(listOf(Nota("s3", "conciliou"))))
+        assertEquals(mapOf("da-a" to "conta-a", "conciliou" to "conta-b"), donos())
+    }
+
+    @Test
+    fun `sem dono - a sessao que vai a outra conta e volta grava so na de quem pediu`() = runTest {
+        aPassouPorAqui()
+        entrar("conta-b")
+        val gravacao = async { notas.put(Nota("b1", "da-b")) }
+        runCurrent()
+        entrar("conta-c")
+        entrar("conta-b")
+        runCurrent()
+        assertFalse(gravacao.isCompleted)
+        store.setAccountScope("conta-b")
+        gravacao.await()
+        assertEquals(mapOf("da-a" to "conta-a", "da-b" to "conta-b"), donos())
+    }
+
+    @Test
+    fun `sem dono - o espelho que abre para outra conta e volta nunca recebe nela o que foi pedido antes`() = runTest {
+        aPassouPorAqui()
+        entrar("conta-b")
+        val gravacao = async { runCatching { notas.put(Nota("b1", "da-b")) } }
+        runCurrent()
+        entrar("conta-c")
+        store.setAccountScope("conta-c")
+        runCurrent()
+        entrar("conta-b")
+        store.setAccountScope("conta-b")
+        assertIs<AccountChangedException>(gravacao.await().exceptionOrNull())
+        assertEquals(mapOf("da-a" to "conta-a"), donos())
+        assertEquals(1, store.refusedWrites.value)
     }
 
     @Test
@@ -544,6 +579,53 @@ class AccountChangeWritesTest {
         }
         assertEquals(0L, store.countDirty())
         assertEquals(mapOf("pendente" to "conta-a"), donos())
+        assertEquals("srv-1", store.resolveServerId("local-1"), "a linha que ficou guardou a tradução do id")
+    }
+
+    @Test
+    fun `limpar a copia por dentro do trabalho e baixar de novo grava tudo`() = runTest {
+        abrirApp()
+        entrar("conta-a")
+        store.setAccountScope("conta-a")
+        espelho.putClean(Nota("s0", "copia velha"))
+        espelho.putDirty(Nota("local-1", "pendente"), SyncOpType.CREATE)
+        store.withAccount(api()) { conta ->
+            assertEquals(1, conta.store.deleteSyncedRows())
+            conta.of(notas).putAll(listOf(Nota("s1", "um")))
+            assertTrue(conta.of(espelho).putClean(Nota("s2", "dois")))
+            assertTrue(conta.of(espelho).mergeClean(listOf(Nota("s3", "tres"))))
+            conta.store.setCursor("nota", "pagina-1")
+            conta.store.deleteAccountData(conta.accountId)
+            conta.of(notas).put(Nota("s4", "depois de tudo limpo"))
+        }
+        assertEquals(mapOf("depois de tudo limpo" to "conta-a"), donos())
+        store.withAccount(api()) { conta ->
+            conta.store.deleteSyncedRows()
+            conta.store.setCursor("nota", "pagina-2")
+        }
+        assertEquals("pagina-2", store.getCursor("nota"))
+    }
+
+    @Test
+    fun `limpeza de fora durante o trabalho recusa a linha e o cursor mesmo se ele tambem limpar`() = runTest {
+        abrirApp()
+        entrar("conta-a")
+        store.setAccountScope("conta-a")
+        espelho.putClean(Nota("s0", "copia velha"))
+        store.withAccount(api()) { conta ->
+            store.deleteAccountData("conta-a")
+            assertFailsWith<AccountChangedException> { conta.store.setCursor("nota", "pagina-1") }
+            assertFailsWith<AccountChangedException> { conta.store.rememberServerId("nota", "local-0", "s0") }
+            conta.store.setCursor("nota", null)
+            conta.store.deleteSyncedRows()
+            assertFalse(conta.of(espelho).putClean(Nota("s1", "voltou")))
+            assertFalse(conta.of(espelho).pinnedTo("conta-a").putClean(Nota("s1", "voltou")), "o repositório da lib prende de novo")
+            assertFailsWith<AccountChangedException> { conta.store.setCursor("nota", "pagina-1") }
+        }
+        assertEquals(emptyMap(), donos())
+        assertNull(store.getCursor("nota"))
+        assertNull(store.resolveServerId("local-0"))
+        assertEquals(0, store.refusedWrites.value)
     }
 
     // -- Fila em memória -------------------------------------------------------------------------

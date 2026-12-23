@@ -148,8 +148,20 @@ class RestUploadOutbox(
      * [block] sob a trava de gravação, só se o dono do espelho ainda for o de quem chamou (2.404.0): a conta é lida
      * **antes** de esperar a trava, senão a foto de quem saiu cairia na fila de quem entrou. Mudou ⇒ [ownerChanged].
      */
-    private suspend fun <R> writeAsOwner(ownerChanged: suspend () -> R, mayWait: Boolean = false, block: suspend (titular: String) -> R): R {
-        val titular = store.ownerForWrite(mirror.name, emptyList(), mayWait, requiresOwner = api.queueLacksOwner("")) ?: return ownerChanged()
+    private suspend fun <R> writeAsOwner(
+        ownerChanged: suspend () -> R,
+        mayWait: Boolean = false,
+        ids: List<String> = emptyList(),
+        parentEntity: String = "",
+        parentHandle: String = "",
+        block: suspend (titular: String) -> R,
+    ): R {
+        val titular = store.ownerForWrite(
+            mirror.name, ids, mayWait,
+            requiresOwner = api.queueLacksOwner(""),
+            parentEntity = parentEntity.trim(),
+            parentIds = listOf(parentHandle.trim()).filter { it.isNotEmpty() },
+        ) ?: return ownerChanged()
         return writeMutex.withLock {
             if (!store.stillOwnedBy(titular)) return@withLock ownerChanged()
             try {
@@ -271,7 +283,13 @@ class RestUploadOutbox(
         id: String = idFactory(),
         formFields: Map<String, String> = emptyMap(),
         wifiOnly: Boolean = false,
-    ): UploadEnqueueResult = writeAsOwner(::contaMudou, mayWait = true) { titular ->
+    ): UploadEnqueueResult = writeAsOwner(
+        ::contaMudou,
+        mayWait = true,
+        ids = listOf(id),
+        parentEntity = ownerEntity,
+        parentHandle = ownerHandle,
+    ) { titular ->
         val invalido = validate(parts, path, ownerHandle, id, formFields)
         if (invalido != null) return@writeAsOwner invalido
 
