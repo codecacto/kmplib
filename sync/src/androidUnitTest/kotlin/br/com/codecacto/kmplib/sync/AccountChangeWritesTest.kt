@@ -393,6 +393,41 @@ class AccountChangeWritesTest {
     }
 
     @Test
+    fun `gravar sem ninguem na sessao em banco que ja teve dono conta e sai no log`() = runTest {
+        aPassouPorAqui()
+        abrirApp() // processo novo: só o banco sabe que houve dono
+        notas.put(Nota("s1", "um"))
+        assertTrue(notas.tryPut(Nota("s2", "dois")))
+        espelho.putDirty(Nota("s3", "tres"), SyncOpType.CREATE)
+        espelho.putClean(Nota("srv", "baixada"))
+        runCatching { store.transaction { notas.tryPut(Nota("s4", "desfeita")); error("desfaz") } }
+        assertEquals(3, store.unownedWrites.value)
+        assertEquals(3, ShadowLog.getLogsForTag("SyncOwner").count { "Gravação sem dono" in it.msg })
+        assertEquals(0, store.refusedWrites.value, "foi gravado: não é recusa")
+        store.acknowledgeUnownedWrites()
+        assertEquals(0, store.unownedWrites.value)
+        entrar("conta-a")
+        store.setAccountScope("conta-a")
+        notas.put(Nota("a2", "com dono"))
+        assertEquals(0, store.unownedWrites.value)
+        assertNull(notas.get("s1"), "nem a própria conta as vê")
+    }
+
+    @Test
+    fun `app sem conta nao conta gravacao sem dono`() = runTest {
+        abrirApp()
+        repeat(3) { notas.put(Nota("n$it", "x$it")) }
+        assertEquals(0, store.unownedWrites.value)
+        // O mesmo processo passa a ter conta e depois fica sem ninguém: aí conta.
+        entrar("conta-a")
+        store.setAccountScope("conta-a")
+        entrar(null)
+        store.setAccountScope(null)
+        notas.put(Nota("n9", "depois"))
+        assertEquals(1, store.unownedWrites.value)
+    }
+
+    @Test
     fun `apagar os dados da conta anterior e reabrir o app nao faz o banco esquecer que teve dono`() = runTest {
         val limpezas: Map<String, () -> Unit> = mapOf(
             "conta" to { store.deleteAccountData("conta-a") },

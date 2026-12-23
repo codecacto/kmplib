@@ -35,7 +35,9 @@
     `SyncOwner`, sem o id da conta) e a do que a pessoa escreveu conta em `store.refusedWrites`, mesmo engolida.
   - **`LegacyRowsPolicy.Adopt` só vale para a primeira conta do aparelho.** Se o banco já teve dono, a linha sem dono fica onde está
     (`countLegacyRows()`, com aviso no log): antes, a fila de uma pessoa podia passar para a seguinte. **Atenção:** o que o app grava
-    ANTES de restaurar a sessão, em aparelho que já teve conta, deixa de ser adotado. Declare o dono antes de gravar.
+    ANTES de restaurar a sessão, em aparelho que já teve conta, deixa de ser adotado, mesmo que seja da própria pessoa. Declare o
+    dono antes de gravar. **Novo, `store.unownedWrites`** conta cada gravação dessas (e ela sai no log, tag `SyncOwner`);
+    `acknowledgeUnownedWrites()` zera.
   - **Novo, `store.accountReady` e `awaitAccountReady()`:** dizem se o espelho já é da conta da sessão, para ninguém ler lista vazia
     como "nenhum registro".
   - **Novo, `store.withAccount(api) { conta -> … }`:** baixar e gravar, ou enviar e marcar enviado, preso a uma conta. Dentro dele use

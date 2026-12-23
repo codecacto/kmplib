@@ -3,6 +3,7 @@ package br.com.codecacto.kmplib.sync
 import app.cash.sqldelight.coroutines.asFlow
 import app.cash.sqldelight.coroutines.mapToList
 import app.cash.sqldelight.coroutines.mapToOneOrNull
+import br.com.codecacto.kmplib.core.identity.SignedInAccount
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.sync.db.SyncDatabase
 import br.com.codecacto.kmplib.sync.db.Synced_entity
@@ -101,6 +102,18 @@ interface SyncStore {
 
     /** A pessoa foi avisada: zera [refusedWrites]. */
     fun acknowledgeRefusedWrites() = Unit
+
+    /**
+     * Quantos registros foram gravados com **ninguém na sessão** num aparelho que já teve conta (2.406.0). Foram gravados,
+     * mas sem dono: não aparecem nem sobem para ninguém, **nem para a própria pessoa quando ela entrar**, porque não dá
+     * para saber de quem são. Cada um sai também no log (tag `SyncOwner`). Diferente de zero = o app grava antes de
+     * restaurar a sessão, ou deixou usar uma tela logada depois da saída: declare o dono ([setAccountScope]) antes de
+     * gravar. Zera com [acknowledgeUnownedWrites]; o total que ficou no banco é [countLegacyRows].
+     */
+    val unownedWrites: StateFlow<Int> get() = NO_REFUSALS
+
+    /** O app já tratou o aviso: zera [unownedWrites]. As linhas continuam no aparelho. */
+    fun acknowledgeUnownedWrites() = Unit
 
     /** Quantas linhas ainda estão no bucket legado (sem escopo). Diagnóstico de migração. */
     fun countLegacyRows(): Long = 0L
@@ -379,6 +392,10 @@ class SqlDelightSyncStore private constructor(
     /** O que o espelho e as visões presas a uma conta dividem. */
     private class SharedState {
         val refused = MutableStateFlow(0)
+        val unowned = MutableStateFlow(0)
+
+        /** Já se sabe que o banco nunca teve dono. Evita consultar a cada gravação do app que não usa conta. */
+        val neverOwned = MutableStateFlow(false)
 
         /** Quantas vezes cada conta teve o espelho limpo neste processo. */
         val erasures = MutableStateFlow<Map<String, Int>>(emptyMap())
@@ -419,6 +436,21 @@ class SqlDelightSyncStore private constructor(
     override val refusedWrites: StateFlow<Int> = shared.refused.asStateFlow()
 
     override fun acknowledgeRefusedWrites() { shared.refused.value = 0 }
+
+    override val unownedWrites: StateFlow<Int> = shared.unowned.asStateFlow()
+
+    override fun acknowledgeUnownedWrites() { shared.unowned.value = 0 }
+
+    /** Ninguém na sessão, espelho sem dono e o banco já teve dono: o que se grava agora não será de ninguém. */
+    private fun ficaSemDono(): Boolean {
+        if (account.isNotEmpty() || SignedInAccount.id.value != null || shared.neverOwned.value) return false
+        return hadOwner().also { teve -> if (!teve) shared.neverOwned.value = true }
+    }
+
+    private fun registrarSemDono(entity: String) {
+        shared.unowned.update { it + 1 }
+        AppLogger.w("SyncOwner", "Gravação sem dono em '$entity': ninguém na sessão e este aparelho já teve conta. Não aparecerá para quem entrar.")
+    }
 
     internal fun countRefusal() = shared.refused.update { it + 1 }
 
@@ -482,6 +514,7 @@ class SqlDelightSyncStore private constructor(
                 AppLogger.w(TAG, "$legadas linha(s) sem dono não foram adotadas: este aparelho já teve outra sessão.")
             }
         }
+        shared.neverOwned.value = false
         _accountScope.value = titular
     }
 
@@ -570,7 +603,10 @@ class SqlDelightSyncStore private constructor(
 
     override fun upsert(row: Synced_entity) = q.transaction {
         // Dentro da transação: a troca de dono espera por ela, então o dono conferido é o dono gravado.
-        if (ownerGate?.isClosed == true || foiApagada(row)) throw refuse(row.entity, madeHere = row.dirty != 0L || row.server_id == null)
+        val daPessoa = row.dirty != 0L || row.server_id == null
+        if (ownerGate?.isClosed == true || foiApagada(row)) throw refuse(row.entity, madeHere = daPessoa)
+        // Só depois de gravada de fato: transação desfeita não deixou registro nenhum.
+        if (daPessoa && ficaSemDono()) afterCommit { registrarSemDono(row.entity) }
         q.upsert(
             accountId = account,
             entity = row.entity,
