@@ -28,6 +28,11 @@
   /v1/subscription/cancel`, contrato do `RenewalStop` da backlib e da weblib 0.383.0). Servidor sem a rota: nada muda. **Antes de
   ligar:** o backend libera as duas rotas para a conta na carência (`extraAllowedPaths`). No computador, passe
   `onManageSubscription = null` à tela.
+- **ui, `ToastHost(style = ToastStyle.BANNER)`:** o cartão era translúcido e flutuava sobre a barra do topo, e o texto se misturava
+  com o título e a seta de voltar. Agora tem fundo opaco com sombra, título e mensagem com contraste de pelo menos 4,5:1 nos dois
+  temas, e aparece abaixo da barra (área segura + 64 dp + 8), deslizando só esse vão. `topPadding` informado pelo app continua
+  valendo; com `respeitarBarraDeStatus = false`, seguem os 16 dp. A pílula (`PILL`) e o `AppBanner` no fluxo da tela não mudam.
+  Ao subir, nada a fazer no app.
 - **ui, `AppColorPalette(brandSurfaceContainers = true)`, opcional e desligado:** no tema sem superfícies próprias, os cartões,
   menus e diálogos do Material saem com um toque da cor do app, em vez do lilás padrão.
 

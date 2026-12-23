@@ -19,9 +19,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.isSpecified
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 
@@ -40,7 +42,7 @@ enum class ToastType {
  *
  * [PILL] é o desenho original: pílula sólida colorida com texto branco. [BANNER] desenha o
  * [AppBanner] correspondente ao tipo — o mesmo cartão informativo que as telas já usam para dizer
- * "salvo", só que flutuando e sumindo sozinho.
+ * "salvo", só que flutuando (opaco, com sombra, abaixo da barra do topo) e sumindo sozinho.
  *
  * A opção existe porque as duas coisas são pedidas juntas o tempo todo: *"quero um toast, mas com o
  * layout daquele cartãozinho"* (fundador, NeuroCoreX, 22/ago/2026). Sem ela, a saída era um
@@ -109,13 +111,15 @@ fun rememberToastState(): ToastState {
  *
  * @param toastState Estado do toast
  * @param modifier Modificador customizado
- * @param topPadding Padding do topo (para evitar sobreposição com TopBar)
+ * @param topPadding Distância do topo, depois da área segura. Sem valor: 16 dp na [ToastStyle.PILL]; no
+ *   [ToastStyle.BANNER], abaixo da barra do topo (64 dp + 8), porque o cartão ocupa a largura toda e cobriria a seta de
+ *   voltar. Com `respeitarBarraDeStatus = false` (host dentro do conteúdo), 16 dp nos dois. Barra mais alta: informe.
  */
 @Composable
 fun ToastHost(
     toastState: ToastState,
     modifier: Modifier = Modifier,
-    topPadding: Dp = 16.dp,
+    topPadding: Dp = Dp.Unspecified,
     /** [ToastStyle.PILL] (padrão, o desenho de sempre) ou [ToastStyle.BANNER]. */
     style: ToastStyle = ToastStyle.PILL,
     /**
@@ -138,6 +142,10 @@ fun ToastHost(
         }
     }
 
+    // O cartão desliza só o vão até a barra: vindo de mais alto, passaria por cima da seta de voltar.
+    val vao = with(LocalDensity.current) { BannerGap.roundToPx() }
+    val deslize: (Int) -> Int = { altura -> if (style == ToastStyle.BANNER) -vao else -altura }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -150,17 +158,17 @@ fun ToastHost(
                     Modifier
                 },
             )
-            .padding(top = topPadding),
+            .padding(top = toastTopPadding(topPadding, style, respeitarBarraDeStatus)),
         contentAlignment = Alignment.TopCenter
     ) {
         AnimatedVisibility(
             visible = toast != null,
             enter = slideInVertically(
-                initialOffsetY = { -it },
+                initialOffsetY = deslize,
                 animationSpec = tween(300)
             ) + fadeIn(animationSpec = tween(300)),
             exit = slideOutVertically(
-                targetOffsetY = { -it },
+                targetOffsetY = deslize,
                 animationSpec = tween(300)
             ) + fadeOut(animationSpec = tween(300))
         ) {
@@ -170,7 +178,7 @@ fun ToastHost(
                     // O MESMO componente das telas, com a largura contida: esticado de ponta a
                     // ponta ele deixa de parecer um aviso flutuante e passa a parecer parte da
                     // página, que é justamente o que o toast não é.
-                    ToastStyle.BANNER -> AppBanner(
+                    ToastStyle.BANNER -> FloatingBanner(
                         message = it.message,
                         title = it.title,
                         tone = it.type.paraTom(),
@@ -180,6 +188,16 @@ fun ToastHost(
             }
         }
     }
+}
+
+/** Altura da barra do topo do Material (a da [AppTopBar]). */
+private val TopBarHeight = 64.dp
+private val BannerGap = 8.dp
+
+internal fun toastTopPadding(informado: Dp, style: ToastStyle, descontaAreaSegura: Boolean): Dp = when {
+    informado.isSpecified -> informado
+    style == ToastStyle.BANNER && descontaAreaSegura -> TopBarHeight + BannerGap
+    else -> 16.dp
 }
 
 /** O tom do `AppBanner` equivalente — o mapa entre os dois vocabulários, num lugar só. */

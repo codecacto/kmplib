@@ -27,6 +27,7 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import br.com.codecacto.kmplib.ui.theme.ColorContrast
 
@@ -164,6 +165,93 @@ fun AppBanner(
     val messageColor: Color =
         if (style == BannerStyle.SOLID) resolvedContent else scheme.onSurfaceVariant
 
+    BannerCard(
+        message = message,
+        modifier = modifier,
+        tone = tone,
+        title = title,
+        icon = icon,
+        onDismiss = onDismiss,
+        texts = texts,
+        action = action,
+        container = resolvedContainer,
+        content = resolvedContent,
+        accent = accent,
+        messageColor = messageColor,
+        borderColor = if (style == BannerStyle.SOFT) toneColor.copy(alpha = BANNER_SOFT_BORDER_ALPHA) else null,
+    )
+}
+
+/** Cores do cartão que FLUTUA (o toast): fundo sempre opaco e texto legível sobre ele. */
+internal data class FloatingBannerColors(val container: Color, val accent: Color, val message: Color, val border: Color?)
+
+/**
+ * No fluxo da tela o fundo a 12% mostra a página por baixo, e está certo; flutuando, mostrava o título e a seta de voltar
+ * no meio do texto. Aqui a mesma mistura sai composta sobre a [surface], e título e mensagem passam de 4,5:1 sobre ela.
+ */
+internal fun floatingBannerColors(
+    tone: StatusTone,
+    toneColor: Color,
+    surface: Color,
+    background: Color,
+    onSurfaceVariant: Color,
+): FloatingBannerColors {
+    val base = ColorContrast.compositeOver(surface, 1f, background.copy(alpha = 1f))
+    if (defaultBannerStyle(tone) == BannerStyle.SOLID) {
+        val fill = ColorContrast.compositeOver(toneColor, 1f, base)
+        val on = ColorContrast.readableOn(fill)
+        return FloatingBannerColors(fill, on, on, border = null)
+    }
+    val fill = ColorContrast.compositeOver(toneColor, BANNER_SOFT_CONTAINER_ALPHA, base)
+    fun legivel(cor: Color) = ColorContrast.adjustForContrast(ColorContrast.compositeOver(cor, 1f, fill), fill)
+    return FloatingBannerColors(
+        container = fill,
+        accent = legivel(toneColor),
+        message = legivel(onSurfaceVariant),
+        border = ColorContrast.compositeOver(toneColor, BANNER_SOFT_BORDER_ALPHA, base),
+    )
+}
+
+/** O cartão do [AppBanner] flutuando sobre a tela: opaco e com sombra. Usado pelo [ToastHost]. */
+@Composable
+internal fun FloatingBanner(message: String, tone: StatusTone, title: String?, modifier: Modifier = Modifier) {
+    val scheme = MaterialTheme.colorScheme
+    val colors = floatingBannerColors(tone, statusToneColor(tone), scheme.surface, scheme.background, scheme.onSurfaceVariant)
+    BannerCard(
+        message = message,
+        modifier = modifier,
+        tone = tone,
+        title = title,
+        icon = bannerDefaultIcon(tone),
+        onDismiss = null,
+        texts = AppBannerTexts(),
+        action = null,
+        container = colors.container,
+        content = colors.message,
+        accent = colors.accent,
+        messageColor = colors.message,
+        borderColor = colors.border,
+        shadowElevation = 6.dp,
+    )
+}
+
+@Composable
+private fun BannerCard(
+    message: String,
+    modifier: Modifier,
+    tone: StatusTone,
+    title: String?,
+    icon: ImageVector?,
+    onDismiss: (() -> Unit)?,
+    texts: AppBannerTexts,
+    action: (@Composable () -> Unit)?,
+    container: Color,
+    content: Color,
+    accent: Color,
+    messageColor: Color,
+    borderColor: Color?,
+    shadowElevation: Dp = 0.dp,
+) {
     val liveRegionMode = bannerLiveRegion(tone)
 
     Surface(
@@ -171,13 +259,10 @@ fun AppBanner(
             .fillMaxWidth()
             .semantics(mergeDescendants = true) { liveRegion = liveRegionMode },
         shape = MaterialTheme.shapes.medium,
-        color = resolvedContainer,
-        contentColor = resolvedContent,
-        border = if (style == BannerStyle.SOFT) {
-            BorderStroke(1.dp, toneColor.copy(alpha = BANNER_SOFT_BORDER_ALPHA))
-        } else {
-            null
-        },
+        color = container,
+        contentColor = content,
+        shadowElevation = shadowElevation,
+        border = borderColor?.let { BorderStroke(1.dp, it) },
     ) {
         Row(
             modifier = Modifier
@@ -228,7 +313,7 @@ fun AppBanner(
                     Icon(
                         imageVector = Icons.Filled.Close,
                         contentDescription = texts.dismissLabel,
-                        tint = resolvedContent,
+                        tint = content,
                         modifier = Modifier.size(20.dp),
                     )
                 }
