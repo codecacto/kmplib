@@ -31,6 +31,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import br.com.codecacto.kmplib.ui.theme.AppColorPalettes
 import br.com.codecacto.kmplib.ui.theme.AppTheme
@@ -64,6 +65,8 @@ class ToastCartaoTest {
             // medido) e consumia a área segura antes de chegar ao Compose.
             requestWindowFeature(Window.FEATURE_NO_TITLE)
             super.onCreate(savedInstanceState)
+            // Como os apps (Android 15 obriga): sem isto a decoração da janela fica com a barra de status.
+            WindowCompat.setDecorFitsSystemWindows(window, false)
             setContent {
                 AppTheme(darkTheme = escuro, colorPalette = AppColorPalettes.Green) {
                     Box(Modifier.fillMaxSize().background(fundo ?: MaterialTheme.colorScheme.background).testTag("tela")) {
@@ -98,6 +101,15 @@ class ToastCartaoTest {
         waitForIdle()
     }
 
+    private fun AndroidComposeUiTest<Tela>.barraDeStatus(altura: Int) {
+        runOnUiThread {
+            val insets = WindowInsetsCompat.Builder()
+                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, altura, 0, 0)).build()
+            ViewCompat.dispatchApplyWindowInsets(activity!!.findViewById(android.R.id.content), insets)
+        }
+        waitForIdle()
+    }
+
     private fun AndroidComposeUiTest<Tela>.cartao(): Rect = onNodeWithText(MENSAGEM).fetchSemanticsNode().boundsInRoot
 
     private fun AndroidComposeUiTest<Tela>.print(): Bitmap {
@@ -124,13 +136,9 @@ class ToastCartaoTest {
     @Test
     fun `respeita a area segura junto com a barra`() = naTela {
         mostrar(ToastType.SUCCESS)
+        barraDeStatus(0)
         val antes = cartao().top
-        runOnUiThread {
-            val insets = WindowInsetsCompat.Builder()
-                .setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 59, 0, 0)).build()
-            ViewCompat.dispatchApplyWindowInsets(activity!!.window.decorView, insets)
-        }
-        waitForIdle()
+        barraDeStatus(59)
         val seta = onNodeWithTag(TopBarTestTags.VOLTAR).fetchSemanticsNode().boundsInRoot
         assertEquals(antes + 59f, cartao().top, 1f)
         assertTrue(cartao().top >= seta.bottom, "cartão em ${cartao().top}, seta até ${seta.bottom}")
