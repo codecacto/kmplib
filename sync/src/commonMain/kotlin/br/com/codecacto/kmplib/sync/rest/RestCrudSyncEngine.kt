@@ -4,7 +4,7 @@ import br.com.codecacto.kmplib.core.network.ConnectivityObserver
 import br.com.codecacto.kmplib.core.network.NetworkType
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.sync.LegacyRowsPolicy
-import br.com.codecacto.kmplib.sync.SyncOwnerChangedException
+import br.com.codecacto.kmplib.sync.AccountChangedException
 import br.com.codecacto.kmplib.sync.SyncState
 import br.com.codecacto.kmplib.sync.SyncStore
 import br.com.codecacto.kmplib.sync.changingOwnerTo
@@ -212,7 +212,7 @@ class RestCrudSyncEngine(
         runCatching {
             try {
                 executarCiclo(titular)
-            } catch (_: SyncOwnerChangedException) {
+            } catch (_: AccountChangedException) {
                 // Um participante do app gravou direto no meio da troca: é troca de titular, não falha.
                 CycleOutcome.OwnerChanged
             }

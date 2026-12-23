@@ -1,6 +1,7 @@
 package br.com.codecacto.kmplib.sync.rest
 
 import br.com.codecacto.kmplib.core.identity.SignedInAccount
+import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
 import br.com.codecacto.kmplib.firebase.storage.UploadItem
 import br.com.codecacto.kmplib.firebase.storage.UploadRequest
 import br.com.codecacto.kmplib.firebase.storage.UploadStatus
@@ -119,7 +120,10 @@ class RestUploadQueue(
         _items.value = _items.value.filterNot { it.id == id }
     }
 
-    /** Processa os itens PENDING/FAILED da conta da sessão, em sequência. O de outra conta espera por ela. */
+    /**
+     * Processa os itens PENDING/FAILED da conta da sessão, em sequência. O de outra conta espera por ela. O que entrou
+     * sem ninguém na sessão não tem dono e nunca subiria: com alguém logado, vira falha visível (2.406.0).
+     */
     suspend fun process() {
         val toProcess = _items.value
             .filter { it.status == UploadStatus.PENDING || it.status == UploadStatus.FAILED }
@@ -129,13 +133,21 @@ class RestUploadQueue(
 
     /** Reenfileira (FAILED → PENDING) e processa um item específico. */
     suspend fun retry(id: String) {
-        if (requests[id] == null && multipartRequests[id] == null || !belongsToSession(id)) return
+        if (requests[id] == null && multipartRequests[id] == null) return
+        if (!belongsToSession(id)) return failIfOwnerless(id)
         update(id) { it.copy(status = UploadStatus.PENDING, errorMessage = null, fraction = 0f) }
         uploadById(id)
     }
 
+    @OptIn(KmpLibCoreInternalApi::class)
+    private suspend fun failIfOwnerless(id: String) {
+        if (owners[id] != null) return
+        val aviso = api.textsForScreen().sessionExpired
+        update(id) { it.copy(status = UploadStatus.FAILED, errorMessage = aviso) }
+    }
+
     private suspend fun uploadById(id: String) {
-        if (!belongsToSession(id)) return
+        if (!belongsToSession(id)) return failIfOwnerless(id)
         multipartRequests[id]?.let { return uploadParts(it) }
         requests[id]?.let { return uploadOne(it) }
     }

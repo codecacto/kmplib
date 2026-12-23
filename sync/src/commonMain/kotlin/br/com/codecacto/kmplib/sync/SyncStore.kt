@@ -14,8 +14,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.update
 
 /**
  * Espelho local do sync (outbox + estado por registro). Abstração fina sobre a
@@ -69,8 +71,8 @@ interface SyncStore {
      * @param accountId id **opaco** da conta (nunca e-mail/CPF — o valor é persistido em claro no
      *   SQLite do aparelho). `null`/vazio volta ao bucket sem escopo.
      * @param legacy o que fazer com as linhas gravadas **antes** desta versão da lib
-     *   (`account_id = ''`) — ver [LegacyRowsPolicy]. Só tem efeito na primeira vez que uma conta
-     *   reivindica o bucket legado.
+     *   (`account_id = ''`) — ver [LegacyRowsPolicy]. [LegacyRowsPolicy.Adopt] só vale para a primeira
+     *   conta deste aparelho.
      */
     fun setAccountScope(accountId: String?, legacy: LegacyRowsPolicy = LegacyRowsPolicy.Adopt) {
         AppLogger.w(
@@ -78,6 +80,27 @@ interface SyncStore {
             "setAccountScope ignorado: impl sem escopo de conta (${this::class.simpleName}).",
         )
     }
+
+    /**
+     * **O espelho já é da conta que está na sessão?** (2.406.0) `false` entre o login (ou a troca) e o `setAccountScope`:
+     * nesse intervalo as leituras saem vazias, e lista vazia ali **não** é "nenhum registro". Sem ninguém na sessão, `true`.
+     * Só serve ao app que declara dono; a tela pronta é o `AccountReadyGate`. Fake de teste: sempre `true`.
+     */
+    val accountReady: StateFlow<Boolean> get() = ALWAYS_READY
+
+    /** Espera [accountReady]. Sem prazo: envolva em `withTimeout` se a tela não puder esperar. */
+    suspend fun awaitAccountReady() { accountReady.first { it } }
+
+    /**
+     * Quantas gravações da PESSOA foram recusadas pela troca de conta e ainda não foram avisadas (2.406.0). Conta mesmo
+     * que o app engula a [AccountChangedException]. O `AccountReadyGate` já mostra o aviso; sem ele, observe este número,
+     * diga "Não foi salvo. Tente de novo" e chame [acknowledgeRefusedWrites]. Resposta do servidor descartada não conta,
+     * nem a recusa que o repositório REST já devolveu como `DomainResult.Error`.
+     */
+    val refusedWrites: StateFlow<Int> get() = NO_REFUSALS
+
+    /** A pessoa foi avisada: zera [refusedWrites]. */
+    fun acknowledgeRefusedWrites() = Unit
 
     /** Quantas linhas ainda estão no bucket legado (sem escopo). Diagnóstico de migração. */
     fun countLegacyRows(): Long = 0L
@@ -296,6 +319,9 @@ interface SyncStore {
 /** Escopo imutável "sem conta" — default das impls que não implementam escopo. */
 private val NO_ACCOUNT_SCOPE: StateFlow<String> = MutableStateFlow(SyncStore.NO_ACCOUNT).asStateFlow()
 
+private val ALWAYS_READY: StateFlow<Boolean> = MutableStateFlow(true).asStateFlow()
+private val NO_REFUSALS: StateFlow<Int> = MutableStateFlow(0).asStateFlow()
+
 /**
  * O que fazer com as linhas gravadas **antes** de o espelho ter escopo de conta (`account_id = ''`),
  * quando a primeira conta reivindica o aparelho.
@@ -305,10 +331,14 @@ private val NO_ACCOUNT_SCOPE: StateFlow<String> = MutableStateFlow(SyncStore.NO_
  */
 enum class LegacyRowsPolicy {
     /**
-     * **Default.** A conta que entra **adota** o bucket legado (uma vez só). Preserva o espelho e,
+     * **Default.** A **primeira conta do aparelho** adota o bucket legado. Preserva o espelho e,
      * sobretudo, a **outbox** de quem estava usando o app quando ele foi atualizado — que é o dado
      * insubstituível. É o comportamento correto para o caso normal (o app foi atualizado embaixo do
      * mesmo usuário).
+     *
+     * **Se o banco já teve dono, vale [Isolate]** (2.406.0), mesmo que o dono seja a própria conta que entra:
+     * o que está sem dono ali foi gravado com ninguém na sessão, e não dá para saber de quem é. As linhas ficam no
+     * aparelho ([SyncStore.countLegacyRows]), com aviso no log.
      */
     Adopt,
 
@@ -337,11 +367,22 @@ class SqlDelightSyncStore private constructor(
     private val ioDispatcher: CoroutineDispatcher,
     /** Visão presa a uma conta (ver [pinned]); `null` = o espelho, que segue o dono corrente. */
     private val pinnedAccount: String?,
+    private val shared: SharedState,
+    /** Visão que não recria o que uma limpeza da conta apagou depois de ela nascer. */
+    private val refusesErased: Boolean,
 ) : SyncStore {
     constructor(
         db: SyncDatabase,
         ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
-    ) : this(db, ioDispatcher, null)
+    ) : this(db, ioDispatcher, null, SharedState(), false)
+
+    /** O que o espelho e as visões presas a uma conta dividem. */
+    private class SharedState {
+        val refused = MutableStateFlow(0)
+
+        /** Quantas vezes cada conta teve o espelho limpo neste processo. */
+        val erasures = MutableStateFlow<Map<String, Int>>(emptyMap())
+    }
 
     private val q = db.syncEntityQueries
 
@@ -361,10 +402,38 @@ class SqlDelightSyncStore private constructor(
 
     /** Quem pode gravar agora. A visão presa a uma conta não passa por aqui: ela já diz de quem é. */
     internal val ownerGate: SyncOwnerGate? =
-        if (pinnedAccount != null) null else SyncOwnerGate(accountScope) { q.hasOwnedRows().executeAsOne() }
+        if (pinnedAccount != null) null else SyncOwnerGate(accountScope, ::hadOwner)
 
     /** O mesmo banco, com o dono fixo em [account]. */
-    internal fun pinned(account: String): SqlDelightSyncStore = SqlDelightSyncStore(db, ioDispatcher, account)
+    internal fun pinned(account: String, refusesErased: Boolean = false): SqlDelightSyncStore =
+        SqlDelightSyncStore(db, ioDispatcher, account, shared, refusesErased)
+
+    private val erasuresAtBirth = erasuresOf(pinnedAccount)
+
+    private fun erasuresOf(conta: String?): Int = shared.erasures.value[conta] ?: 0
+
+    private fun registrarLimpeza(conta: String) = shared.erasures.update { it + (conta to (it[conta] ?: 0) + 1) }
+
+    override val accountReady: StateFlow<Boolean> get() = ownerGate?.ready ?: super.accountReady
+
+    override val refusedWrites: StateFlow<Int> = shared.refused.asStateFlow()
+
+    override fun acknowledgeRefusedWrites() { shared.refused.value = 0 }
+
+    internal fun countRefusal() = shared.refused.update { it + 1 }
+
+    /** Este banco já teve espelho com dono? A marca sobrevive às limpezas, que levam as linhas. */
+    private fun hadOwner(): Boolean =
+        q.getCursor(OWNER_MARK, OWNER_MARK).executeAsOneOrNull() != null || q.hasOwnedRows().executeAsOne()
+
+    private fun marcarDono() = q.setCursor(OWNER_MARK, OWNER_MARK, null)
+
+    /** [limpar] numa transação, sem esquecer que o banco já teve dono. */
+    private fun limpando(limpar: () -> Unit) = q.transaction {
+        val teveDono = hadOwner()
+        limpar()
+        if (teveDono) marcarDono()
+    }
 
     /** As linhas do dono corrente; nada durante a troca (o que há no espelho ainda é de quem saiu). */
     private val visibleOwner: Flow<String?> = ownerGate?.visibleOwner ?: accountScope
@@ -388,23 +457,30 @@ class SqlDelightSyncStore private constructor(
             _accountScope.value = SyncStore.NO_ACCOUNT
             return
         }
-        val legadas = q.countLegacy().executeAsOne()
-        if (legadas > 0L) {
-            // Nunca logar o accountId (é identidade do usuário) — só o efeito.
-            when (legacy) {
-                LegacyRowsPolicy.Adopt -> q.transaction {
+        q.transaction {
+            // Adotar é só da primeira conta do banco: depois dela, linha sem dono pode ser de qualquer pessoa.
+            val teveDono = hadOwner()
+            val politica = if (legacy == LegacyRowsPolicy.Adopt && teveDono) LegacyRowsPolicy.Isolate else legacy
+            val legadas = q.countLegacy().executeAsOne()
+            when (politica) {
+                LegacyRowsPolicy.Adopt -> {
                     q.adoptLegacy(titular)
                     q.adoptLegacyCursors(titular)
                     q.adoptLegacyRemap(titular)
                 }
-                LegacyRowsPolicy.Discard -> q.transaction {
+                LegacyRowsPolicy.Discard -> if (legadas > 0L) {
                     q.deleteAccount(SyncStore.NO_ACCOUNT)
                     q.deleteAccountCursors(SyncStore.NO_ACCOUNT)
                     q.deleteAccountRemap(SyncStore.NO_ACCOUNT)
                 }
                 LegacyRowsPolicy.Isolate -> Unit
             }
-            AppLogger.i(TAG, "escopo de conta aplicado ($legacy) sobre $legadas linha(s) legada(s).")
+            if (!teveDono) marcarDono()
+            // Nunca logar o accountId (é identidade do usuário) — só o efeito.
+            if (legadas > 0L) AppLogger.i(TAG, "escopo de conta aplicado ($politica) sobre $legadas linha(s) sem dono.")
+            if (legadas > 0L && politica != legacy) {
+                AppLogger.w(TAG, "$legadas linha(s) sem dono não foram adotadas: este aparelho já teve outra sessão.")
+            }
         }
         _accountScope.value = titular
     }
@@ -412,7 +488,8 @@ class SqlDelightSyncStore private constructor(
     override fun countLegacyRows(): Long = q.countLegacy().executeAsOne()
 
     override fun deleteAccountData(accountId: String) {
-        q.transaction {
+        limpando {
+            registrarLimpeza(accountId)
             q.deleteAccount(accountId)
             q.deleteAccountCursors(accountId)
             q.deleteAccountRemap(accountId)
@@ -422,7 +499,8 @@ class SqlDelightSyncStore private constructor(
     override fun deleteSyncedRows(keep: (Synced_entity) -> Boolean): Int {
         val conta = account
         var removidas = 0
-        q.transaction {
+        limpando {
+            registrarLimpeza(conta)
             q.selectCleanInAccount(conta).executeAsList()
                 .filterNot(keep)
                 .forEach { linha ->
@@ -492,7 +570,7 @@ class SqlDelightSyncStore private constructor(
 
     override fun upsert(row: Synced_entity) = q.transaction {
         // Dentro da transação: a troca de dono espera por ela, então o dono conferido é o dono gravado.
-        ownerGate?.requireOpen()
+        if (ownerGate?.isClosed == true || foiApagada(row)) throw refuse(row.entity, madeHere = row.dirty != 0L || row.server_id == null)
         q.upsert(
             accountId = account,
             entity = row.entity,
@@ -514,6 +592,10 @@ class SqlDelightSyncStore private constructor(
             rejectError = row.reject_error,
         )
     }
+
+    private fun foiApagada(row: Synced_entity): Boolean =
+        refusesErased && erasuresOf(pinnedAccount) != erasuresAtBirth &&
+            getByLocalId(row.entity, row.local_id) == null && getByClientId(row.entity, row.client_id) == null
 
     override fun markClean(entity: String, localId: String, serverId: String?, updatedAt: String?, baseUpdatedAt: String?) {
         q.markClean(serverId, updatedAt, baseUpdatedAt, account, entity, localId)
@@ -556,7 +638,8 @@ class SqlDelightSyncStore private constructor(
         q.forgetRemap(account, clientId)
     }
 
-    override fun deleteAll() {
+    override fun deleteAll() = limpando {
+        q.selectAccounts().executeAsList().forEach(::registrarLimpeza)
         q.deleteAll()
         q.clearCursors()
         q.clearRemap()
@@ -575,6 +658,9 @@ class SqlDelightSyncStore private constructor(
 
     private companion object {
         const val TAG = "SyncStore"
+
+        /** Conta reservada da marca "este banco já teve dono" em `sync_cursor`; id de conta nunca é só isto. */
+        const val OWNER_MARK = "*"
     }
 }
 

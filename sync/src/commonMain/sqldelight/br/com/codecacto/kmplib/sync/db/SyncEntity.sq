@@ -227,6 +227,10 @@ SELECT COUNT(*) FROM synced_entity WHERE account_id = '';
 hasOwnedRows:
 SELECT EXISTS (SELECT 1 FROM synced_entity WHERE account_id != '');
 
+-- As contas com linhas neste aparelho (a limpeza total avisa as visões presas a cada uma).
+selectAccounts:
+SELECT DISTINCT account_id FROM synced_entity;
+
 -- ---------------------------------------------------------------------------
 -- Escrita
 -- ---------------------------------------------------------------------------

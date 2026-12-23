@@ -63,6 +63,10 @@ kotlin {
             implementation(libs.sqldelight.driver.sqlite)
             // O driver do Android com SQLite de verdade: secure_delete e a limpeza definitiva do arquivo.
             implementation(libs.robolectric)
+            // Teste de TELA: a cobertura da troca de conta (AccountReadyGate).
+            @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
+            implementation(compose.uiTest)
+            implementation(libs.androidx.activity.compose)
         }
     }
 }

@@ -65,49 +65,53 @@ class DefaultSyncEngine(
         val clientId = syncable.clientIdOf(model)
         val serverId = syncable.serverIdOf(model)
         val localId = clientId
-        val existing = store.getByLocalId(entity, localId)
-        val payloadJson = json.encodeToString(syncable.serializer, model)
-        val updatedAt = syncable.updatedAtOf(model) ?: now()
+        // Espelho ainda sem dono: espera e grava na conta de quem pediu; nos outros casos da troca, recusa.
+        val titular = store.ownerForDirectWrite(entity, listOfNotNull(clientId, serverId), createdHere = true)
+        store.writeAs(titular, entity) {
+            val existing = store.getByLocalId(entity, localId)
+            val payloadJson = json.encodeToString(syncable.serializer, model)
+            val updatedAt = syncable.updatedAtOf(model) ?: now()
 
-        if (op == SyncOpType.DELETE) {
-            // Tombstone: marca deleted + dirty. Se nunca foi ao servidor, apaga direto.
-            if (existing?.server_id == null && serverId == null) {
-                store.deleteHard(entity, localId)
+            if (op == SyncOpType.DELETE) {
+                // Tombstone: marca deleted + dirty. Se nunca foi ao servidor, apaga direto.
+                if (existing?.server_id == null && serverId == null) {
+                    store.deleteHard(entity, localId)
+                } else {
+                    store.upsert(
+                        (existing ?: newRow(entity, localId, clientId, serverId, payloadJson)).copy(
+                            deleted = true.toDbLong(),
+                            dirty = true.toDbLong(),
+                            pending_op = SyncOpType.DELETE.wire,
+                            updated_at = updatedAt,
+                            last_error = null,
+                        )
+                    )
+                }
             } else {
+                val resolvedOp = if (existing?.server_id != null || serverId != null) SyncOpType.UPDATE else SyncOpType.CREATE
                 store.upsert(
-                    (existing ?: newRow(entity, localId, clientId, serverId, payloadJson)).copy(
-                        deleted = true.toDbLong(),
-                        dirty = true.toDbLong(),
-                        pending_op = SyncOpType.DELETE.wire,
+                    Synced_entity(
+                        account_id = "",
+                        entity = entity,
+                        local_id = localId,
+                        server_id = serverId ?: existing?.server_id,
+                        client_id = clientId,
+                        payload_json = payloadJson,
                         updated_at = updatedAt,
+                        dirty = true.toDbLong(),
+                        pending_op = resolvedOp.wire,
+                        deleted = false.toDbLong(),
+                        base_updated_at = existing?.base_updated_at,
                         last_error = null,
+                        failed = 0L,
+                        fail_code = null,
+                        attempts = 0L,
+                        rejections = 0L,
+                        reject_code = null,
+                        reject_error = null,
                     )
                 )
             }
-        } else {
-            val resolvedOp = if (existing?.server_id != null || serverId != null) SyncOpType.UPDATE else SyncOpType.CREATE
-            store.upsert(
-                Synced_entity(
-                    account_id = "",
-                    entity = entity,
-                    local_id = localId,
-                    server_id = serverId ?: existing?.server_id,
-                    client_id = clientId,
-                    payload_json = payloadJson,
-                    updated_at = updatedAt,
-                    dirty = true.toDbLong(),
-                    pending_op = resolvedOp.wire,
-                    deleted = false.toDbLong(),
-                    base_updated_at = existing?.base_updated_at,
-                    last_error = null,
-                    failed = 0L,
-                    fail_code = null,
-                    attempts = 0L,
-                    rejections = 0L,
-                    reject_code = null,
-                    reject_error = null,
-                )
-            )
         }
         refreshQueue()
     }
@@ -325,9 +329,12 @@ class DefaultSyncEngine(
         if (entities.isEmpty()) return SyncResultSummary.EMPTY
 
         val titular = store.accountScope.value
+        if (store.isOwnerChanging) return SyncResultSummary.EMPTY
+        // Cursor, exclusões e registros vão para a conta que pediu, mesmo que a troca aconteça durante a gravação.
+        val espelho = store.pinnedTo(titular)
         // Usa o menor cursor entre as entidades como `since` global; o servidor pode
         // ignorar e paginar. Cursores por-entidade são avançados no nextCursor.
-        var since = entities.firstNotNullOfOrNull { store.getCursor(it) }
+        var since = entities.firstNotNullOfOrNull { espelho.getCursor(it) }
         var pulled = 0
         var deletedApplied = 0
         try {
@@ -336,12 +343,13 @@ class DefaultSyncEngine(
                 val resp = port.pull(SyncPullRequest(since = since, entities = entities))
                 // A lista de quem saiu não entra no espelho de quem entrou.
                 if (!store.stillOwnedBy(titular)) return SyncResultSummary(pulled = pulled, deletedApplied = deletedApplied)
-                store.transaction {
+                espelho.transaction {
+                    if (!store.stillOwnedBy(titular)) return@transaction
                     for ((entityName, deltas) in resp.changes) {
                         for (delta in deltas) {
-                            if (applyDelta(entityName, delta)) deletedApplied++ else pulled++
+                            if (applyDelta(espelho, entityName, delta)) deletedApplied++ else pulled++
                         }
-                        resp.nextCursor?.let { store.setCursor(entityName, it) }
+                        resp.nextCursor?.let { espelho.setCursor(entityName, it) }
                     }
                 }
                 since = resp.nextCursor
@@ -357,7 +365,7 @@ class DefaultSyncEngine(
     }
 
     /** Aplica um delta do servidor. Retorna `true` se foi um tombstone aplicado. */
-    private fun applyDelta(entityName: String, delta: SyncDelta): Boolean {
+    private fun applyDelta(store: SyncStore, entityName: String, delta: SyncDelta): Boolean {
         // Localiza linha local por serverId, ou por clientId (remapeia clientId→serverId).
         val local = store.getByServerId(entityName, delta.serverId)
             ?: delta.clientId?.let { store.getByClientId(entityName, it) }

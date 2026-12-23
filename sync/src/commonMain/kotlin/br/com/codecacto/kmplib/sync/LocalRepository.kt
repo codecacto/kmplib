@@ -111,37 +111,47 @@ open class LocalRepository<T : Any>(
     /**
      * Insere/atualiza o registro localmente (gravação limpa, sem enfileirar push). O id local é o
      * [SyncableEntity.clientIdOf] do modelo — passe o mesmo clientId para atualizar.
+     *
+     * **Na troca de conta** (2.406.0): com alguém na sessão e o espelho ainda sem dono, o registro criado no aparelho
+     * ([SyncableEntity.serverIdOf] nulo) espera até 5 s pelo `setAccountScope` e nasce na conta de quem estava na sessão
+     * quando [put] foi chamado. Nos outros casos (espelho ainda da conta anterior, sessão que mudou na espera, registro
+     * de outra conta, dado baixado, prazo) lança [AccountChangedException] e nada é gravado; leia lá como não perder a
+     * recusa. Entidade cujo `serverIdOf` é sempre nulo faz o dado BAIXADO parecer criado aqui: grave a resposta do
+     * servidor por [SyncStore.withAccount].
      */
-    suspend fun put(model: T) {
-        val clientId = entity.clientIdOf(model)
-        store.upsert(
-            Synced_entity(
-                account_id = "",
-                entity = entity.name,
-                local_id = clientId,
-                server_id = entity.serverIdOf(model),
-                client_id = clientId,
-                payload_json = json.encodeToString(entity.serializer, model),
-                updated_at = entity.updatedAtOf(model) ?: now(),
-                dirty = false.toDbLong(),
-                pending_op = null,
-                deleted = false.toDbLong(),
-                base_updated_at = null,
-                last_error = null,
-                failed = 0L,
-                fail_code = null,
-                attempts = 0L,
-                rejections = 0L,
-                reject_code = null,
-                reject_error = null,
-            ),
+    suspend fun put(model: T) = putAll(listOf(model))
+
+    /** Insere/atualiza vários registros numa única transação. Na troca de conta, a regra de [put] vale para todos juntos. */
+    suspend fun putAll(models: List<T>) {
+        if (models.isEmpty()) return
+        val dono = store.ownerForDirectWrite(
+            entity.name,
+            ids = models.map(entity::clientIdOf),
+            createdHere = models.all { entity.serverIdOf(it) == null },
         )
+        store.writeAs(dono, entity.name) { models.forEach(::upsert) }
     }
 
-    /** Insere/atualiza vários registros numa única transação. */
-    suspend fun putAll(models: List<T>) {
-        store.transaction { models.forEach { runCatchingPut(it) } }
+    /**
+     * [put] para quem está FORA de corrotina, ou não quer exceção (2.406.0): não espera, e devolve `false` se a troca de
+     * conta recusou — nada foi gravado, e a tela é quem diz "não foi salvo".
+     */
+    fun tryPut(model: T): Boolean {
+        // Antes de abrir transação: recusa dentro dela desfaria também a transação de quem chamou.
+        if (store.isOwnerChanging) {
+            store.refuse(entity.name, madeHere = true)
+            return false
+        }
+        return try {
+            upsert(model)
+            true
+        } catch (_: AccountChangedException) {
+            false
+        }
     }
+
+    /** Este repositório sobre outro espelho (ver [SyncStore.withAccount]). */
+    internal fun on(outro: SyncStore): LocalRepository<T> = LocalRepository(entity, outro, json, now)
 
     /**
      * Troca os registros LEGÍVEIS por [models], numa transação — a restauração de uma cópia. O registro
@@ -149,12 +159,14 @@ open class LocalRepository<T : Any>(
      * [models] trouxer um com o mesmo id). Falhou no meio, nada muda.
      *
      * Várias entidades de uma vez: chame dentro de um `store.transaction { }`.
+     *
+     * Durante a troca de conta lança [AccountChangedException], sem esperar: trocaria os registros de outra pessoa.
      */
     fun replaceAll(models: List<T>) {
-        store.transaction {
+        store.writeAs(store.accountScope.value, entity.name) {
             val unreadable = unreadableIds().toSet()
             store.getVisible(entity.name).forEach { if (it.local_id !in unreadable) store.deleteHard(entity.name, it.local_id) }
-            models.forEach { runCatchingPut(it) }
+            models.forEach(::upsert)
         }
     }
 
@@ -170,7 +182,7 @@ open class LocalRepository<T : Any>(
         }
     }
 
-    private fun runCatchingPut(model: T) {
+    private fun upsert(model: T) {
         val clientId = entity.clientIdOf(model)
         store.upsert(
             Synced_entity(

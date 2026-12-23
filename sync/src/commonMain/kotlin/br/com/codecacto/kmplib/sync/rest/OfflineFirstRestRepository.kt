@@ -4,7 +4,7 @@ import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
 import br.com.codecacto.kmplib.core.util.currentTimeMillis
 import br.com.codecacto.kmplib.sync.SyncOpType
-import br.com.codecacto.kmplib.sync.SyncOwnerChangedException
+import br.com.codecacto.kmplib.sync.AccountChangedException
 import br.com.codecacto.kmplib.sync.SyncStore
 import br.com.codecacto.kmplib.sync.canPin
 import br.com.codecacto.kmplib.sync.isOwnerChanging
@@ -419,20 +419,20 @@ open class OfflineFirstRestRepository<T : Any>(
      * reconcilia depois. Em ambos, falha **retentável** (rede/5xx/timeout) fica na outbox e devolve
      * `Success` com o modelo local — a escrita nunca some.
      */
-    suspend fun create(model: T): DomainResult<T> = gravarComo(mayWait = true) { titular ->
+    suspend fun create(model: T): DomainResult<T> = gravarComo(id = null) { titular ->
         if (writeMode == RestWriteMode.LocalFirst) createLocalFirst(model, titular) else createOnlineFirst(model, titular)
     }
 
     /**
      * [block] em nome do dono do espelho, ou [ACCOUNT_CHANGED_CODE] sem gravar nada: a sessão já é de outra conta, a
-     * troca está em andamento, ou há alguém logado e o espelho está sem dono. Registro novo ([mayWait]) espera um pouco
-     * pela troca antes de ser recusado.
+     * troca está em andamento, ou há alguém logado e o espelho está sem dono. Registro novo ([id] nulo) espera um pouco
+     * pela troca antes de ser recusado; o que já existia nunca passa para outra conta.
      */
-    private suspend fun <R> gravarComo(mayWait: Boolean, block: suspend (titular: String) -> DomainResult<R>): DomainResult<R> {
-        val titular = store.ownerForWrite(mayWait, requiresOwner = api.queueLacksOwner("")) ?: return contaMudou()
+    private suspend fun <R> gravarComo(id: String?, block: suspend (titular: String) -> DomainResult<R>): DomainResult<R> {
+        val titular = store.ownerForWrite(descriptor.name, listOfNotNull(id), mayWait = id == null, requiresOwner = api.queueLacksOwner("")) ?: return contaMudou()
         return try {
             block(titular)
-        } catch (_: SyncOwnerChangedException) {
+        } catch (_: AccountChangedException) {
             contaMudou()
         }
     }
@@ -516,7 +516,7 @@ open class OfflineFirstRestRepository<T : Any>(
      * drain envia **um único POST** com o payload mais recente. Devolve `Success` com o modelo local,
      * porque a escrita **foi aceita** (o estado da linha é [RestRowState.Pending]).
      */
-    suspend fun update(model: T): DomainResult<T> = gravarComo(mayWait = false) { titular -> atualizar(model, titular) }
+    suspend fun update(model: T): DomainResult<T> = gravarComo(descriptor.idOf(model)) { titular -> atualizar(model, titular) }
 
     /** [titular] vem de antes de ler o espelho e de esperar a trava: é de quem chamou. */
     private suspend fun atualizar(model: T, titular: String): DomainResult<T> {
@@ -590,7 +590,7 @@ open class OfflineFirstRestRepository<T : Any>(
      * **A conta mudou antes de a exclusão ficar registrada no aparelho** (2.404.0): devolve [ACCOUNT_CHANGED_CODE],
      * nunca sucesso — nem quando o servidor respondeu 404, nem quando ele já tinha excluído.
      */
-    suspend fun delete(handle: String): DomainResult<Unit> = gravarComo(mayWait = false) { titular ->
+    suspend fun delete(handle: String): DomainResult<Unit> = gravarComo(handle) { titular ->
         // O titular vem de antes de esperar a trava: é de quem chamou.
         sendLock.withLock { if (aindaTitular(titular)) excluir(handle, titular) else contaMudou() }
     }

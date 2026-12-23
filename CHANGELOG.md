@@ -18,14 +18,37 @@
   - Leitura (`observe*`, listas dos repositórios): vazia durante a troca. **Vazio aqui não é "não há registros"**: lembrete e
     segundo plano devem esperar a troca antes de agir.
   - `RestUploadQueue`: cada item guarda a conta que o criou e só sobe com ela.
-  - **Muda para quem grava direto** no `SyncStore` ou no `RestEntityMirror` (`upsert`, `putDirty`, `tombstone`): durante a troca nada
-    é gravado e a corrotina que gravava é cancelada, sem fechar o app; a transação em volta se desfaz e quem captura
-    recebe `IllegalStateException`. Fora de corrotina (gravação direta no toque) a exceção sobe: grave dentro de `launch`. Resposta do servidor (`putClean`, `mergeClean`) é só descartada.
+  - **Muda para quem grava direto** (`LocalRepository`, `RestEntityMirror`, `SyncStore.upsert`, `SyncEngine.enqueue`):
+
+    | O que se grava, com alguém na sessão | Espelho ainda sem dono | Espelho ainda da conta anterior |
+    |---|---|---|
+    | `LocalRepository.put`/`putAll` de registro criado no aparelho (`serverIdOf` nulo) e `SyncEngine.enqueue` | espera até 5 s e grava na conta de quem estava na sessão no início da chamada | recusa na hora |
+    | `LocalRepository.put`/`putAll` de registro com `serverIdOf` | recusa na hora | recusa na hora |
+    | `putDirty`, `tombstone`, `upsert`, `replaceAll` (não são `suspend`) | recusa na hora | recusa na hora |
+    | resposta do servidor: `putClean` (devolve `false`), `mergeClean`, `reconcile`, `confirm` | descarta | descarta |
+
+    A espera também recusa se a sessão mudar no meio ou se o registro já for de outra conta neste aparelho.
+  - **A recusa é `AccountChangedException`**, um cancelamento: em `launch` encerra só aquela corrotina e a transação em volta se
+    desfaz. Por isso `runCatching` e o `await` de um `async` podem engoli-la, e **fora de corrotina ela fecha o app**: ali use
+    `LocalRepository.tryPut`, `RestEntityMirror.tryPutDirty` ou `tryTombstone`, que devolvem `false`. Toda recusa sai no log (tag
+    `SyncOwner`, sem o id da conta) e a do que a pessoa escreveu conta em `store.refusedWrites`, mesmo engolida.
+  - **`LegacyRowsPolicy.Adopt` só vale para a primeira conta do aparelho.** Se o banco já teve dono, a linha sem dono fica onde está
+    (`countLegacyRows()`, com aviso no log): antes, a fila de uma pessoa podia passar para a seguinte. **Atenção:** o que o app grava
+    ANTES de restaurar a sessão, em aparelho que já teve conta, deixa de ser adotado. Declare o dono antes de gravar.
+  - **Novo, `store.accountReady` e `awaitAccountReady()`:** dizem se o espelho já é da conta da sessão, para ninguém ler lista vazia
+    como "nenhum registro".
+  - **Novo, `store.withAccount(api) { conta -> … }`:** baixar e gravar, ou enviar e marcar enviado, preso a uma conta. Dentro dele use
+    `conta.api` e `conta.of(repositorio)`. **Obrigatório** onde `serverIdOf` é sempre nulo e o app grava o que baixou: ali a lib não
+    distingue o baixado do criado no aparelho. O que uma limpeza da conta apagou não volta.
+  - **Novo, `AccountReadyGate` (`sync.ui`):** cobre a área logada até o espelho ser da conta da sessão, oferece "Sair" se demorar e
+    mostra "Não foi salvo. Tente de novo." a cada gravação recusada. Quatro idiomas. Diálogos e folhas abertos não são cobertos.
+  - `DefaultSyncEngine`: a página baixada, o cursor e as exclusões vão só para a conta que pediu. `RestUploadQueue`: o item que
+    entrou sem ninguém na sessão vira falha visível, em vez de esperar para sempre.
   - **Não resolve sozinho:** chamada própria do app com `api` sem `boundTo(conta)` sai com a credencial de quem estiver na sessão.
 - **familia, `FamilySubTopBar`:** o título longo das subtelas aparece inteiro, pela mesma régua da `FamilyTopBar` (encolhe até
   16 sp em uma linha e depois usa duas). Título curto não muda.
 - **core, `valorPorExtenso`:** R$ 101 sai "cento e um reais"; antes saía "cento e um real". O singular vale só para exatamente 1.
-  A weblib tem a mesma correção, no ramo `proxima/valor-por-extenso`: as duas saem juntas.
+  A weblib escreve igual desde a 0.383.0.
 - **core, `PasswordValidator`: o mínimo padrão passa de 6 para 8, só em cadastro e senha nova. Muda sozinho ao subir a versão.**
   A backlib exige 8 (`minPasswordLength`): a tela aceitava 6 ou 7 e o servidor recusava. **O login não muda**, e quem já tem
   senha de 6 ou 7 continua entrando (não use o validador em tela de login). `AuthException.WeakPassword` também passa a dizer 8.

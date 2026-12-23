@@ -2,10 +2,13 @@ package br.com.codecacto.kmplib.sync.rest
 
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.sync.SyncOpType
-import br.com.codecacto.kmplib.sync.SyncOwnerChangedException
+import br.com.codecacto.kmplib.sync.AccountChangedException
 import br.com.codecacto.kmplib.sync.SyncStore
 import br.com.codecacto.kmplib.sync.db.Synced_entity
+import br.com.codecacto.kmplib.sync.isOwnerChanging
 import br.com.codecacto.kmplib.sync.pinnedTo
+import br.com.codecacto.kmplib.sync.refuse
+import br.com.codecacto.kmplib.sync.writeCopyAsOwner
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -45,7 +48,7 @@ import kotlinx.serialization.json.Json
  * @param json Json tolerante (default [restMirrorJson]).
  */
 class RestEntityMirror<T : Any>(
-    private val name: String,
+    internal val name: String,
     private val store: SyncStore,
     private val serializer: KSerializer<T>,
     private val idOf: (T) -> String,
@@ -190,15 +193,17 @@ class RestEntityMirror<T : Any>(
      *   linha local **migra** para o id do servidor e o remap durável é registrado — exatamente como
      *   no drain. Sem ele, uma criação confirmada por fora deixaria a linha local órfã ao lado da
      *   nova, e o handle que a UI carrega apontaria para o registro errado.
+     * @return `false` se a resposta foi descartada porque o espelho está trocando de conta (2.406.0). Não espera: o que
+     *   veio do servidor pode ser baixado de novo.
      */
     fun putClean(
         model: T,
         serverId: String = idOf(model),
         updatedAt: String? = null,
         replacingHandle: String? = null,
-    ) {
+    ): Boolean {
         touch(serverId)
-        unlessOwnerChanged { writeClean(model, serverId, updatedAt, handle = replacingHandle ?: idOf(model)) }
+        return unlessOwnerChanged { writeClean(model, serverId, updatedAt, handle = replacingHandle ?: idOf(model)) }
     }
 
     /**
@@ -206,23 +211,24 @@ class RestEntityMirror<T : Any>(
      * saiu, e a próxima leitura traz de volta. O que a PESSOA escreveu ([putDirty], [tombstone]) não passa por aqui: a
      * recusa chega a quem gravou.
      */
-    private fun unlessOwnerChanged(block: () -> Unit) {
+    private fun unlessOwnerChanged(block: () -> Unit): Boolean =
         try {
             block()
-        } catch (_: SyncOwnerChangedException) {
-            AppLogger.w(TAG, "Resposta de '$name' descartada: o espelho está trocando de conta.")
+            true
+        } catch (_: AccountChangedException) {
+            false // já registrada no log por quem recusou
         }
-    }
 
     // -- Leitura de lista em andamento (2.404.0) ----------------------------
 
     private var leituras = MutableStateFlow<List<RestListRead>>(emptyList())
 
     /** O mesmo espelho preso ao dono [account] (ver `SyncStore.pinnedTo`), com as mesmas leituras em curso. */
-    internal fun pinnedTo(account: String): RestEntityMirror<T> {
-        val preso = store.pinnedTo(account)
-        return if (preso === store) this else RestEntityMirror(name, preso, serializer, idOf, json).also { it.leituras = leituras }
-    }
+    internal fun pinnedTo(account: String): RestEntityMirror<T> = on(store.pinnedTo(account))
+
+    /** Este espelho sobre outro [SyncStore], com as mesmas leituras em curso. */
+    internal fun on(outro: SyncStore): RestEntityMirror<T> =
+        if (outro === store) this else RestEntityMirror(name, outro, serializer, idOf, json).also { it.leituras = leituras }
 
     /**
      * Roda uma leitura de lista do servidor, do primeiro pedido até o [reconcile]/[mergeClean], lembrando o que for
@@ -254,8 +260,8 @@ class RestEntityMirror<T : Any>(
      * @param read a leitura de onde [serverModels] veio ([readingList]): o que o servidor confirmou depois de ela
      *   começar (criação, edição ou exclusão) fica como está e se resolve na leitura seguinte.
      */
-    fun reconcile(serverModels: List<T>, read: RestListRead? = null) = unlessOwnerChanged {
-        store.transaction {
+    fun reconcile(serverModels: List<T>, read: RestListRead? = null) {
+        unlessOwnerChanged { store.writeCopyAsOwner(name) {
             val serverIds = serverModels.mapTo(mutableSetOf()) { idOf(it) }
             // Remove linhas limpas locais que sumiram do servidor (soft-delete server-side refletido).
             store.getVisible(name).forEach { row ->
@@ -270,7 +276,7 @@ class RestEntityMirror<T : Any>(
                 val existing = store.getByHandle(name, id)
                 if (existing == null || existing.dirty == 0L) writeClean(model, id, null, handle = id)
             }
-        }
+        } }
     }
 
     /**
@@ -280,15 +286,15 @@ class RestEntityMirror<T : Any>(
      * dataset completo): ali apagar "o que não veio nesta página" removeria itens de outras páginas.
      * Diferente da [reconcile], que assume o conjunto COMPLETO e pode `deleteHard` os ausentes.
      */
-    fun mergeClean(serverModels: List<T>, read: RestListRead? = null) = unlessOwnerChanged {
-        store.transaction {
+    fun mergeClean(serverModels: List<T>, read: RestListRead? = null) {
+        unlessOwnerChanged { store.writeCopyAsOwner(name) {
             serverModels.forEach { model ->
                 val id = idOf(model)
                 if (read?.isOutdatedFor(id) == true) return@forEach
                 val existing = store.getByHandle(name, id)
                 if (existing == null || existing.dirty == 0L) writeClean(model, id, null, handle = id)
             }
-        }
+        } }
     }
 
     /**
@@ -298,8 +304,12 @@ class RestEntityMirror<T : Any>(
      * A operação efetivamente gravada sai de [resolveOutboxOp]: enquanto `server_id == null` a linha
      * continua pendente de **CREATE** (um `update` só troca o payload), e um `delete` sobre ela
      * **remove a linha localmente** em vez de enfileirar um `DELETE` que só produziria 404.
+     *
+     * Durante a troca de conta lança [AccountChangedException] e nada é gravado. Não é `suspend`, então não espera; fora
+     * de corrotina use [tryPutDirty].
      */
     fun putDirty(model: T, op: SyncOpType) {
+        requireOwner()
         val handle = idOf(model)
         val existing = rowFor(handle)
         val efetiva = resolveOutboxOp(
@@ -325,6 +335,28 @@ class RestEntityMirror<T : Any>(
     }
 
     /**
+     * [putDirty] para quem está FORA de corrotina, ou não quer exceção (2.406.0): `false` se a troca de conta recusou.
+     * Nada foi gravado, e a tela é quem diz "não foi salvo".
+     */
+    fun tryPutDirty(model: T, op: SyncOpType): Boolean = tryWrite { putDirty(model, op) }
+
+    /** [tombstone] que devolve `false` em vez de lançar, na troca de conta (2.406.0). */
+    fun tryTombstone(localId: String): Boolean = tryWrite { tombstone(localId) }
+
+    private fun tryWrite(block: () -> Unit): Boolean =
+        try {
+            block()
+            true
+        } catch (_: AccountChangedException) {
+            false
+        }
+
+    /** O que a PESSOA grava ou exclui não entra num espelho que está trocando de conta. */
+    private fun requireOwner() {
+        if (store.isOwnerChanging) throw store.refuse(name, madeHere = true)
+    }
+
+    /**
      * Marca exclusão (tombstone) mantendo o payload para replay do delete na reconexão.
      *
      * **Linha que nunca subiu** (`server_id == null` — ainda pendente de CREATE) é **removida de
@@ -332,6 +364,7 @@ class RestEntityMirror<T : Any>(
      * 404 previsível, que a máquina de estados classificaria como recusa terminal.
      */
     fun tombstone(localId: String) {
+        requireOwner()
         val existing = rowFor(localId) ?: return
         val efetiva = resolveOutboxOp(
             requested = SyncOpType.DELETE,
@@ -395,7 +428,6 @@ class RestEntityMirror<T : Any>(
         val clientId = existing?.client_id ?: handle.takeIf { it.isNotBlank() } ?: serverId
         store.transaction {
             val antiga = existing?.local_id
-            if (antiga != null && antiga != serverId) store.deleteHard(name, antiga)
             store.upsert(
                 row(
                     model,
@@ -407,6 +439,8 @@ class RestEntityMirror<T : Any>(
                     updatedAt = updatedAt,
                 ),
             )
+            // A antiga sai DEPOIS: sem nenhuma das duas, o espelho preso a uma conta a tomaria por apagada (withAccount).
+            if (antiga != null && antiga != serverId) store.deleteHard(name, antiga)
             if (clientId != serverId) store.rememberServerId(name, clientId, serverId)
         }
     }
@@ -452,7 +486,6 @@ class RestEntityMirror<T : Any>(
         val serverId = idOf(serverModel)
         val novo = decode(atual.payload_json)?.let { newerWithServerId(it, serverId) }
         store.transaction {
-            if (atual.local_id != serverId) store.deleteHard(name, atual.local_id)
             store.upsert(
                 atual.copy(
                     local_id = serverId,
@@ -462,6 +495,7 @@ class RestEntityMirror<T : Any>(
                     pending_op = if (atual.deleted == 1L) SyncOpType.DELETE.wire else SyncOpType.UPDATE.wire,
                 ),
             )
+            if (atual.local_id != serverId) store.deleteHard(name, atual.local_id)
             if (atual.client_id != serverId) store.rememberServerId(name, atual.client_id, serverId)
         }
         return false

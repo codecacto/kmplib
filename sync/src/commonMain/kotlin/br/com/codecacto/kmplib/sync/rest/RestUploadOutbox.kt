@@ -6,7 +6,7 @@ import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
 import br.com.codecacto.kmplib.core.util.currentTimeMillis
 import br.com.codecacto.kmplib.sync.SyncOpType
-import br.com.codecacto.kmplib.sync.SyncOwnerChangedException
+import br.com.codecacto.kmplib.sync.AccountChangedException
 import br.com.codecacto.kmplib.sync.SyncStore
 import br.com.codecacto.kmplib.sync.canPin
 import br.com.codecacto.kmplib.sync.ownerForWrite
@@ -149,12 +149,12 @@ class RestUploadOutbox(
      * **antes** de esperar a trava, senão a foto de quem saiu cairia na fila de quem entrou. Mudou ⇒ [ownerChanged].
      */
     private suspend fun <R> writeAsOwner(ownerChanged: suspend () -> R, mayWait: Boolean = false, block: suspend (titular: String) -> R): R {
-        val titular = store.ownerForWrite(mayWait, requiresOwner = api.queueLacksOwner("")) ?: return ownerChanged()
+        val titular = store.ownerForWrite(mirror.name, emptyList(), mayWait, requiresOwner = api.queueLacksOwner("")) ?: return ownerChanged()
         return writeMutex.withLock {
             if (!store.stillOwnedBy(titular)) return@withLock ownerChanged()
             try {
                 block(titular)
-            } catch (_: SyncOwnerChangedException) {
+            } catch (_: AccountChangedException) {
                 ownerChanged()
             }
         }

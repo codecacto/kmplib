@@ -508,7 +508,6 @@ class OwnerChangeOnRealDatabaseTest {
     @Test
     fun `recusa no meio da transacao desfaz o que veio antes`() = runTest {
         trocaEmAndamento()
-        val rascunhos = LocalRepository(NotaLocal, store)
         val fila = repo(api()).mirror
         // Apaga o rascunho e enfileira o envio, juntos: recusado o envio, o rascunho fica.
         val fechariam = semCaptura {
@@ -518,7 +517,8 @@ class OwnerChangeOnRealDatabaseTest {
             }
         }
         assertEquals(emptyList(), fechariam)
-        assertEquals("da-a", rascunhos.get("1")?.texto)
+        // Direto do espelho: durante a troca o repositório não mostra nada, tenha o rascunho ficado ou não.
+        assertTrue("da-a" in store.getByLocalId("nota", "1")?.payload_json.orEmpty())
     }
 
     @Test

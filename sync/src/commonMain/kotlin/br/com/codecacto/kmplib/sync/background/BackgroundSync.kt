@@ -2,7 +2,7 @@ package br.com.codecacto.kmplib.sync.background
 
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.sync.SyncNetworkPolicy
-import br.com.codecacto.kmplib.sync.SyncOwnerChangedException
+import br.com.codecacto.kmplib.sync.AccountChangedException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -87,7 +87,7 @@ object BackgroundSyncWork {
         return serial.withLock {
             try {
                 atual()
-            } catch (_: SyncOwnerChangedException) {
+            } catch (_: AccountChangedException) {
                 // A conta trocou no meio: a rodada não foi cancelada pelo sistema, é só tentar de novo.
                 AppLogger.w(TAG, "Trabalho de 2º plano interrompido pela troca de conta; será retentado")
                 BackgroundSyncResult.RETRY

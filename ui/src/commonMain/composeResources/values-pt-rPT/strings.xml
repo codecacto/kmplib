@@ -645,6 +645,12 @@
     <string name="kmplib_account_pending_sign_out">Terminar sessão</string>
     <string name="kmplib_account_pending_restore_failed">Não foi possível restaurar a sua conta. Tente novamente.</string>
     <string name="kmplib_account_pending_restore_needs_sign_in">Inicie sessão novamente para restaurar a conta.</string>
+    <string name="kmplib_account_ready_loading">A abrir a sua conta</string>
+    <string name="kmplib_account_ready_slow">Está a demorar mais do que o normal para abrir a sua conta. Aguarde, ou saia e entre de novo.</string>
+    <string name="kmplib_account_ready_sign_out">Sair</string>
+    <string name="kmplib_account_ready_sign_out_failed">Não foi possível sair. Tente de novo.</string>
+    <string name="kmplib_account_ready_write_refused">Não foi guardado. Tente de novo.</string>
+    <string name="kmplib_account_ready_write_refused_ok">OK</string>
     <string name="kmplib_account_renewal_cancel">Cancelar a renovação da subscrição</string>
     <string name="kmplib_account_renewal_confirm">A cobrança no cartão deixa de se repetir. O período já pago continua válido, e restaurar a conta não reativa a renovação.</string>
     <string name="kmplib_account_renewal_confirm_yes">Cancelar a renovação</string>
