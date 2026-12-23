@@ -33,6 +33,9 @@
   temas, e aparece abaixo da barra (área segura + 64 dp + 8), deslizando só esse vão. `topPadding` informado pelo app continua
   valendo; com `respeitarBarraDeStatus = false`, seguem os 16 dp. A pílula (`PILL`) e o `AppBanner` no fluxo da tela não mudam.
   Ao subir, nada a fazer no app.
+- **familia, `FamilyAboutScreen(refundPolicyUrl = …)`, opcional:** mostra "Política de reembolso" entre a Privacidade e o
+  "Desenvolvido por", nos 4 idiomas (a `AboutScreen` já tinha). Sem o endereço, nada muda. Ao informar, tire a linha extra que
+  fazia esse papel em `extraLinks`, para não repetir.
 - **ui, `AppColorPalette(brandSurfaceContainers = true)`, opcional e desligado:** no tema sem superfícies próprias, os cartões,
   menus e diálogos do Material saem com um toque da cor do app, em vez do lilás padrão.
 

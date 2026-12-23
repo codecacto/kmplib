@@ -649,6 +649,8 @@ private fun DeveloperApp.primaryStoreUrl(): String? = resolveStoreUrl().takeIf {
  * @param extraLinks linhas a mais do app, DEPOIS de "Sobre a tradução" (2.357.0) — ex.: "Fontes dos
  *   mapas" no Atlas: `listOf(AboutExtraLink("Fontes dos mapas", "sobre-btn-fontes", onClick = …))`.
  *   Crédito de dado/licença, nada de "Desenvolvido por"/Termos/Privacidade (já estão aqui).
+ * @param refundPolicyUrl "Política de reembolso", entre a Privacidade e o "Desenvolvido por", para o app que vende.
+ *   Em branco (padrão), a linha não aparece. Ao informar, tire a linha extra que fazia esse papel em [extraLinks].
  */
 @Composable
 fun FamilyAboutScreen(
@@ -660,6 +662,7 @@ fun FamilyAboutScreen(
     appName: String = FamilyTheme.identity.displayName,
     onAboutTranslation: (() -> Unit)? = null,
     extraLinks: List<AboutExtraLink> = emptyList(),
+    refundPolicyUrl: String = "",
 ) {
     val label = familiaString(Res.string.familia_about_translation)
     AboutScreen(
@@ -672,6 +675,7 @@ fun FamilyAboutScreen(
         appIcon = androidx.compose.ui.graphics.vector.rememberVectorPainter(FamilyTheme.identity.icon),
         bottomBar = { SubscreenBanner() },
         extraLinks = familyAboutLinks(onAboutTranslation?.let { AboutExtraLink(label, "sobre-btn-traducao", onClick = it) }, extraLinks),
+        refundPolicyUrl = refundPolicyUrl,
     )
 }
 
