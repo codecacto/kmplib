@@ -223,6 +223,10 @@ WHERE entity = :entity;
 countLegacy:
 SELECT COUNT(*) FROM synced_entity WHERE account_id = '';
 
+-- Este aparelho já teve espelho com dono? (o app declara a conta; sem dono, com alguém logado, não se grava)
+hasOwnedRows:
+SELECT EXISTS (SELECT 1 FROM synced_entity WHERE account_id != '');
+
 -- ---------------------------------------------------------------------------
 -- Escrita
 -- ---------------------------------------------------------------------------

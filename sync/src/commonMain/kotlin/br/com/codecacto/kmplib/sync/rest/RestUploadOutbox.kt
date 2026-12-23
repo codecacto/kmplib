@@ -6,7 +6,12 @@ import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
 import br.com.codecacto.kmplib.core.util.currentTimeMillis
 import br.com.codecacto.kmplib.sync.SyncOpType
+import br.com.codecacto.kmplib.sync.SyncOwnerChangedException
 import br.com.codecacto.kmplib.sync.SyncStore
+import br.com.codecacto.kmplib.sync.canPin
+import br.com.codecacto.kmplib.sync.ownerForWrite
+import br.com.codecacto.kmplib.sync.pinnedTo
+import br.com.codecacto.kmplib.sync.stillOwnedBy
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -143,9 +148,16 @@ class RestUploadOutbox(
      * [block] sob a trava de gravação, só se o dono do espelho ainda for o de quem chamou (2.404.0): a conta é lida
      * **antes** de esperar a trava, senão a foto de quem saiu cairia na fila de quem entrou. Mudou ⇒ [ownerChanged].
      */
-    private suspend fun <R> writeAsOwner(ownerChanged: suspend () -> R, block: suspend (titular: String) -> R): R {
-        val titular = store.accountScope.value
-        return writeMutex.withLock { if (store.accountScope.value == titular) block(titular) else ownerChanged() }
+    private suspend fun <R> writeAsOwner(ownerChanged: suspend () -> R, mayWait: Boolean = false, block: suspend (titular: String) -> R): R {
+        val titular = store.ownerForWrite(mayWait, requiresOwner = api.queueLacksOwner("")) ?: return ownerChanged()
+        return writeMutex.withLock {
+            if (!store.stillOwnedBy(titular)) return@withLock ownerChanged()
+            try {
+                block(titular)
+            } catch (_: SyncOwnerChangedException) {
+                ownerChanged()
+            }
+        }
     }
 
     @OptIn(KmpLibCoreInternalApi::class)
@@ -259,7 +271,7 @@ class RestUploadOutbox(
         id: String = idFactory(),
         formFields: Map<String, String> = emptyMap(),
         wifiOnly: Boolean = false,
-    ): UploadEnqueueResult = writeAsOwner(::contaMudou) { titular ->
+    ): UploadEnqueueResult = writeAsOwner(::contaMudou, mayWait = true) { titular ->
         val invalido = validate(parts, path, ownerHandle, id, formFields)
         if (invalido != null) return@writeAsOwner invalido
 
@@ -286,7 +298,7 @@ class RestUploadOutbox(
         }
 
         // A conta mudou durante a gravação: a linha entraria na fila de outra pessoa.
-        if (store.accountScope.value != titular) {
+        if (!store.stillOwnedBy(titular)) {
             gravadas.forEach { blobs.delete(it.blobId) }
             return@writeAsOwner contaMudou()
         }
@@ -306,7 +318,7 @@ class RestUploadOutbox(
         )
         // Grava a linha DEPOIS dos bytes: uma linha sem arquivo seria uma promessa que o disco não
         // pode cumprir. O contrário (arquivo sem linha) é apenas um órfão, que a varredura recolhe.
-        mirror.putDirty(upload, SyncOpType.CREATE)
+        mirror.pinnedTo(titular).putDirty(upload, SyncOpType.CREATE)
         UploadEnqueueResult.Queued(upload)
     }
 
@@ -492,7 +504,7 @@ class RestUploadOutbox(
     suspend fun drainNow(parentRemap: Map<String, String> = emptyMap()): UploadDrainSummary {
         val titular = store.accountScope.value // antes de esperar a trava: é de quem pediu.
         return drainMutex.withLock {
-            if (store.accountScope.value == titular) executarDrenagem(parentRemap, titular) else UploadDrainSummary(paused = true)
+            if (store.stillOwnedBy(titular)) executarDrenagem(parentRemap, titular) else UploadDrainSummary(paused = true)
         }
     }
 
@@ -525,7 +537,7 @@ class RestUploadOutbox(
         for ((linha, upload) in fila) {
             // O titular pode ter mudado (login/logout): a fila restante é de quem saiu e o Bearer já
             // é de quem entrou — enviar agora colocaria a foto na conta errada.
-            if (store.accountScope.value != titular) {
+            if (!store.stillOwnedBy(titular)) {
                 AppLogger.w(TAG, "Fila de upload interrompida: o titular do espelho mudou.")
                 return UploadDrainSummary(enviados, aguardando, adiados, recusados, paused = true, waitingUnmetered = aguardandoWifi)
             }
@@ -554,7 +566,7 @@ class RestUploadOutbox(
                 is UploadTarget.Ready -> {
                     val parts = lerPartes(upload)
                     // Ler o arquivo suspende: a conta pode ter mudado, e o que vem a seguir envia ou marca a linha.
-                    if (store.accountScope.value != titular) {
+                    if (!store.stillOwnedBy(titular)) {
                         AppLogger.w(TAG, "Fila de upload interrompida: o titular do espelho mudou.")
                         return UploadDrainSummary(enviados, aguardando, adiados, recusados, paused = true, waitingUnmetered = aguardandoWifi)
                     }
@@ -567,8 +579,11 @@ class RestUploadOutbox(
                         UploadMethod.POST -> envio.postMultipartParts(alvo.path, parts, upload.formFields)
                         UploadMethod.PUT -> envio.putMultipartParts(alvo.path, parts, upload.formFields)
                     }
-                    if (store.accountScope.value != titular) {
-                        AppLogger.w(TAG, "Resposta de upload descartada: o titular do espelho mudou.")
+                    if (!store.stillOwnedBy(titular)) {
+                        // A foto já subiu: sai da fila de quem a mandou, senão iria de novo quando a conta voltasse. O
+                        // `onUploaded` não roda: ele grava no espelho, que já é de outra pessoa.
+                        if (resposta is DomainResult.Success && store.canPin(titular)) retirar(upload, mirror.pinnedTo(titular))
+                        AppLogger.w(TAG, "Fila de upload interrompida: o titular do espelho mudou durante o envio.")
                         return UploadDrainSummary(enviados, aguardando, adiados, recusados, paused = true, waitingUnmetered = aguardandoWifi)
                     }
                     when (resposta) {
@@ -640,9 +655,13 @@ class RestUploadOutbox(
      * cada falha é diferente — arquivo sem linha é órfão (a varredura recolhe), linha sem arquivo
      * seria um upload impossível marcado como erro para o usuário, de uma foto que já subiu.
      */
-    private suspend fun concluir(upload: PendingUpload, corpo: String) {
-        mirror.removeHard(upload.id)
+    private suspend fun retirar(upload: PendingUpload, espelho: RestEntityMirror<PendingUpload>) {
+        espelho.removeHard(upload.id)
         upload.parts.forEach { blobs.delete(it.blobId) }
+    }
+
+    private suspend fun concluir(upload: PendingUpload, corpo: String) {
+        retirar(upload, mirror)
         onUploaded?.let { callback ->
             runCatching { callback(upload, corpo) }.onFailure {
                 AppLogger.e(TAG, "onUploaded lançou após um envio aceito (o upload NÃO é refeito)", it)

@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.core.identity
 
+import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -29,6 +30,7 @@ import kotlinx.coroutines.flow.update
 object SignedInAccount {
 
     private val _id = MutableStateFlow<String?>(null)
+    private val seen = MutableStateFlow<Set<String>>(emptySet())
     private val listeners = MutableStateFlow<List<(String?) -> Unit>>(emptyList())
 
     /** O id opaco da conta logada, ou `null` (sem login / id recusado). */
@@ -41,11 +43,20 @@ object SignedInAccount {
     fun publish(accountId: String?) {
         val safe = opaqueAccountIdOrNull(accountId)
         if (_id.value == safe) return
+        // Antes do id: quem o vir já encontra o histórico.
+        if (safe != null) seen.update { it + safe }
         _id.value = safe
         // Cada ouvinte lê o valor DO MOMENTO da notificação, então duas publicações concorrentes
         // terminam no mesmo estado final em todos.
         listeners.value.forEach { listener -> listener(_id.value) }
     }
+
+    /**
+     * [accountId] já foi a conta da sessão neste processo? É o que deixa o espelho do sync saber que o dono dele é uma
+     * conta, e não uma empresa ou um perfil. Só em memória.
+     */
+    @KmpLibCoreInternalApi
+    fun wasSignedIn(accountId: String): Boolean = accountId in seen.value
 
     /**
      * Passa a ouvir as MUDANÇAS da conta (não é chamado com o valor atual — leia [id] na hora de

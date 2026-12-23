@@ -83,10 +83,11 @@ open class LocalRepository<T : Any>(
 
     /** Lê (síncrono) todos os registros da entidade. */
     fun getAll(): List<T> =
-        store.getVisible(entity.name).mapNotNull { decode(it) }
+        if (store.isOwnerChanging) emptyList() else store.getVisible(entity.name).mapNotNull { decode(it) }
 
     /** Lê (síncrono) um registro por id local / clientId / serverId; `null` se não existir. */
     fun get(id: String): T? {
+        if (store.isOwnerChanging) return null
         val row = store.getByLocalId(entity.name, id)
             ?: store.getByClientId(entity.name, id)
             ?: store.getByServerId(entity.name, id)

@@ -147,6 +147,8 @@ class DefaultSyncEngine(
 
     private suspend fun pushInternal(): SyncResultSummary {
         // Outbox na ordem de dependência (ordem de registro das entidades, depois updated_at).
+        val titular = store.accountScope.value
+        if (store.isOwnerChanging) return SyncResultSummary.EMPTY
         val dirtyRows = store.getAllDirty().sortedBy { registryIndex(it.entity) }
         if (dirtyRows.isEmpty()) return SyncResultSummary.EMPTY
 
@@ -156,7 +158,9 @@ class DefaultSyncEngine(
         val ops = dirtyRows.mapNotNull { row -> row.toSyncOp() }
         return try {
             val resp = port.push(SyncPushRequest(ops))
-            applyPushResults(resp, enviadas = dirtyRows.associateBy { it.client_id })
+            // A resposta é de quem enviou, mesmo que o espelho já seja de outra conta.
+            if (!store.stillOwnedBy(titular) && !store.canPin(titular)) return SyncResultSummary.EMPTY
+            applyPushResults(store.pinnedTo(titular), resp, enviadas = dirtyRows.associateBy { it.client_id })
         } catch (e: Throwable) {
             _state.value = SyncState.Error(e.message ?: "Falha ao enviar alterações")
             refreshQueue()
@@ -220,13 +224,13 @@ class DefaultSyncEngine(
      * para a versão que foi enviada ([enviadas]); se a linha mudou desde então, ela **continua suja**
      * (com o `server_id` e a base que o servidor acabou de dar, quando aceitou) e sobe no próximo push.
      */
-    private fun applyPushResults(resp: SyncPushResponse, enviadas: Map<String, Synced_entity>): SyncResultSummary {
+    private fun applyPushResults(store: SyncStore, resp: SyncPushResponse, enviadas: Map<String, Synced_entity>): SyncResultSummary {
         var pushed = 0
         var conflicts = 0
         var rejected = 0
         store.transaction {
             for (result in resp.results) {
-                val row = findRowByClientId(result.clientId) ?: continue
+                val row = findRowByClientId(store, result.clientId) ?: continue
                 val enviada = enviadas[result.clientId]
                 val mudouDuranteOEnvio = enviada != null &&
                     (row.payload_json != enviada.payload_json || row.deleted != enviada.deleted)
@@ -266,7 +270,7 @@ class DefaultSyncEngine(
                         // gravou de novo durante o envio, a versão nova fica suja (com a base antiga) e
                         // é o servidor quem a julga no próximo push — nada some sem passar por ele.
                         if (!mudouDuranteOEnvio) {
-                            applyServerCanonical(row, result.serverId, result.serverUpdatedAt, result.payload)
+                            applyServerCanonical(store, row, result.serverId, result.serverUpdatedAt, result.payload)
                         }
                     }
                     SyncOpStatus.REJECTED -> {
@@ -285,6 +289,7 @@ class DefaultSyncEngine(
     }
 
     private fun applyServerCanonical(
+        store: SyncStore,
         row: Synced_entity,
         serverId: String?,
         serverUpdatedAt: String?,
@@ -319,6 +324,7 @@ class DefaultSyncEngine(
         val entities = registry.keys.toList()
         if (entities.isEmpty()) return SyncResultSummary.EMPTY
 
+        val titular = store.accountScope.value
         // Usa o menor cursor entre as entidades como `since` global; o servidor pode
         // ignorar e paginar. Cursores por-entidade são avançados no nextCursor.
         var since = entities.firstNotNullOfOrNull { store.getCursor(it) }
@@ -326,7 +332,10 @@ class DefaultSyncEngine(
         var deletedApplied = 0
         try {
             while (true) {
+                if (!store.stillOwnedBy(titular)) return SyncResultSummary(pulled = pulled, deletedApplied = deletedApplied)
                 val resp = port.pull(SyncPullRequest(since = since, entities = entities))
+                // A lista de quem saiu não entra no espelho de quem entrou.
+                if (!store.stillOwnedBy(titular)) return SyncResultSummary(pulled = pulled, deletedApplied = deletedApplied)
                 store.transaction {
                     for ((entityName, deltas) in resp.changes) {
                         for (delta in deltas) {
@@ -469,7 +478,7 @@ class DefaultSyncEngine(
         )
     }
 
-    private fun findRowByClientId(clientId: String): Synced_entity? {
+    private fun findRowByClientId(store: SyncStore, clientId: String): Synced_entity? {
         for (name in registry.keys) {
             store.getByClientId(name, clientId)?.let { return it }
         }

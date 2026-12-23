@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 
 /**
  * Espelho local do sync (outbox + estado por registro). Abstração fina sobre a
@@ -331,10 +332,17 @@ enum class LegacyRowsPolicy {
  * [DefaultSyncEngine]/[SyncableRepository] e centraliza a conversão de tipos
  * (Long↔Boolean do espelho). Não contém regra de sync; só persistência local.
  */
-class SqlDelightSyncStore(
+class SqlDelightSyncStore private constructor(
     private val db: SyncDatabase,
-    private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val ioDispatcher: CoroutineDispatcher,
+    /** Visão presa a uma conta (ver [pinned]); `null` = o espelho, que segue o dono corrente. */
+    private val pinnedAccount: String?,
 ) : SyncStore {
+    constructor(
+        db: SyncDatabase,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    ) : this(db, ioDispatcher, null)
+
     private val q = db.syncEntityQueries
 
     override suspend fun eraseDeletedContent(): Boolean {
@@ -346,13 +354,36 @@ class SqlDelightSyncStore(
         return eraseDeletedDatabaseContent(driver, ioDispatcher)
     }
 
-    private val _accountScope = MutableStateFlow(SyncStore.NO_ACCOUNT)
+    private val _accountScope = MutableStateFlow(pinnedAccount ?: SyncStore.NO_ACCOUNT)
     override val accountScope: StateFlow<String> = _accountScope.asStateFlow()
 
     private val account: String get() = _accountScope.value
 
+    /** Quem pode gravar agora. A visão presa a uma conta não passa por aqui: ela já diz de quem é. */
+    internal val ownerGate: SyncOwnerGate? =
+        if (pinnedAccount != null) null else SyncOwnerGate(accountScope) { q.hasOwnedRows().executeAsOne() }
+
+    /** O mesmo banco, com o dono fixo em [account]. */
+    internal fun pinned(account: String): SqlDelightSyncStore = SqlDelightSyncStore(db, ioDispatcher, account)
+
+    /** As linhas do dono corrente; nada durante a troca (o que há no espelho ainda é de quem saiu). */
+    private val visibleOwner: Flow<String?> = ownerGate?.visibleOwner ?: accountScope
+
     override fun setAccountScope(accountId: String?, legacy: LegacyRowsPolicy) {
+        val porta = checkNotNull(ownerGate) { "Visão presa a uma conta não troca de dono." }
         val titular = accountId?.trim().orEmpty()
+        // Fecha a gravação ANTES de mexer no banco, e só reabre com o dono novo valendo.
+        val aviso = porta.announce(titular)
+        try {
+            aplicarDono(titular, legacy)
+        } finally {
+            porta.release(aviso)
+        }
+    }
+
+    private fun aplicarDono(titular: String, legacy: LegacyRowsPolicy) {
+        // Espera a transação de quem já estava gravando: ela termina inteira no dono em que começou.
+        q.transaction { q.countLegacy().executeAsOne() }
         if (titular.isEmpty()) {
             _accountScope.value = SyncStore.NO_ACCOUNT
             return
@@ -405,26 +436,26 @@ class SqlDelightSyncStore(
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeVisible(entity: String): Flow<List<Synced_entity>> =
-        _accountScope.flatMapLatest { acc ->
-            q.selectAllVisible(acc, entity).asFlow().mapToList(ioDispatcher)
+        visibleOwner.flatMapLatest { acc ->
+            if (acc == null) flowOf(emptyList()) else q.selectAllVisible(acc, entity).asFlow().mapToList(ioDispatcher)
         }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeVisibleById(entity: String, localId: String): Flow<Synced_entity?> =
-        _accountScope.flatMapLatest { acc ->
-            q.selectVisibleById(acc, entity, localId).asFlow().mapToOneOrNull(ioDispatcher)
+        visibleOwner.flatMapLatest { acc ->
+            if (acc == null) flowOf(null) else q.selectVisibleById(acc, entity, localId).asFlow().mapToOneOrNull(ioDispatcher)
         }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeVisibleByHandle(entity: String, handle: String): Flow<Synced_entity?> =
-        _accountScope.flatMapLatest { acc ->
-            q.selectVisibleByHandle(acc, entity, handle).asFlow().mapToOneOrNull(ioDispatcher)
+        visibleOwner.flatMapLatest { acc ->
+            if (acc == null) flowOf(null) else q.selectVisibleByHandle(acc, entity, handle).asFlow().mapToOneOrNull(ioDispatcher)
         }.distinctUntilChanged()
 
     @OptIn(ExperimentalCoroutinesApi::class)
     override fun observeAllDirty(): Flow<List<Synced_entity>> =
-        _accountScope.flatMapLatest { acc ->
-            q.selectAllDirty(acc).asFlow().mapToList(ioDispatcher)
+        visibleOwner.flatMapLatest { acc ->
+            if (acc == null) flowOf(emptyList()) else q.selectAllDirty(acc).asFlow().mapToList(ioDispatcher)
         }.distinctUntilChanged()
 
     override fun getVisible(entity: String): List<Synced_entity> =
@@ -459,7 +490,9 @@ class SqlDelightSyncStore(
 
     override fun countDirty(): Long = q.countDirty(account).executeAsOne()
 
-    override fun upsert(row: Synced_entity) {
+    override fun upsert(row: Synced_entity) = q.transaction {
+        // Dentro da transação: a troca de dono espera por ela, então o dono conferido é o dono gravado.
+        ownerGate?.requireOpen()
         q.upsert(
             accountId = account,
             entity = row.entity,

@@ -6,6 +6,8 @@ import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.sync.LegacyRowsPolicy
 import br.com.codecacto.kmplib.sync.SyncState
 import br.com.codecacto.kmplib.sync.SyncStore
+import br.com.codecacto.kmplib.sync.changingOwnerTo
+import br.com.codecacto.kmplib.sync.isOwnerChanging
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -153,8 +155,9 @@ class RestCrudSyncEngine(
     /**
      * **Troca o titular do espelho sem se interpor a um ciclo em execução** (2.94.0).
      *
-     * Adquire o mesmo mutex do [syncNow]: se houver um ciclo rodando, a troca **espera** ele
-     * terminar; e um ciclo novo só arranca depois de a troca ser aplicada. É isso que elimina a
+     * A gravação fecha **na hora** e o ciclo da conta anterior para depois do pedido em curso, com a resposta dele
+     * gravada na fila dela; a troca espera só isso (mesmo mutex do [syncNow]), não as filas e páginas que faltavam.
+     * Um ciclo novo só arranca depois de a troca ser aplicada. É isso que elimina a
      * janela em que a outbox de uma conta subiria com o `Bearer` de outra — inclusive a requisição
      * em voo, que a reconferência por linha sozinha não consegue cancelar.
      *
@@ -171,7 +174,10 @@ class RestCrudSyncEngine(
         val espelho = checkNotNull(store) {
             "RestCrudSyncEngine.setAccountScope exige o construtor com `store =` (o motor não conhece o espelho)."
         }
-        mutex.withLock { espelho.setAccountScope(accountId, legacy) }
+        // Fecha a gravação antes de esperar: com o aviso dado, o ciclo da conta anterior para depois do pedido em curso.
+        espelho.changingOwnerTo(accountId) {
+            mutex.withLock { espelho.setAccountScope(accountId, legacy) }
+        }
     }
 
     /**
@@ -246,7 +252,7 @@ class RestCrudSyncEngine(
 
     /** O espelho deixou de pertencer a quem pertencia quando o ciclo começou. */
     private fun titularMudou(esperado: String): Boolean =
-        accountScope != null && accountScope.value != esperado
+        accountScope != null && accountScope.value != esperado || store?.isOwnerChanging == true
 
     /** Desfecho de um ciclo — "abortado por troca de titular" **não** é "falha de sincronização". */
     private enum class CycleOutcome { Ok, Partial, OwnerChanged }

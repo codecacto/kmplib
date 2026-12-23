@@ -49,6 +49,11 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  # AO PUBLICAR a próxima versão, descomente com o número dela:
+  # - versao: <próxima>
+  #   motivo: "na troca de conta, o que se gravava saía com o dono da conta anterior ou sem dono"
+  #   simbolos: [setAccountScope]
+
   - versao: 2.405.2
     motivo: "o app fecha no iPhone ao mostrar o campo de texto da família, do chat ou da vistoria"
     simbolos: [FamilyTextField, FamilySearchField, FamilyPhoneField, ChatComposer, ChatThread, ChatThreadContent, InspectionTextField, InspectionTemplateList, InspectionTemplateEditor, InspectionRoomList]

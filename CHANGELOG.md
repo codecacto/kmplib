@@ -7,6 +7,20 @@
 
 ## Próxima versão — ainda não publicada
 
+- **sync, troca de conta (defeito, segurança):** a troca de dono do espelho espera o pedido em curso. Entre o login e o fim dela,
+  o que se gravava saía com o dono da conta anterior, ou sem dono, e o que ficava sem dono era adotado por quem entrasse
+  depois. Agora o espelho **fecha no instante em que a sessão muda** (`SignedInAccount`, que o own-auth já publica), sem
+  esperar a rede. Vale sozinho para quem chama `setAccountScope` com o id da conta da sessão; app sem dono não muda.
+  - `OfflineFirstRestRepository` e `RestUploadOutbox`: registro novo espera a troca por até 5 s e entra na conta certa; passado
+    o prazo, ou ao editar e excluir registro da outra conta, devolve `Error.isAccountChanged` (-4) e nada é gravado.
+  - `RestCrudSyncEngine`: o ciclo da conta antiga para depois do pedido em curso, e a resposta dele é assentada na fila de quem
+    enviou, nunca na da conta nova. `DefaultSyncEngine` descarta a leitura que chega depois da troca.
+  - Leitura (`observe*`, listas dos repositórios): vazia durante a troca. **Vazio aqui não é "não há registros"**: lembrete e
+    segundo plano devem esperar a troca antes de agir.
+  - `RestUploadQueue`: cada item guarda a conta que o criou e só sobe com ela.
+  - **Muda para quem grava direto** no `SyncStore` ou no `RestEntityMirror` (`upsert`, `putDirty`, `tombstone`): durante a troca lança
+    `IllegalStateException` em vez de gravar no dono errado. Resposta do servidor (`putClean`, `mergeClean`) é só descartada.
+  - **Não resolve sozinho:** chamada própria do app com `api` sem `boundTo(conta)` sai com a credencial de quem estiver na sessão.
 - **familia, `FamilySubTopBar`:** o título longo das subtelas aparece inteiro, pela mesma régua da `FamilyTopBar` (encolhe até
   16 sp em uma linha e depois usa duas). Título curto não muda.
 - **core, `valorPorExtenso`:** R$ 101 sai "cento e um reais"; antes saía "cento e um real". O singular vale só para exatamente 1.

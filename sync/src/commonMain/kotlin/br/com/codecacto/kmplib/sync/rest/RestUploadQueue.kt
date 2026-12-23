@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.sync.rest
 
+import br.com.codecacto.kmplib.core.identity.SignedInAccount
 import br.com.codecacto.kmplib.firebase.storage.UploadItem
 import br.com.codecacto.kmplib.firebase.storage.UploadRequest
 import br.com.codecacto.kmplib.firebase.storage.UploadStatus
@@ -71,6 +72,9 @@ class RestUploadQueue(
 
     private val requests = mutableMapOf<String, UploadRequest>()
 
+    /** De quem é cada item: a conta da sessão quando ele entrou. A fila sobrevive à troca de conta; o envio, não. */
+    private val owners = mutableMapOf<String, String?>()
+
     /** Requests de múltiplas partes (ex.: foto-prova `full`+`thumb`), enfileirados via [enqueueParts]. */
     private val multipartRequests = mutableMapOf<String, MultipartUploadRequest>()
 
@@ -81,6 +85,7 @@ class RestUploadQueue(
     /** Adiciona um item à fila (estado inicial PENDING). */
     fun enqueue(request: UploadRequest) {
         requests[request.id] = request
+        owners[request.id] = SignedInAccount.id.value
         _items.value = _items.value + UploadItem(
             id = request.id,
             fileName = request.fileName,
@@ -98,6 +103,7 @@ class RestUploadQueue(
      */
     fun enqueueParts(request: MultipartUploadRequest) {
         multipartRequests[request.id] = request
+        owners[request.id] = SignedInAccount.id.value
         _items.value = _items.value + UploadItem(
             id = request.id,
             fileName = request.fileName,
@@ -109,10 +115,11 @@ class RestUploadQueue(
     fun remove(id: String) {
         requests.remove(id)
         multipartRequests.remove(id)
+        owners.remove(id)
         _items.value = _items.value.filterNot { it.id == id }
     }
 
-    /** Processa todos os itens PENDING/FAILED em sequência. Idempotente. */
+    /** Processa os itens PENDING/FAILED da conta da sessão, em sequência. O de outra conta espera por ela. */
     suspend fun process() {
         val toProcess = _items.value
             .filter { it.status == UploadStatus.PENDING || it.status == UploadStatus.FAILED }
@@ -122,24 +129,30 @@ class RestUploadQueue(
 
     /** Reenfileira (FAILED → PENDING) e processa um item específico. */
     suspend fun retry(id: String) {
-        if (requests[id] == null && multipartRequests[id] == null) return
+        if (requests[id] == null && multipartRequests[id] == null || !belongsToSession(id)) return
         update(id) { it.copy(status = UploadStatus.PENDING, errorMessage = null, fraction = 0f) }
         uploadById(id)
     }
 
     private suspend fun uploadById(id: String) {
+        if (!belongsToSession(id)) return
         multipartRequests[id]?.let { return uploadParts(it) }
         requests[id]?.let { return uploadOne(it) }
     }
 
+    private fun belongsToSession(id: String): Boolean = owners[id] == SignedInAccount.id.value
+
+    /** O cliente que só fala em nome do dono do item. */
+    private fun apiFor(id: String): DomainApiClient = api.forOwner(owners[id].orEmpty())
+
     private suspend fun uploadParts(req: MultipartUploadRequest) {
         update(req.id) { it.copy(status = UploadStatus.UPLOADING, fraction = 0f) }
-        finish(req.id, api.postMultipartParts(req.path, req.parts))
+        finish(req.id, apiFor(req.id).postMultipartParts(req.path, req.parts))
     }
 
     private suspend fun uploadOne(req: UploadRequest) {
         update(req.id) { it.copy(status = UploadStatus.UPLOADING, fraction = 0f) }
-        val result = api.postMultipart(
+        val result = apiFor(req.id).postMultipart(
             path = req.path,
             fileBytes = req.bytes,
             fileName = req.fileName,
@@ -152,7 +165,8 @@ class RestUploadQueue(
         when (result) {
             is DomainResult.Success -> {
                 update(id) { it.copy(status = UploadStatus.COMPLETED, fraction = 1f) }
-                onUploaded?.invoke(id, result.data)
+                // O retorno grava no espelho, que pode já ser de outra pessoa.
+                if (belongsToSession(id)) onUploaded?.invoke(id, result.data)
             }
             is DomainResult.Quota ->
                 update(id) { it.copy(status = UploadStatus.FAILED, errorMessage = "Limite do plano atingido.") }
