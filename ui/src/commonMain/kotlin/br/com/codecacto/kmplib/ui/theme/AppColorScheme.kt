@@ -34,6 +34,10 @@ import androidx.compose.ui.graphics.Color
  * @param lightBrand Cores de MARCA próprias do tema **claro** (2.309.0) — ver [AppBrandColors]. `null`
  *   (default) = o claro usa [primary]/[secondary]/[tertiary], como sempre.
  * @param darkBrand Cores de MARCA próprias do tema **escuro** (2.309.0). `null` = idem.
+ * @param brandSurfaceContainers `true` = no tema **sem** superfícies próprias, os `surfaceContainer*` (cartão,
+ *   menu, diálogo, folha e barra do Material) saem de um cinza neutro com 5% da [primary] do app. `false`
+ *   (default) = os do Material, que são **lilás** qualquer que seja a marca. Não afeta o tema que informa
+ *   [lightSurfaces]/[darkSurfaces]: ali os containers já derivam das superfícies do app.
  *
  * **Marca de cor clara (amarelo, lima, ciano):** como `primary` ela é ilegível no tema claro — texto de
  * `TextButton`, foco, seleção e ícone ativo ficam a ~1,5:1 sobre o branco. O conserto é dar ao claro
@@ -58,7 +62,8 @@ data class AppColorPalette(
     val darkSurfaces: AppSurfaceColors? = null,
     val lightSurfaces: AppSurfaceColors? = null,
     val lightBrand: AppBrandColors? = null,
-    val darkBrand: AppBrandColors? = null
+    val darkBrand: AppBrandColors? = null,
+    val brandSurfaceContainers: Boolean = false
 )
 
 /**
@@ -342,6 +347,47 @@ internal fun onBrandContainerColorFor(brand: Color, containerAlpha: Float, backd
     else ColorContrast.pickOnColor(containers.first())
 }
 
+/**
+ * O CONTAINER tonal da marca, **opaco**: a mistura de [brand] a [containerAlpha] sobre a [surface] do tema, a
+ * mesma cor que o container translúcido mostrava ali. Translúcido, ele deixava ver por dentro a sombra de
+ * quem tem elevação (o botão flutuante com `primaryContainer` ganhava uma moldura escura).
+ */
+internal fun brandContainerFor(brand: Color, containerAlpha: Float, surface: Color): Color =
+    ColorContrast.compositeOver(brand, containerAlpha, surface)
+
+/** Cinzas neutros dos `surfaceContainer*`, com a luminosidade dos do Material e sem o matiz roxo. */
+internal class NeutralContainers(
+    val lowest: Color, val low: Color, val container: Color, val high: Color, val highest: Color,
+    val dim: Color, val bright: Color
+)
+
+private val LIGHT_NEUTRALS = NeutralContainers(
+    lowest = Color(0xFFFFFFFF), low = Color(0xFFF8F8F8), container = Color(0xFFF3F3F3),
+    high = Color(0xFFEFEFEF), highest = Color(0xFFEAEAEA), dim = Color(0xFFDEDEDE), bright = Color(0xFFFCFCFC)
+)
+
+private val DARK_NEUTRALS = NeutralContainers(
+    lowest = Color(0xFF0F0F0F), low = Color(0xFF1C1C1C), container = Color(0xFF202020),
+    high = Color(0xFF2A2A2A), highest = Color(0xFF343434), dim = Color(0xFF131313), bright = Color(0xFF3A3A3A)
+)
+
+/** Quanto da primária do app entra em cada `surfaceContainer*` ([AppColorPalette.brandSurfaceContainers]). */
+private const val BRAND_SURFACE_TINT = 0.05f
+
+private fun ColorScheme.withBrandContainers(brand: Color, n: NeutralContainers): ColorScheme {
+    fun tint(neutral: Color): Color = ColorContrast.compositeOver(brand, BRAND_SURFACE_TINT, neutral)
+    return copy(
+        // O degrau mais baixo é o próprio branco/quase-preto do tema: fica sem matiz.
+        surfaceContainerLowest = n.lowest,
+        surfaceContainerLow = tint(n.low),
+        surfaceContainer = tint(n.container),
+        surfaceContainerHigh = tint(n.high),
+        surfaceContainerHighest = tint(n.highest),
+        surfaceDim = tint(n.dim),
+        surfaceBright = tint(n.bright)
+    )
+}
+
 /** Alpha do container tonal da marca no tema claro. */
 private const val LIGHT_CONTAINER_ALPHA = 0.1f
 
@@ -369,25 +415,26 @@ fun createLightColorScheme(
     val lightBackdrops = palette.lightSurfaces?.resolve()?.let { listOf(it.background, it.surface) }
         ?: listOf(LIGHT_BACKGROUND, LIGHT_SURFACE)
     fun onContainer(brand: Color): Color = onBrandContainerColorFor(brand, LIGHT_CONTAINER_ALPHA, lightBackdrops)
+    fun container(brand: Color): Color = brandContainerFor(brand, LIGHT_CONTAINER_ALPHA, lightBackdrops.last())
     val base = lightColorScheme(
         primary = eff.primary,
         onPrimary = brand?.onPrimary ?: onBrandColorFor(eff.primary),
-        primaryContainer = eff.primary.copy(alpha = LIGHT_CONTAINER_ALPHA),
+        primaryContainer = container(eff.primary),
         onPrimaryContainer = onContainer(eff.primary),
 
         secondary = eff.secondary,
         onSecondary = brand?.onSecondary ?: onBrandColorFor(eff.secondary),
-        secondaryContainer = eff.secondary.copy(alpha = LIGHT_CONTAINER_ALPHA),
+        secondaryContainer = container(eff.secondary),
         onSecondaryContainer = onContainer(eff.secondary),
 
         tertiary = eff.tertiary,
         onTertiary = brand?.onTertiary ?: onBrandColorFor(eff.tertiary),
-        tertiaryContainer = eff.tertiary.copy(alpha = LIGHT_CONTAINER_ALPHA),
+        tertiaryContainer = container(eff.tertiary),
         onTertiaryContainer = onContainer(eff.tertiary),
 
         error = palette.error,
         onError = onBrandColorFor(palette.error),
-        errorContainer = palette.error.copy(alpha = LIGHT_CONTAINER_ALPHA),
+        errorContainer = container(palette.error),
         onErrorContainer = onContainer(palette.error),
 
         background = LIGHT_BACKGROUND,
@@ -409,7 +456,8 @@ fun createLightColorScheme(
 
         surfaceTint = eff.primary
     )
-    return palette.lightSurfaces?.let { base.withSurfaces(it.resolve()) } ?: base
+    palette.lightSurfaces?.let { return base.withSurfaces(it.resolve()) }
+    return if (palette.brandSurfaceContainers) base.withBrandContainers(eff.primary, LIGHT_NEUTRALS) else base
 }
 
 /**
@@ -433,25 +481,26 @@ fun createDarkColorScheme(
     val darkBackdrops = palette.darkSurfaces?.resolve()?.let { listOf(it.background, it.surface) }
         ?: listOf(DARK_BACKGROUND, DARK_SURFACE)
     fun onContainer(brand: Color): Color = onBrandContainerColorFor(brand, DARK_CONTAINER_ALPHA, darkBackdrops)
+    fun container(brand: Color): Color = brandContainerFor(brand, DARK_CONTAINER_ALPHA, darkBackdrops.last())
     val base = darkColorScheme(
         primary = eff.primary.copy(alpha = 0.9f),
         onPrimary = brand?.onPrimary ?: onFor(eff.primary),
-        primaryContainer = eff.primary.copy(alpha = DARK_CONTAINER_ALPHA),
+        primaryContainer = container(eff.primary),
         onPrimaryContainer = onContainer(eff.primary),
 
         secondary = eff.secondary.copy(alpha = 0.9f),
         onSecondary = brand?.onSecondary ?: onFor(eff.secondary),
-        secondaryContainer = eff.secondary.copy(alpha = DARK_CONTAINER_ALPHA),
+        secondaryContainer = container(eff.secondary),
         onSecondaryContainer = onContainer(eff.secondary),
 
         tertiary = eff.tertiary.copy(alpha = 0.9f),
         onTertiary = brand?.onTertiary ?: onFor(eff.tertiary),
-        tertiaryContainer = eff.tertiary.copy(alpha = DARK_CONTAINER_ALPHA),
+        tertiaryContainer = container(eff.tertiary),
         onTertiaryContainer = onContainer(eff.tertiary),
 
         error = palette.error.copy(alpha = 0.9f),
         onError = onFor(palette.error),
-        errorContainer = palette.error.copy(alpha = DARK_CONTAINER_ALPHA),
+        errorContainer = container(palette.error),
         onErrorContainer = onContainer(palette.error),
 
         background = DARK_BACKGROUND,
@@ -473,7 +522,8 @@ fun createDarkColorScheme(
 
         surfaceTint = eff.primary.copy(alpha = 0.9f)
     )
-    return palette.darkSurfaces?.let { base.withSurfaces(it.resolve()) } ?: base
+    palette.darkSurfaces?.let { return base.withSurfaces(it.resolve()) }
+    return if (palette.brandSurfaceContainers) base.withBrandContainers(eff.primary, DARK_NEUTRALS) else base
 }
 
 /** Fundo padrão do tema escuro sem superfícies próprias. */

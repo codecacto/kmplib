@@ -11,6 +11,12 @@
   16 sp em uma linha e depois usa duas). Título curto não muda.
 - **core, `valorPorExtenso`:** R$ 101 sai "cento e um reais"; antes saía "cento e um real". O singular vale só para exatamente 1.
   A weblib tem a mesma correção, no ramo `proxima/valor-por-extenso`: as duas saem juntas.
+- **ui, tema:** `primaryContainer`, `secondaryContainer`, `tertiaryContainer` e `errorContainer` agora são opacos (a mesma
+  mistura, já composta sobre a superfície do tema). Translúcidos, deixavam ver a sombra por dentro do botão flutuante. Sobre
+  a superfície a cor é igual; sobre outro fundo muda pouco. **Atenção:** `primaryContainer.copy(alpha = …)` antes devolvia a
+  marca pura naquela opacidade e agora devolve o tom claro: troque por `primary.copy(alpha = …)`.
+- **ui, `AppColorPalette(brandSurfaceContainers = true)`, opcional e desligado:** no tema sem superfícies próprias, os cartões,
+  menus e diálogos do Material saem com um toque da cor do app, em vez do lilás padrão.
 
 ## 2.405.2 — o campo de texto da família fechava o app no iPhone (2026-12-23)
 

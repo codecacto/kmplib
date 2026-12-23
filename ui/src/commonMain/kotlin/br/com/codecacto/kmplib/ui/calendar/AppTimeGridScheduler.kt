@@ -23,6 +23,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -142,6 +143,13 @@ internal fun defaultEventColors(): ScheduleEventColors = ScheduleEventColors(
     content = MaterialTheme.colorScheme.onSecondaryContainer,
     accent = MaterialTheme.colorScheme.primary,
 )
+
+/**
+ * Cor do rabo de intervalo do evento: a cor do evento a 35%. No evento com a cor PADRÃO, os 35% são da própria
+ * secundária do tema: o container dela é opaco e quase da cor do fundo, e a 35% o rabo sumiria.
+ */
+internal fun bufferTailColor(container: Color, scheme: ColorScheme): Color =
+    (if (container == scheme.secondaryContainer) scheme.secondary else container).copy(alpha = 0.35f)
 
 private val SINGLE_COLUMN = ScheduleResource(id = "__single__", label = "")
 
@@ -968,7 +976,7 @@ private fun ResourceColumn(
                         .width(laneWidth - 4.dp)
                         .height((lo.event.bufferMin * unitPerMinute).dp)
                         .clip(RoundedCornerShape(bottomStart = 6.dp, bottomEnd = 6.dp))
-                        .background(colors.container.copy(alpha = 0.35f)),
+                        .background(bufferTailColor(colors.container, MaterialTheme.colorScheme)),
                 )
             }
 

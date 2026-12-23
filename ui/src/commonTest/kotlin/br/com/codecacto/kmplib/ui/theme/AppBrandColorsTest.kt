@@ -52,7 +52,9 @@ class AppBrandColorsTest {
         assertReadable(light.onPrimary, navy, "onPrimary claro")
         assertReadable(dark.onPrimary, ColorContrast.compositeOver(yellow, 0.9f, Color(0xFF121212)), "onPrimary escuro")
         // Container tonal segue a primária do tema.
-        assertEquals(navy.copy(alpha = 0.1f), light.primaryContainer)
+        // Mudou de propósito: era `navy.copy(alpha = 0.1f)`. O container passou a ser opaco (a mesma mistura, já
+        // composta sobre a superfície), porque translúcido mostrava a sombra por dentro do botão flutuante.
+        assertEquals(ColorContrast.compositeOver(navy, 0.1f, light.surface), light.primaryContainer)
         // Par invertido: inversePrimary é a primária do OUTRO tema.
         assertEquals(yellow.copy(alpha = 0.8f), light.inversePrimary)
         assertEquals(navy, dark.inversePrimary)
