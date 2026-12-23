@@ -5926,3 +5926,8 @@ e põe frase própria no lugar do "limite atingido". Proposta (aditiva): no ramo
 - [ ] MinhaVistoria: usar `PreviousPurchaseQuestionHost` ao subir para a 2.403.0 (a mensagem pode ficar fora da vista).
 - [ ] Apps que decidem só por `isPremium` (super8, super8-nova, Acervo, ControleDeValidade, MinhaAgenda): `premiumStatus` ou
   `awaitPremiumResolved()` na troca de conta.
+
+## GAP-KM-SUBTOPBAR-TITULO: título longo cortado na barra das subtelas da família (23/dez/2026)
+- [ ] A `FamilySubTopBar` ainda corta título longo com reticências; a `FamilyTopBar` já cabe inteira desde a 2.405.2.
+  A correção está no ramo `proxima/subtopbar-titulo` (mesma régua, com testes). Entra na próxima versão que sair por outro
+  motivo; sozinha não justifica uma versão nova.

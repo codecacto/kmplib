@@ -5,6 +5,11 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## Próxima versão — ainda não publicada
+
+- **familia, `FamilySubTopBar` (pendente):** o título longo das subtelas ainda sai com reticências. A correção usa a régua da
+  `FamilyTopBar` e está pronta no ramo `proxima/subtopbar-titulo`; entra junto com a próxima versão que sair.
+
 ## 2.405.2 — o campo de texto da família fechava o app no iPhone (2026-12-23)
 
 > **Provado** (no servidor): com o código da 2.405.1, a trava reprova o `kmplib-chat` pela assinatura da queda e caem
