@@ -5,6 +5,27 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.405.2 — o campo de texto da família fechava o app no iPhone (2026-12-23)
+
+> **Provado** (no servidor): com o código da 2.405.1, a trava reprova o `kmplib-chat` pela assinatura da queda e caem
+> 5 dos 11 testes de tela (2 do aviso, 3 do título); com a correção, passam os 11, a suíte inteira passa (6.581 testes
+> em 41 módulos, 15 pulados, nenhuma falha), a trava dá 0 em 28 módulos, e compilam `iosArm64` e o Android de release.
+> **Não provado:** o app aberto no iPhone (a prova final é a do Mac, onde a queda foi achada).
+
+- **familia, chat e inspection (defeito só do iPhone):** `FamilyTextField`, `FamilySearchField`, `FamilyPhoneField` (desde a
+  2.355.0), `ChatComposer` e `InspectionTextField` fechavam o app ao aparecer (`IrLinkageError`). O compilador do Compose no
+  Kotlin 2.3.0 gera a lambda `decorator = { … }` sem o Composer; é o mesmo defeito do editor de foto na 2.392.1. Agora são
+  objetos `TextFieldDecorator`. API e aparência iguais.
+- **Trava nova, `verificarAssinaturasIos`:** confere no klib de `iosArm64` se toda função `@Composable` de outra biblioteca é
+  usada com a assinatura que existe, em qualquer interface. Roda no `check` e antes de publicar; sem a lista, reprova.
+- **familia, `FamilyToastHost`:** com o teclado aberto, o aviso ficava atrás dele; agora fica 14 acima do teclado. Tela que
+  já usa `imePadding()` não o empurra duas vezes.
+- **familia, `FamilyTopBar`:** nome longo de app saía cortado ("Daily Devotio…"). Agora encolhe até 16 sp em uma linha,
+  depois usa duas; com a letra do aparelho muito grande, o selo "Premium" vira só a estrela (`PremiumSeal(compact = true)`,
+  parâmetro novo e opcional). Nome curto não muda. A `FamilySubTopBar` continua com reticências.
+- **App em Kotlin 2.3.0 com `decorator = { … }` no próprio código** tem o mesmo defeito: use `object : TextFieldDecorator` ou
+  suba para o 2.3.20, que gera certo.
+
 ## 2.405.1 — o "Continuar" das boas-vindas fechava o app (2026-12-22)
 
 > **Provado** (no servidor): teste de tela com toque (Robolectric, o Android de verdade): no código anterior 5 dos 6 casos

@@ -18,6 +18,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -163,6 +167,9 @@ internal data class FamilyToastMessage(val text: String, val id: Int, val kind: 
         get() = if (action != null) FamilyToastState.ACTION_DURATION_MILLIS else FamilyToastState.DURATION_MILLIS
 }
 
+/** Folga entre o teclado e o aviso. */
+private val KeyboardGap = 14.dp
+
 /** Cria o estado do aviso. */
 @Composable
 fun rememberFamilyToastState(): FamilyToastState = remember { FamilyToastState() }
@@ -170,6 +177,7 @@ fun rememberFamilyToastState(): FamilyToastState = remember { FamilyToastState()
 /**
  * O aviso (`.toast`): 18 das bordas, fundo `fg`, texto `bg`, 700, com o ícone do [FamilyToastKind]; região viva (o leitor de tela
  * anuncia). [bottomOffset] = distância da base (152 acima da base com banner + abas — o scaffold calcula).
+ * Com o teclado aberto, sobe para logo acima dele (2.405.2).
  */
 @Composable
 fun BoxScope.FamilyToastHost(state: FamilyToastState, bottomOffset: Dp) {
@@ -189,7 +197,11 @@ fun BoxScope.FamilyToastHost(state: FamilyToastState, bottomOffset: Dp) {
         visible = msg != null,
         enter = fadeIn(),
         exit = fadeOut(),
-        modifier = Modifier.align(Alignment.BottomCenter).padding(start = 18.dp, end = 18.dp, bottom = bottomOffset),
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            // Só o que o teclado passa das barras; o que a tela já descontou (`imePadding`) não soma de novo.
+            .windowInsetsPadding(WindowInsets.ime.exclude(WindowInsets(bottom = (bottomOffset - KeyboardGap).coerceAtLeast(0.dp))))
+            .padding(start = 18.dp, end = 18.dp, bottom = bottomOffset),
     ) {
         Row(
             Modifier

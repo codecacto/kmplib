@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material3.Icon
@@ -91,11 +92,15 @@ fun ChatComposer(
                         textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier.fillMaxWidth().testTag(ChatTestTags.INPUT).semantics { contentDescription = texts.inputPlaceholder },
-                        decorator = { interno ->
-                            if (campo.text.isEmpty()) {
-                                Text(texts.inputPlaceholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        // OBJETO, nunca a lambda `decorator = { … }`: no Kotlin 2.3.0 ela sai sem o Composer e fecha o app no iPhone (2.405.2).
+                        decorator = object : TextFieldDecorator {
+                            @Composable
+                            override fun Decoration(innerTextField: @Composable () -> Unit) {
+                                if (campo.text.isEmpty()) {
+                                    Text(texts.inputPlaceholder, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                innerTextField()
                             }
-                            interno()
                         },
                     )
                 }

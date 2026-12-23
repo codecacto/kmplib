@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -206,8 +207,12 @@ fun InspectionTextField(
                 .onFocusChanged { focado = it.isFocused }
                 .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
                 .semantics { if (errorMessage != null) error(errorMessage) },
-            decorator = { campo ->
-                Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) { campo() }
+            // OBJETO, nunca a lambda `decorator = { … }`: no Kotlin 2.3.0 ela sai sem o Composer e fecha o app no iPhone (2.405.2).
+            decorator = object : TextFieldDecorator {
+                @Composable
+                override fun Decoration(innerTextField: @Composable () -> Unit) {
+                    Box(Modifier.padding(horizontal = 12.dp), contentAlignment = Alignment.CenterStart) { innerTextField() }
+                }
             },
         )
         if (errorMessage != null) {

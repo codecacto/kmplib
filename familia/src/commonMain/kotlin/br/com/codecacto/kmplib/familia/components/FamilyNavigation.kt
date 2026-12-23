@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
@@ -28,6 +29,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -46,9 +48,12 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import br.com.codecacto.kmplib.ads.router.ManagedBannerAd
 import br.com.codecacto.kmplib.familia.familiaString
 import br.com.codecacto.kmplib.familia.generated.resources.*
@@ -81,12 +86,14 @@ fun familyShowsBanner(appShowsAds: Boolean, isPremium: Boolean): Boolean = appSh
 
 /**
  * Selo "Premium" do topo (`.seal`): altura 34, raio 999, borda 1,5 `ln`, texto `acd`; ativo = pílula
- * cheia `acs` sem borda. Abre a tela Premium. Id `topo-selo-premium`.
+ * cheia `acs` sem borda. Abre a tela Premium. Id `topo-selo-premium`. [compact] = só a estrela (o leitor de tela
+ * continua dizendo "Premium"): é o que a [FamilyTopBar] usa quando o nome do app não caberia (2.405.2).
  */
 @Composable
-fun PremiumSeal(isPremium: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+fun PremiumSeal(isPremium: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, compact: Boolean = false) {
     val c = FamilyTheme.colors
     val shape = RoundedCornerShape(999.dp)
+    val label = familiaString(Res.string.familia_premium)
     Row(
         modifier
             .heightIn(min = 34.dp)
@@ -95,19 +102,21 @@ fun PremiumSeal(isPremium: Boolean, onClick: () -> Unit, modifier: Modifier = Mo
             .let { if (!isPremium) it.border(1.5.dp, c.ln, shape) else it }
             .selectable(selected = isPremium, role = Role.Button, onClick = onClick)
             .testTag("topo-selo-premium")
+            .then(if (compact) Modifier.semantics { contentDescription = label } else Modifier)
             .padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(if (isPremium) FamilyIcons.StarFilled else FamilyIcons.Star, null, tint = c.acd, modifier = Modifier.size(18.dp))
-        Text(familiaString(Res.string.familia_premium), style = FamilyTheme.type.xs.copy(fontWeight = FontWeight.Bold), color = c.acd)
+        if (!compact) Text(label, style = FamilyTheme.type.xs.copy(fontWeight = FontWeight.Bold), color = c.acd)
     }
 }
 
 /**
- * Topo de aba (`.hd`): altura mín. 68 (cresce com a letra), padding 12 8 0 20 — ícone do app 34 · título Fraunces (reticências) ·
+ * Topo de aba (`.hd`): altura mín. 68 (cresce com a letra), padding 12 8 0 20 — ícone do app 34 · título Fraunces ·
  * selo Premium · ☰ (abre "Mais"). Pinta o fundo `bg` por trás da barra de status antes do inset.
- * [showPremiumSeal] = `false` em app sem Premium. Ids `topo-titulo`, `topo-selo-premium`, `topo-menu`.
+ * [showPremiumSeal] = `false` em app sem Premium. O nome do app cabe inteiro (2.405.2): encolhe até 16 sp em uma
+ * linha, depois usa duas, e só então o selo vira a estrela. Nome curto não muda. Ids `topo-titulo`, `topo-selo-premium`, `topo-menu`.
  */
 @Composable
 fun FamilyTopBar(
@@ -121,9 +130,14 @@ fun FamilyTopBar(
     actions: @Composable RowScope.() -> Unit = {},
 ) {
     val c = FamilyTheme.colors
+    val density = LocalDensity.current
+    var barWidth by remember { mutableStateOf(0) }
+    // Volta ao selo inteiro quando muda o que decide: o título, a letra ou a largura.
+    var compactSeal by remember(title, density, barWidth) { mutableStateOf(false) }
     Row(
         modifier
             .fillMaxWidth()
+            .onSizeChanged { barWidth = it.width }
             .background(c.bg)
             .windowInsetsPadding(WindowInsets.statusBars)
             .heightIn(min = 68.dp)
@@ -133,19 +147,79 @@ fun FamilyTopBar(
     ) {
         FamilyAppIcon(appIcon, 34.dp)
         HGap(4.dp)
-        Text(
-            title,
-            style = FamilyTheme.type.hdT,
-            color = c.fg,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f).semantics { heading() }.testTag("topo-titulo"),
+        FittedTitle(
+            title = title,
+            canAskForRoom = showPremiumSeal && !compactSeal,
+            onNeedsRoom = { compactSeal = true },
+            modifier = Modifier.weight(1f),
         )
         actions()
-        if (showPremiumSeal) PremiumSeal(isPremium, onPremiumClick)
+        if (showPremiumSeal) PremiumSeal(isPremium, onPremiumClick, compact = compactSeal)
         CompositionLocalProvider(LocalContentColor provides c.fg) {
             FamilyIconButton(FamilyIcons.Menu, familiaString(Res.string.familia_menu), onMenuClick, testTag = "topo-menu")
         }
+    }
+}
+
+/** Como o título da [FamilyTopBar] fica: a letra, as linhas e se o nome coube inteiro. */
+internal data class FamilyTitleFit(val fontSizeSp: Float, val lines: Int, val complete: Boolean)
+
+/**
+ * A régua do título (2.405.2), pura: uma linha de [maxSp] até [minSp]; não coube, duas linhas de [maxSp] até
+ * [floorSp]. Nem assim: [floorSp] em duas linhas, com reticências. [fits] recebe a letra e o número de linhas.
+ */
+internal fun familyTitleFit(maxSp: Float, minSp: Float, floorSp: Float, fits: (sizeSp: Float, lines: Int) -> Boolean): FamilyTitleFit {
+    fun largest(from: Float, to: Float, lines: Int): Float? {
+        var size = from
+        while (size > to) {
+            if (fits(size, lines)) return size
+            size -= 0.5f
+        }
+        return to.coerceAtMost(from).takeIf { fits(it, lines) }
+    }
+    largest(maxSp, minSp, 1)?.let { return FamilyTitleFit(it, 1, true) }
+    largest(maxSp, floorSp, 2)?.let { return FamilyTitleFit(it, 2, true) }
+    return FamilyTitleFit(floorSp.coerceAtMost(maxSp), 2, false)
+}
+
+/** Menor letra do título antes de pedir o espaço do selo. */
+private const val TITLE_MIN_SP = 16f
+
+/** Piso final, na medida da tela: com a letra do aparelho muito grande o nome ainda aparece inteiro. */
+private val TitleFloor = 14.dp
+
+/** O título inteiro, sem partir palavra. Sem espaço nem em [TITLE_MIN_SP], chama [onNeedsRoom] uma vez. */
+@Composable
+private fun FittedTitle(title: String, canAskForRoom: Boolean, onNeedsRoom: () -> Unit, modifier: Modifier = Modifier) {
+    val style = FamilyTheme.type.hdT
+    val measurer = rememberTextMeasurer()
+    val density = LocalDensity.current
+    BoxWithConstraints(modifier, contentAlignment = Alignment.CenterStart) {
+        val width = constraints.maxWidth
+        fun styleAt(sizeSp: Float) = style.copy(fontSize = sizeSp.sp, lineHeight = style.lineHeight * (sizeSp / style.fontSize.value))
+        val fit = remember(title, style, density, width, canAskForRoom) {
+            val floor = if (canAskForRoom) TITLE_MIN_SP else with(density) { TitleFloor.toSp().value }.coerceAtMost(TITLE_MIN_SP)
+            val words = title.split(' ').filter { it.isNotEmpty() }
+            familyTitleFit(style.fontSize.value, TITLE_MIN_SP, floor) { sizeSp, lines ->
+                val at = styleAt(sizeSp)
+                fun oneLine(text: String) = measurer.measure(text, at, softWrap = false, maxLines = 1).size.width <= width
+                if (lines == 1) {
+                    oneLine(title)
+                } else {
+                    words.all(::oneLine) &&
+                        measurer.measure(title, at, constraints = Constraints(maxWidth = width)).lineCount <= lines
+                }
+            }
+        }
+        if (!fit.complete && canAskForRoom) LaunchedEffect(title, density, width) { onNeedsRoom() }
+        Text(
+            title,
+            style = styleAt(fit.fontSizeSp),
+            color = FamilyTheme.colors.fg,
+            maxLines = fit.lines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.fillMaxWidth().semantics { heading() }.testTag("topo-titulo"),
+        )
     }
 }
 

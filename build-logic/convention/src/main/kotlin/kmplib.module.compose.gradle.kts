@@ -14,6 +14,8 @@ plugins {
     id("kmplib.module")
     id("org.jetbrains.compose")
     id("org.jetbrains.kotlin.plugin.compose")
+    // Trava de assinatura (2.405.2): @Composable sem o Composer no klib fecha o app no iPhone.
+    id("kmplib.assinaturas-ios")
 }
 
 val libs = the<LibrariesForLibs>()

@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.dp
 import br.com.codecacto.kmplib.core.text.matchesSearch
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.OutputTransformation
+import androidx.compose.foundation.text.input.TextFieldDecorator
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import br.com.codecacto.kmplib.familia.familiaString
@@ -112,13 +113,17 @@ fun FamilyTextField(
             outputTransformation = outputTransformation,
             lineLimits = if (multi) TextFieldLineLimits.MultiLine(minHeightInLines = minLines, maxHeightInLines = maxLines) else TextFieldLineLimits.SingleLine,
             interactionSource = interaction,
-            decorator = { inner ->
-                Box(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (multi) 14.dp else 0.dp).heightIn(min = if (multi) 92.dp else 56.dp),
-                    contentAlignment = if (multi) Alignment.TopStart else Alignment.CenterStart,
-                ) {
-                    if (state.text.isEmpty() && placeholder != null) Text(placeholder, style = FamilyTheme.type.body, color = c.mu)
-                    inner()
+            // OBJETO, nunca a lambda `decorator = { … }`: no Kotlin 2.3.0 ela sai sem o Composer e fecha o app no iPhone (2.405.2).
+            decorator = object : TextFieldDecorator {
+                @Composable
+                override fun Decoration(innerTextField: @Composable () -> Unit) {
+                    Box(
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = if (multi) 14.dp else 0.dp).heightIn(min = if (multi) 92.dp else 56.dp),
+                        contentAlignment = if (multi) Alignment.TopStart else Alignment.CenterStart,
+                    ) {
+                        if (state.text.isEmpty() && placeholder != null) Text(placeholder, style = FamilyTheme.type.body, color = c.mu)
+                        innerTextField()
+                    }
                 }
             },
         )
@@ -208,10 +213,14 @@ fun FamilySearchField(
             textStyle = FamilyTheme.type.body.copy(color = c.fg),
             cursorBrush = SolidColor(c.ac),
             lineLimits = TextFieldLineLimits.SingleLine,
-            decorator = { inner ->
-                Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
-                    if (state.text.isEmpty()) Text(placeholder, style = FamilyTheme.type.body, color = c.mu)
-                    inner()
+            // OBJETO, nunca a lambda `decorator = { … }`: no Kotlin 2.3.0 ela sai sem o Composer e fecha o app no iPhone (2.405.2).
+            decorator = object : TextFieldDecorator {
+                @Composable
+                override fun Decoration(innerTextField: @Composable () -> Unit) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 52.dp), contentAlignment = Alignment.CenterStart) {
+                        if (state.text.isEmpty()) Text(placeholder, style = FamilyTheme.type.body, color = c.mu)
+                        innerTextField()
+                    }
                 }
             },
         )
