@@ -4,6 +4,7 @@ import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.os.Bundle
+import android.view.Window
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
@@ -59,6 +60,9 @@ class ToastCartaoTest {
 
     class Tela : ComponentActivity() {
         override fun onCreate(savedInstanceState: Bundle?) {
+            // Sem a barra de título do tema de teste: ela empurrava o conteúdo 56 px (o pixel do print não era o do nó
+            // medido) e consumia a área segura antes de chegar ao Compose.
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
             super.onCreate(savedInstanceState)
             setContent {
                 AppTheme(darkTheme = escuro, colorPalette = AppColorPalettes.Green) {
