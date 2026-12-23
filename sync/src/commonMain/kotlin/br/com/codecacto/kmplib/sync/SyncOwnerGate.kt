@@ -2,6 +2,7 @@ package br.com.codecacto.kmplib.sync
 
 import br.com.codecacto.kmplib.core.identity.SignedInAccount
 import br.com.codecacto.kmplib.core.util.KmpLibCoreInternalApi
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,9 +15,13 @@ import kotlinx.coroutines.withTimeoutOrNull
 /**
  * A gravação foi recusada porque o espelho ainda não é da conta que está na sessão. Nada foi gravado. Os
  * repositórios da lib a traduzem para `DomainResult.ACCOUNT_CHANGED_CODE`; quem grava direto no [SyncStore] a recebe.
+ *
+ * É um **cancelamento** (que já é `IllegalStateException`): sem captura, encerra só a corrotina que gravava em nome da
+ * conta anterior, em vez de fechar o app. E continua sendo lançada, não engolida: a transação em volta se desfaz (quem
+ * apaga o rascunho e enfileira o envio juntos não perde o rascunho) e nada depois da gravação diz "salvo".
  */
 internal class SyncOwnerChangedException :
-    IllegalStateException("O espelho ainda não é da conta que está na sessão: nada foi gravado (setAccountScope).")
+    CancellationException("O espelho ainda não é da conta que está na sessão: nada foi gravado (setAccountScope).")
 
 /**
  * **De quem o espelho aceita gravação agora.** Fechado enquanto o dono do espelho não é quem está na sessão:

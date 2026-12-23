@@ -18,7 +18,10 @@ import br.com.codecacto.kmplib.sync.SyncPullRequest
 import br.com.codecacto.kmplib.sync.SyncPullResponse
 import br.com.codecacto.kmplib.sync.SyncPushRequest
 import br.com.codecacto.kmplib.sync.SyncPushResponse
+import br.com.codecacto.kmplib.sync.SyncState
 import br.com.codecacto.kmplib.sync.SyncableEntity
+import br.com.codecacto.kmplib.sync.background.BackgroundSyncResult
+import br.com.codecacto.kmplib.sync.background.BackgroundSyncWork
 import br.com.codecacto.kmplib.sync.db.SyncDatabase
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.mock.MockEngine
@@ -32,8 +35,12 @@ import io.ktor.http.HttpStatusCode
 import io.ktor.http.content.TextContent
 import io.ktor.http.headersOf
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.TestScope
@@ -453,6 +460,108 @@ class OwnerChangeOnRealDatabaseTest {
         store.setAccountScope("conta-b")
         ciclo.join()
         assertEquals(emptyMap(), donos())
+    }
+
+    // -- Quem grava direto e não captura ----------------------------------------
+
+    /** Roda [gravar] como a tela roda: numa corrotina própria, sem captura. Devolve o que fecharia o app. */
+    private fun TestScope.semCaptura(gravar: suspend () -> Unit): List<Throwable> {
+        val fechariam = mutableListOf<Throwable>()
+        val tela = CoroutineScope(SupervisorJob() + UnconfinedTestDispatcher(testScheduler) + CoroutineExceptionHandler { _, e -> fechariam += e })
+        tela.launch { gravar() }
+        runCurrent()
+        tela.cancel()
+        return fechariam
+    }
+
+    /** A conta A gravou uma nota e a sessão já é de B, com o espelho ainda de A. */
+    private suspend fun TestScope.trocaEmAndamento() {
+        abrir()
+        sessaoDe("conta-a")
+        store.setAccountScope("conta-a")
+        LocalRepository(NotaLocal, store).put(Nota("1", "da-a"))
+        sessaoDe("conta-b")
+    }
+
+    @Test
+    fun `gravacao direta sem captura durante a troca nao fecha o app nem diz que salvou`() = runTest {
+        trocaEmAndamento()
+        val direto = LocalRepository(NotaLocal, store)
+        val espelho = repo(api()).mirror
+        val gravacoes: Map<String, suspend () -> Unit> = mapOf(
+            "put" to { direto.put(Nota("2", "x")) },
+            "putAll" to { direto.putAll(listOf(Nota("2", "x"))) },
+            "replaceAll" to { direto.replaceAll(listOf(Nota("2", "x"))) },
+            "putDirty" to { espelho.putDirty(Nota("2", "x"), SyncOpType.CREATE) },
+            "tombstone" to { espelho.tombstone("1") },
+            "patchIfPresent" to { espelho.patchIfPresent(Nota("1", "x")) },
+        )
+        for ((nome, gravar) in gravacoes) {
+            var disseSalvo = false
+            assertEquals(emptyList(), semCaptura { gravar(); disseSalvo = true }, "$nome fecharia o app")
+            assertFalse(disseSalvo, "$nome foi recusado e a tela seguiu como salvo")
+            assertEquals(mapOf("da-a" to "conta-a"), donos(), nome)
+            assertEquals(0L, linha("da-a").deleted, nome)
+        }
+    }
+
+    @Test
+    fun `recusa no meio da transacao desfaz o que veio antes`() = runTest {
+        trocaEmAndamento()
+        val rascunhos = LocalRepository(NotaLocal, store)
+        val fila = repo(api()).mirror
+        // Apaga o rascunho e enfileira o envio, juntos: recusado o envio, o rascunho fica.
+        val fechariam = semCaptura {
+            store.transaction {
+                store.deleteHard("nota", "1")
+                fila.putDirty(Nota("envio", "x"), SyncOpType.CREATE)
+            }
+        }
+        assertEquals(emptyList(), fechariam)
+        assertEquals("da-a", rascunhos.get("1")?.texto)
+    }
+
+    @Test
+    fun `quem captura a falha continua recebendo a recusa`() = runTest {
+        trocaEmAndamento()
+        val direto = LocalRepository(NotaLocal, store)
+        assertTrue(runCatching { direto.put(Nota("2", "x")) }.exceptionOrNull() is IllegalStateException)
+    }
+
+    @Test
+    fun `participante do app que grava direto na troca encerra o ciclo sem parar os proximos`() = runTest {
+        abrir()
+        sessaoDe("conta-a")
+        store.setAccountScope("conta-a")
+        val direto = LocalRepository(NotaLocal, store)
+        var trocar = true
+        val motor = motor(object : RestCrudSyncParticipant {
+            override suspend fun drainOutbox(parentRemap: Map<String, String>): Map<String, String> {
+                if (trocar) sessaoDe("conta-b")
+                direto.put(Nota("2", "do-ciclo"))
+                return emptyMap()
+            }
+            override suspend fun refresh() = true
+        })
+        assertFalse(motor.syncNow())
+        assertEquals(SyncState.Idle, motor.state.value, "troca de conta não é falha de sincronização")
+        assertEquals(emptyMap(), donos())
+        trocar = false
+        store.setAccountScope("conta-b")
+        assertTrue(motor.syncNow())
+        assertEquals(mapOf("do-ciclo" to "conta-b"), donos())
+    }
+
+    @Test
+    fun `segundo plano interrompido pela troca pede nova tentativa`() = runTest {
+        trocaEmAndamento()
+        val direto = LocalRepository(NotaLocal, store)
+        BackgroundSyncWork.register { direto.put(Nota("2", "x")); BackgroundSyncResult.SUCCESS }
+        try {
+            assertEquals(BackgroundSyncResult.RETRY, BackgroundSyncWork.run())
+        } finally {
+            BackgroundSyncWork.clear()
+        }
     }
 
     // -- Quem não é alcançado pela regra ------------------------------------------

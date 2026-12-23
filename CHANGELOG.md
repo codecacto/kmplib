@@ -18,8 +18,9 @@
   - Leitura (`observe*`, listas dos repositórios): vazia durante a troca. **Vazio aqui não é "não há registros"**: lembrete e
     segundo plano devem esperar a troca antes de agir.
   - `RestUploadQueue`: cada item guarda a conta que o criou e só sobe com ela.
-  - **Muda para quem grava direto** no `SyncStore` ou no `RestEntityMirror` (`upsert`, `putDirty`, `tombstone`): durante a troca lança
-    `IllegalStateException` em vez de gravar no dono errado. Resposta do servidor (`putClean`, `mergeClean`) é só descartada.
+  - **Muda para quem grava direto** no `SyncStore` ou no `RestEntityMirror` (`upsert`, `putDirty`, `tombstone`): durante a troca nada
+    é gravado e a corrotina que gravava é cancelada, sem fechar o app; a transação em volta se desfaz e quem captura
+    recebe `IllegalStateException`. Fora de corrotina (gravação direta no toque) a exceção sobe: grave dentro de `launch`. Resposta do servidor (`putClean`, `mergeClean`) é só descartada.
   - **Não resolve sozinho:** chamada própria do app com `api` sem `boundTo(conta)` sai com a credencial de quem estiver na sessão.
 - **familia, `FamilySubTopBar`:** o título longo das subtelas aparece inteiro, pela mesma régua da `FamilyTopBar` (encolhe até
   16 sp em uma linha e depois usa duas). Título curto não muda.

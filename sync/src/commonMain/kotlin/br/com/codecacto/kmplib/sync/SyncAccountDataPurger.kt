@@ -258,6 +258,9 @@ class SyncAccountDataPurger(
     private suspend fun <T> etapa(nome: String, bloco: suspend () -> T): T? =
         try {
             bloco()
+        } catch (e: SyncOwnerChangedException) {
+            AppLogger.e(TAG, "limpeza local: a etapa '$nome' parou na troca de conta", e)
+            null
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
