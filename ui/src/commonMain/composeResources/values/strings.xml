@@ -666,8 +666,9 @@
     <string name="kmplib_account_renewal_nothing_to_cancel">Não encontramos renovação ativa no cartão.</string>
     <string name="kmplib_account_renewal_not_confirmed">O cancelamento foi pedido, mas a renovação ainda aparece ativa. Consulte de novo em instantes.</string>
     <string name="kmplib_account_renewal_cancel_failed">Não foi possível cancelar a renovação agora. Tente de novo.</string>
-    <string name="kmplib_account_renewal_store">A assinatura foi feita pela loja do aparelho e não para com a exclusão da conta. Só quem assinou pode cancelar, na própria loja.</string>
-    <string name="kmplib_account_renewal_store_maybe">Assinou pela loja do aparelho? Essa assinatura não para com a exclusão da conta. Só você pode cancelar, na própria loja.</string>
+    <string name="kmplib_account_renewal_cancel_unconfirmed">Não deu para confirmar se a renovação foi cancelada. Tente de novo.</string>
+    <string name="kmplib_account_renewal_store">A assinatura foi feita pela loja e não para com a exclusão da conta. Para cancelar, abra a loja do aparelho em que você assinou.</string>
+    <string name="kmplib_account_renewal_store_maybe">Assinou pela loja? Essa assinatura não para com a exclusão da conta. Só você pode cancelar, na loja do aparelho em que você assinou.</string>
     <string name="kmplib_account_renewal_kept">Outra pessoa responde por esta assinatura, e ela continua ativa.</string>
     <string name="kmplib_account_renewal_unavailable">Não dá para cancelar esta renovação por aqui. Fale com o suporte.</string>
     <string name="kmplib_account_renewal_unread">Não foi possível consultar a sua assinatura agora.</string>

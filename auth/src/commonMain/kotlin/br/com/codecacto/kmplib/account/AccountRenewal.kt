@@ -104,6 +104,9 @@ class AccountRenewalException(val httpCode: Int, val serverCode: String? = null)
     /** Outro dono fica com a assinatura da empresa: ela não se cancela por aqui. */
     val isKeptByOther: Boolean get() = serverCode == KEPT_BY_OTHER_OWNER
 
+    /** Sem resposta que decida (caiu a conexão, erro do servidor, corpo ilegível): o servidor pode ter cancelado. */
+    internal val isInconclusive: Boolean get() = httpCode == -1 || httpCode == 200 || httpCode == 408 || httpCode >= 500
+
     companion object {
         const val KEPT_BY_OTHER_OWNER: String = "SUBSCRIPTION_KEPT_BY_OTHER_OWNER"
     }
@@ -164,8 +167,11 @@ class RestAccountRenewalRepository(
     }
 }
 
-/** Por que o cancelamento não aconteceu. */
-enum class AccountRenewalCancelError { KEPT_BY_OTHER, FAILED }
+/**
+ * Por que o cancelamento não aconteceu. [UNCONFIRMED] = a resposta não chegou, e a nova consulta não disse que parou: não
+ * se afirma nem que cancelou nem que falhou.
+ */
+enum class AccountRenewalCancelError { KEPT_BY_OTHER, FAILED, UNCONFIRMED }
 
 /**
  * Estado do aviso da renovação.
@@ -243,6 +249,10 @@ class AccountRenewalController(
                 read(canceled = renewal)
             }.onFailure { e ->
                 val falha = e as? AccountRenewalException
+                if (falha == null || falha.isInconclusive) {
+                    conferir(key, renewal)
+                    return@onFailure
+                }
                 val motivo = if (falha?.isKeptByOther == true) AccountRenewalCancelError.KEPT_BY_OTHER else AccountRenewalCancelError.FAILED
                 _state.update { it.copy(failure = key to motivo) }
                 if (falha?.httpCode == 404 || falha?.httpCode == 409) {
@@ -266,6 +276,24 @@ class AccountRenewalController(
         val lista = s.renewals ?: return null
         val i = lista.indices.firstOrNull { accountRenewalKeyOf(lista, it) == key } ?: return null
         return lista[i].takeIf { !s.isUnread && key !in s.outcomes && accountRenewalKindsOf(lista)[i] == AccountRenewalKind.CANCEL }
+    }
+
+    /** O pedido saiu e a resposta não veio: quem diz como ficou é o servidor. Não disse que parou: [AccountRenewalCancelError.UNCONFIRMED]. */
+    private suspend fun conferir(key: String, renewal: AccountRenewal) {
+        read(canceled = renewal)
+        _state.update { s ->
+            val lista = s.renewals.orEmpty()
+            val i = lista.indexOfFirst { it.id == renewal.id }
+            val situacao = lista.getOrNull(i)?.situation
+            when {
+                s.isUnread || situacao == AccountRenewalSituation.RENEWING || situacao == AccountRenewalSituation.UNKNOWN ->
+                    s.copy(failure = key to AccountRenewalCancelError.UNCONFIRMED)
+                // Saiu da resposta: não há mais renovação no cartão. Parando ou parada: a própria linha diz.
+                situacao == AccountRenewalSituation.NONE ->
+                    s.copy(confirmingKey = null, outcomes = s.outcomes + (accountRenewalKeyOf(lista, i) to false))
+                else -> s.copy(confirmingKey = null)
+            }
+        }
     }
 
     private suspend fun read(canceled: AccountRenewal? = null) {
@@ -296,7 +324,7 @@ class AccountRenewalController(
 // ------------------------------------------------------------------------------------ o que a tela mostra
 
 /** A frase de situação de uma linha. */
-internal enum class AccountRenewalStatusLine { STOPPING, STOPPED, NOTHING_TO_CANCEL, NOT_CONFIRMED, STOPS_WITH_REQUEST }
+internal enum class AccountRenewalStatusLine { STOPPING, STOPPED, NOTHING_TO_CANCEL, NOT_CONFIRMED, STOPS_WITH_REQUEST, UNREAD }
 
 /** Uma linha do aviso, já decidida. [number] = a posição (a partir de 1), para "Assinatura 2". */
 internal data class AccountRenewalRow(
@@ -311,13 +339,19 @@ internal data class AccountRenewalRow(
     val storeMaybe: Boolean = false,
     val error: AccountRenewalCancelError? = null,
 ) {
+    /** "Tentar de novo" (consultar): a situação não ficou clara. */
+    val offersRetry: Boolean
+        get() = status == AccountRenewalStatusLine.NOT_CONFIRMED || status == AccountRenewalStatusLine.UNREAD ||
+            error == AccountRenewalCancelError.UNCONFIRMED
+
     val isEmpty: Boolean
         get() = status == null && !offersCancel && !kept && !unavailable && !store && !storeMaybe && error == null
 }
 
 /**
  * As linhas do aviso. [beforeRequest] = no diálogo "Excluir sua conta?": ali não há botão de cancelar, porque o próprio
- * pedido para a renovação no cartão; a da loja é a que precisa ser dita antes. Puro.
+ * pedido para a renovação no cartão; a da loja é a que precisa ser dita antes. Só se afirma que renova, que para com o
+ * pedido ou que continua com outra pessoa quando o servidor disse `renovando`; desconhecida = "não foi possível consultar". Puro.
  */
 internal fun accountRenewalRowsOf(state: AccountRenewalState, beforeRequest: Boolean = false): List<AccountRenewalRow> {
     val lista = state.renewals.orEmpty()
@@ -326,23 +360,25 @@ internal fun accountRenewalRowsOf(state: AccountRenewalState, beforeRequest: Boo
         val r = lista[i]
         val key = accountRenewalKeyOf(lista, i)
         val ligada = kind == AccountRenewalKind.CANCEL || kind == AccountRenewalKind.UNAVAILABLE || kind == AccountRenewalKind.KEPT
+        val renovando = ligada && r.situation == AccountRenewalSituation.RENEWING
         val desfecho = state.outcomes[key]
         AccountRenewalRow(
             key = key,
             number = i + 1,
             renewal = r,
             status = when {
-                desfecho != null && lido && ligada -> AccountRenewalStatusLine.NOT_CONFIRMED
+                desfecho != null && lido && renovando -> AccountRenewalStatusLine.NOT_CONFIRMED
                 desfecho == true -> AccountRenewalStatusLine.STOPPED
                 kind == AccountRenewalKind.STOPPING -> AccountRenewalStatusLine.STOPPING
                 kind == AccountRenewalKind.STOPPED -> AccountRenewalStatusLine.STOPPED
                 desfecho == false -> AccountRenewalStatusLine.NOTHING_TO_CANCEL
-                beforeRequest && lido && ligada && r.stopsWithAccount == true -> AccountRenewalStatusLine.STOPS_WITH_REQUEST
+                beforeRequest && lido && renovando && r.stopsWithAccount == true -> AccountRenewalStatusLine.STOPS_WITH_REQUEST
+                lido && ligada && !renovando -> AccountRenewalStatusLine.UNREAD
                 else -> null
             },
             offersCancel = !beforeRequest && kind == AccountRenewalKind.CANCEL && desfecho == null && lido,
-            kept = kind == AccountRenewalKind.KEPT && desfecho == null && lido,
-            unavailable = !beforeRequest && kind == AccountRenewalKind.UNAVAILABLE && desfecho == null && lido,
+            kept = kind == AccountRenewalKind.KEPT && renovando && desfecho == null && lido,
+            unavailable = !beforeRequest && kind == AccountRenewalKind.UNAVAILABLE && renovando && desfecho == null && lido,
             store = kind == AccountRenewalKind.STORE,
             storeMaybe = r.store == null && lido,
             error = state.failure?.takeIf { it.first == key }?.second,

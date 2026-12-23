@@ -30,6 +30,7 @@ import br.com.codecacto.kmplib.core.locale.RegionalFormat
 import br.com.codecacto.kmplib.generated.resources.Res
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_renewal_cancel
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_renewal_cancel_failed
+import br.com.codecacto.kmplib.generated.resources.kmplib_account_renewal_cancel_unconfirmed
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_renewal_canceling
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_renewal_confirm
 import br.com.codecacto.kmplib.generated.resources.kmplib_account_renewal_confirm_no
@@ -75,6 +76,8 @@ data class AccountRenewalTexts(
     val nothingToCancel: String,
     val notConfirmed: String,
     val cancelFailed: String,
+    /** A resposta do cancelamento não chegou: não se diz que cancelou nem que falhou. */
+    val cancelUnconfirmed: String,
     /** Assinatura da loja: não para com a exclusão, e só quem assinou cancela. */
     val store: String,
     /** Não deu para saber se é da loja. */
@@ -107,6 +110,7 @@ fun rememberAccountRenewalTexts(): AccountRenewalTexts {
         nothingToCancel = kmpStringResource(Res.string.kmplib_account_renewal_nothing_to_cancel),
         notConfirmed = kmpStringResource(Res.string.kmplib_account_renewal_not_confirmed),
         cancelFailed = kmpStringResource(Res.string.kmplib_account_renewal_cancel_failed),
+        cancelUnconfirmed = kmpStringResource(Res.string.kmplib_account_renewal_cancel_unconfirmed),
         store = kmpStringResource(Res.string.kmplib_account_renewal_store),
         storeMaybe = kmpStringResource(Res.string.kmplib_account_renewal_store_maybe),
         manage = kmpStringResource(Res.string.kmplib_paywall_manage),
@@ -168,6 +172,7 @@ fun AccountRenewalNotice(
             if (linha.storeMaybe) Frase(texts.storeMaybe)
             when (linha.error) {
                 AccountRenewalCancelError.FAILED -> Frase(texts.cancelFailed, erro = true, viva = true)
+                AccountRenewalCancelError.UNCONFIRMED -> Frase(texts.cancelUnconfirmed, erro = true, viva = true)
                 AccountRenewalCancelError.KEPT_BY_OTHER -> if (!linha.kept) Frase(texts.kept, erro = true, viva = true)
                 null -> Unit
             }
@@ -197,7 +202,7 @@ fun AccountRenewalNotice(
         if (onManageSubscription != null && (state.isUnread || linhas.any { it.store || it.storeMaybe })) {
             Botao(texts.manage, onManageSubscription, enabled, AccountRenewalTestTags.BTN_GERENCIAR)
         }
-        if (state.isUnread || linhas.any { it.status == AccountRenewalStatusLine.NOT_CONFIRMED }) {
+        if (state.isUnread || linhas.any { it.offersRetry }) {
             Botao(if (state.isReading) texts.retrying else texts.retry, controller::retry, livre, AccountRenewalTestTags.BTN_CONSULTAR)
         }
     }
@@ -209,6 +214,7 @@ private fun AccountRenewalTexts.statusOf(linha: AccountRenewalStatusLine): Strin
     AccountRenewalStatusLine.NOTHING_TO_CANCEL -> nothingToCancel
     AccountRenewalStatusLine.NOT_CONFIRMED -> notConfirmed
     AccountRenewalStatusLine.STOPS_WITH_REQUEST -> stopsWithRequest
+    AccountRenewalStatusLine.UNREAD -> unread
 }
 
 @Composable

@@ -656,8 +656,9 @@
     <string name="kmplib_account_renewal_nothing_to_cancel">No encontramos ninguna renovación activa en la tarjeta.</string>
     <string name="kmplib_account_renewal_not_confirmed">La cancelación fue solicitada, pero la renovación aún aparece activa. Vuelve a consultar en unos instantes.</string>
     <string name="kmplib_account_renewal_cancel_failed">No se pudo cancelar la renovación ahora. Inténtalo de nuevo.</string>
-    <string name="kmplib_account_renewal_store">La suscripción se hizo en la tienda del dispositivo y no se detiene al eliminar la cuenta. Solo quien se suscribió puede cancelarla, en la propia tienda.</string>
-    <string name="kmplib_account_renewal_store_maybe">¿Te suscribiste en la tienda del dispositivo? Esa suscripción no se detiene al eliminar la cuenta. Solo tú puedes cancelarla, en la propia tienda.</string>
+    <string name="kmplib_account_renewal_cancel_unconfirmed">No se pudo confirmar si la renovación se canceló. Inténtalo de nuevo.</string>
+    <string name="kmplib_account_renewal_store">La suscripción se hizo en la tienda y no se detiene al eliminar la cuenta. Para cancelarla, abre la tienda del dispositivo en el que te suscribiste.</string>
+    <string name="kmplib_account_renewal_store_maybe">¿Te suscribiste en la tienda? Esa suscripción no se detiene al eliminar la cuenta. Solo tú puedes cancelarla, en la tienda del dispositivo en el que te suscribiste.</string>
     <string name="kmplib_account_renewal_kept">Otra persona responde por esta suscripción, y sigue activa.</string>
     <string name="kmplib_account_renewal_unavailable">Esta renovación no se puede cancelar desde aquí. Contacta con el soporte.</string>
     <string name="kmplib_account_renewal_unread">No se pudo consultar tu suscripción ahora.</string>

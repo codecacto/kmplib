@@ -43,6 +43,9 @@
   /v1/subscription/cancel`, contrato do `RenewalStop` da backlib e da weblib 0.383.0). Servidor sem a rota: nada muda. **Antes de
   ligar:** o backend libera as duas rotas para a conta na carência (`extraAllowedPaths`). No computador, passe
   `onManageSubscription = null` à tela.
+  Só se diz "é cancelada com o pedido" ou "continua ativa" quando o servidor confirma que a assinatura renova; situação desconhecida
+  mostra "Não foi possível consultar" e "Tentar de novo". Se a conexão cai ao cancelar, a tela consulta de novo e diz o que o servidor
+  respondeu, ou que não deu para confirmar.
 - **ui, `ToastHost(style = ToastStyle.BANNER)`:** o cartão era translúcido e flutuava sobre a barra do topo, e o texto se misturava
   com o título e a seta de voltar. Agora tem fundo opaco com sombra, título e mensagem com contraste de pelo menos 4,5:1 nos dois
   temas, e aparece abaixo da barra (área segura + 64 dp + 8), deslizando só esse vão. `topPadding` informado pelo app continua

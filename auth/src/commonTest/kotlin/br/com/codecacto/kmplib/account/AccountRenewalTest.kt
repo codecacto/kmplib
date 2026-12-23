@@ -193,7 +193,8 @@ class AccountRenewalTest {
 
     @Test
     fun falhou_dizNoLugar_eDeixaTentarDeNovo() = runTest {
-        val repo = Repo(ok(cartao)).apply { resposta = Result.failure(AccountRenewalException(-1)) }
+        // Era -1 (sem conexão) até a revisão de segurança de 23/dez: queda não prova que falhou, e virou o caso abaixo.
+        val repo = Repo(ok(cartao)).apply { resposta = Result.failure(AccountRenewalException(403)) }
         val c = controle(repo)
         c.load(); c.askCancel("a"); c.confirmCancel()
         assertEquals(AccountRenewalCancelError.FAILED, accountRenewalRowsOf(c.state.value).single().error)
@@ -202,6 +203,72 @@ class AccountRenewalTest {
         c.confirmCancel()
         assertEquals(2, repo.cancelados.size)
         assertNull(c.state.value.failure)
+    }
+
+    private val inconclusivas = listOf(-1, 200, 408, 500, 503).map { AccountRenewalException(it) } + IllegalStateException("x")
+
+    @Test
+    fun caiuDepoisDoEnvio_consultaDeNovo_eOServidorDizQueParou() = runTest {
+        for (e in inconclusivas) {
+            for ((lida, esperado) in listOf(
+                ok(cartao.copy(situation = AccountRenewalSituation.STOPPED)) to AccountRenewalStatusLine.STOPPED,
+                ok(cartao.copy(situation = AccountRenewalSituation.STOPPING)) to AccountRenewalStatusLine.STOPPING,
+                ok() to AccountRenewalStatusLine.NOTHING_TO_CANCEL,
+            )) {
+                val repo = Repo(ok(cartao), lida).apply { resposta = Result.failure(e) }
+                val c = controle(repo)
+                c.load(); c.askCancel("a"); c.confirmCancel()
+                assertEquals(2, repo.leituras, "$e")
+                val linha = accountRenewalRowsOf(c.state.value).single()
+                assertEquals(esperado, linha.status, "$e")
+                assertNull(linha.error, "$e: cancelou, não se diz que falhou")
+                assertFalse(linha.offersCancel)
+                assertNull(c.state.value.confirmingKey)
+            }
+        }
+    }
+
+    @Test
+    fun caiuDepoisDoEnvio_eNaoDeuParaConfirmar_naoAfirmaNada() = runTest {
+        for (e in inconclusivas) {
+            for (depois in listOf(ok(cartao), ok(cartao.copy(situation = AccountRenewalSituation.UNKNOWN)), semRede)) {
+                val repo = Repo(ok(cartao), depois).apply { resposta = Result.failure(e) }
+                val c = controle(repo)
+                c.load(); c.askCancel("a"); c.confirmCancel()
+                val linha = accountRenewalRowsOf(c.state.value).single()
+                assertEquals(AccountRenewalCancelError.UNCONFIRMED, linha.error, "$e")
+                assertTrue(linha.offersRetry)
+                assertFalse(linha.status == AccountRenewalStatusLine.STOPPED)
+                assertFalse(c.state.value.isCanceling, "não fica presa")
+                c.retry()
+                assertNull(c.state.value.failure)
+                assertEquals(3, repo.leituras)
+            }
+        }
+        val repo = Repo(ok(cartao)).apply { resposta = Result.failure(AccountRenewalException(-1)) }
+        val c = controle(repo)
+        c.load(); c.askCancel("a"); c.confirmCancel()
+        repo.resposta = Result.success(true)
+        c.confirmCancel()
+        assertEquals(2, repo.cancelados.size, "ainda renovando: a pessoa pode cancelar de novo")
+    }
+
+    @Test
+    fun desconhecida_naoAfirmaCobranca_nemQueParaNemQueContinua() {
+        for (para in listOf(true, false, null)) {
+            for (antes in listOf(true, false)) {
+                val r = AccountRenewal("a", AccountRenewalSituation.UNKNOWN, store = null, stopsWithAccount = para)
+                val linha = accountRenewalRowsOf(AccountRenewalState(renewals = listOf(r)), beforeRequest = antes).single()
+                assertEquals(AccountRenewalStatusLine.UNREAD, linha.status, "$para $antes")
+                assertFalse(linha.kept)
+                assertFalse(linha.unavailable)
+                assertTrue(linha.storeMaybe)
+                assertTrue(linha.offersRetry)
+            }
+        }
+        val desconhecida = cartao.copy(situation = AccountRenewalSituation.UNKNOWN)
+        val cancelada = AccountRenewalState(renewals = listOf(desconhecida), outcomes = mapOf("a" to true))
+        assertEquals(AccountRenewalStatusLine.STOPPED, accountRenewalRowsOf(cancelada).single().status, "nunca \"ainda aparece ativa\"")
     }
 
     @Test

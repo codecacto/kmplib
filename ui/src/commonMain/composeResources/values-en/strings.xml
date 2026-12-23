@@ -656,8 +656,9 @@
     <string name="kmplib_account_renewal_nothing_to_cancel">We found no active card renewal.</string>
     <string name="kmplib_account_renewal_not_confirmed">The cancellation was requested, but the renewal still shows as active. Check again in a moment.</string>
     <string name="kmplib_account_renewal_cancel_failed">We couldn't cancel the renewal right now. Please try again.</string>
-    <string name="kmplib_account_renewal_store">This subscription was made through the device's store and does not stop when the account is deleted. Only the person who subscribed can cancel it, in the store itself.</string>
-    <string name="kmplib_account_renewal_store_maybe">Did you subscribe through your device's store? That subscription does not stop when the account is deleted. Only you can cancel it, in the store itself.</string>
+    <string name="kmplib_account_renewal_cancel_unconfirmed">We couldn't confirm whether the renewal was canceled. Please try again.</string>
+    <string name="kmplib_account_renewal_store">This subscription was made through the store and does not stop when the account is deleted. To cancel it, open the store on the device where you subscribed.</string>
+    <string name="kmplib_account_renewal_store_maybe">Did you subscribe through the store? That subscription does not stop when the account is deleted. Only you can cancel it, in the store on the device where you subscribed.</string>
     <string name="kmplib_account_renewal_kept">Someone else is responsible for this subscription, and it stays active.</string>
     <string name="kmplib_account_renewal_unavailable">This renewal can't be canceled here. Please contact support.</string>
     <string name="kmplib_account_renewal_unread">We couldn't check your subscription right now.</string>

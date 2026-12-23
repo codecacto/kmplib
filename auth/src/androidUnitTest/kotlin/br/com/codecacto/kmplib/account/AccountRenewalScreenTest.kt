@@ -143,6 +143,44 @@ class AccountRenewalScreenTest {
     }
 
     @Test
+    fun `situacao desconhecida diz que nao deu para consultar e deixa tentar de novo`() {
+        val desconhecida = AccountRenewal("a", AccountRenewalSituation.UNKNOWN, store = null, stopsWithAccount = false)
+        val repo = Repo(mutableListOf(listOf(desconhecida), listOf(cartao)))
+        naTela({
+            AccountDeletionDialog(
+                show = true,
+                onDismiss = {},
+                emailCode = null,
+                onConfirm = { _, _ -> },
+                renewal = rememberAccountRenewalController(repo),
+            )
+        }) {
+            waitForIdle()
+            onNodeWithText("Não foi possível consultar a sua assinatura agora.").performScrollTo().assertIsDisplayed()
+            onNodeWithText("na loja do aparelho em que você assinou", substring = true).performScrollTo().assertIsDisplayed()
+            onNodeWithText("continua ativa", substring = true).assertDoesNotExist()
+            onNodeWithTag(AccountRenewalTestTags.BTN_CONSULTAR).performScrollTo().performClick()
+            waitForIdle()
+            onNodeWithText("é cancelada junto com o pedido", substring = true).performScrollTo().assertIsDisplayed()
+        }
+    }
+
+    @Test
+    fun `os textos da loja dizem em que aparelho nos quatro idiomas`() {
+        for ((pasta, frase) in listOf(
+            "values" to "loja do aparelho em que você assinou",
+            "values-pt-rPT" to "loja do dispositivo em que subscreveu",
+            "values-en" to "store on the device where you subscribed",
+            "values-es" to "tienda del dispositivo en el que te suscribiste",
+        )) {
+            val xml = File("../ui/src/commonMain/composeResources/$pasta/strings.xml").readText()
+            for (chave in listOf("store", "store_maybe")) {
+                assertTrue(frase in xml.substringAfter("kmplib_account_renewal_$chave\">").substringBefore("</string>"), "$pasta/$chave")
+            }
+        }
+    }
+
+    @Test
     fun `nos quatro idiomas nenhum texto cita loja pelo nome nem promete data`() {
         for (pasta in listOf("values", "values-en", "values-es", "values-pt-rPT")) {
             val textos = Regex("""<string name="kmplib_account_renewal_([^"]+)">(.*?)</string>""")
