@@ -15,10 +15,13 @@ import io.ktor.client.HttpClient
  *
  * @param httpClient `HttpClient` (Ktor) do app. Ktor core puro — NÃO exige ContentNegotiation.
  * @param appsApiBaseUrl Base URL do apps-api (sem barra final). Default de produção.
+ * @param projectSlug Slug do projeto deste app, para a grade não oferecer o próprio app a quem já está nele
+ *   (2.409.0). `null` = usa o slug declarado no [br.com.codecacto.kmplib.feedback.FeedbackService].
  */
 data class DeveloperConfig(
     val httpClient: HttpClient,
     val appsApiBaseUrl: String = DEFAULT_APPS_API_BASE_URL,
+    val projectSlug: String? = null,
 ) {
     companion object {
         const val DEFAULT_APPS_API_BASE_URL: String = "https://apps-api.codecacto.com.br"

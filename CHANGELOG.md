@@ -5,6 +5,14 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.409.0 — a grade "Desenvolvido por" não oferece o próprio app (2026-12-24)
+
+> **Muda sozinho ao subir:** o app some da grade dele mesmo (quem inicializa o `FeedbackService` ou o `CentralServices` não muda
+> nada). **Só com chamada nova:** `DeveloperConfig(projectSlug = …)`, para quem não usa nenhum dos dois.
+
+- **`DeveloperInfoService` manda `?projeto=<slug>`** no `GET /public/developer` (fundador, 24/dez/2026): o apps-api tira da grade o
+  projeto em que a pessoa já está, mesmo fixado, e a vaga vai para outro app.
+
 ## 2.408.0 — excluir a conta avisa que a assinatura da loja continua (2026-12-23)
 
 > **Muda sozinho ao subir:** nada. **Só com chamada nova:** `storeSubscriptionNotice = true`, `StoreSubscriptionDeletionNotice`,

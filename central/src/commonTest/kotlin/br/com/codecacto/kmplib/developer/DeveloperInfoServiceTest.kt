@@ -54,6 +54,15 @@ class DeveloperInfoServiceTest {
     }
 
     @Test
+    fun `diz ao servidor de qual projeto a grade esta sendo vista`() = runTest {
+        var url = ""
+        val http = HttpClient(MockEngine { url = it.url.toString(); respond(fullBody, headers = jsonHeader) })
+        DeveloperInfoService.initialize(DeveloperConfig(httpClient = http, projectSlug = "fotunex"))
+        DeveloperInfoService.fetchApps()
+        assertTrue(url.endsWith("/public/developer?projeto=fotunex"), url)
+    }
+
+    @Test
     fun `mapeia contato do bloco contact`() = runTest {
         init()
         val contact = DeveloperInfoService.fetchContact().getOrThrow()

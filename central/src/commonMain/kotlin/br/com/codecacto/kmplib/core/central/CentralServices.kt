@@ -111,6 +111,7 @@ object CentralServices {
                 DeveloperConfig(
                     httpClient = config.httpClient,
                     appsApiBaseUrl = config.appsApiBaseUrl,
+                    projectSlug = config.projectSlug,
                 ),
             )
         }

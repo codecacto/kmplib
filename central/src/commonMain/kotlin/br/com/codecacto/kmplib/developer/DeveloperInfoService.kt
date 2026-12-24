@@ -3,8 +3,10 @@ package br.com.codecacto.kmplib.developer
 import br.com.codecacto.kmplib.core.network.ApiResult
 import br.com.codecacto.kmplib.core.network.handleApiCall
 import br.com.codecacto.kmplib.core.util.AppLogger
+import br.com.codecacto.kmplib.feedback.FeedbackService
 import io.ktor.client.plugins.expectSuccess
 import io.ktor.client.request.get
+import io.ktor.client.request.parameter
 import io.ktor.client.statement.bodyAsText
 import kotlinx.serialization.json.Json
 
@@ -122,6 +124,9 @@ object DeveloperInfoService {
         val result: ApiResult<DeveloperInfoResponse> = handleApiCall {
             val raw = cfg.httpClient.get(url) {
                 expectSuccess = true
+                // O servidor tira da grade o próprio projeto e dá a vaga a outro app.
+                val slug = cfg.projectSlug?.ifBlank { null } ?: FeedbackService.config?.projectSlug?.ifBlank { null }
+                if (slug != null) parameter("projeto", slug)
             }.bodyAsText()
             json.decodeFromString(DeveloperInfoResponse.serializer(), raw)
         }
