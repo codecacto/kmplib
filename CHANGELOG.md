@@ -5,6 +5,18 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.408.0 — excluir a conta avisa que a assinatura da loja continua (2026-12-23)
+
+> **Muda sozinho ao subir:** nada. **Só com chamada nova:** `storeSubscriptionNotice = true`, `StoreSubscriptionDeletionNotice`,
+> `AppInputDialog(extraContent)`.
+
+- **`AccountDeletionDialog(storeSubscriptionNotice = true)` (padrão da fábrica, fundador, 23/dez/2026):** na confirmação da exclusão,
+  diz que a assinatura feita no aplicativo é da loja do aparelho e continua cobrando até a pessoa cancelar lá, com o passo a passo
+  daquele aparelho e o botão "Gerenciar assinatura". Não cancela por ela e não impede a exclusão. Todo app com conta que vende pela
+  loja liga. 4 idiomas, sem nome de loja.
+- **`StoreSubscriptionDeletionNotice()`:** o mesmo bloco, para quem tem diálogo próprio.
+- **`AppInputDialog(extraContent)`**, opcional: bloco entre a mensagem e o campo; com ele, só o miolo rola.
+
 ## 2.407.0 — seletor com cartões, folha alta e "Novo …" (2026-12-23)
 
 > **Muda sozinho ao subir:** todo `AppPickerField` (e quem o usa: `AddressFields`, `CurrencyPickerField`, fiscal). Os textos das

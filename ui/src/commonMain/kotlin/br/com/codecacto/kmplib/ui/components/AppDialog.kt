@@ -6,6 +6,8 @@ import br.com.codecacto.kmplib.generated.resources.kmplib_cancel
 import br.com.codecacto.kmplib.generated.resources.kmplib_ok
 import br.com.codecacto.kmplib.ui.locale.kmpStringResource
 import br.com.codecacto.kmplib.ui.theme.readableContentColorFor
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -260,6 +262,8 @@ fun AppInputDialog(
     confirmButtonColor: Color = MaterialTheme.colorScheme.primary,
     confirmContentColor: Color = readableContentColorFor(confirmButtonColor),
     keepTextLocally: Boolean = true,
+    // 2.408.0: bloco entre a mensagem e o campo (ex.: aviso com botão). Com ele, só o miolo rola.
+    extraContent: (@Composable () -> Unit)? = null,
 ) {
     AppDialog(
         show = show,
@@ -269,28 +273,37 @@ fun AppInputDialog(
         dismissOnBackPress = !isLoading,
         modifier = modifier
     ) {
-        // Mensagem (opcional)
-        message?.let {
-            Text(
-                text = it,
-                fontSize = 14.sp,
-                textAlign = TextAlign.Center,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.testTag(DialogTestTags.MENSAGEM)
+        val rolagem = rememberScrollState()
+        Column(
+            modifier = if (extraContent == null) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rolagem),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            // Mensagem (opcional)
+            message?.let {
+                Text(
+                    text = it,
+                    fontSize = 14.sp,
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.testTag(DialogTestTags.MENSAGEM)
+                )
+            }
+
+            extraContent?.invoke()
+
+            // Campo de texto
+            AppTextField(
+                value = textFieldValue,
+                onValueChange = onTextFieldValueChange,
+                label = textFieldLabel,
+                placeholder = textFieldPlaceholder,
+                errorMessage = textFieldError,
+                enabled = !isLoading,
+                modifier = Modifier.testTag(DialogTestTags.INPUT),
+                keepTextLocally = keepTextLocally,
             )
         }
-
-        // Campo de texto
-        AppTextField(
-            value = textFieldValue,
-            onValueChange = onTextFieldValueChange,
-            label = textFieldLabel,
-            placeholder = textFieldPlaceholder,
-            errorMessage = textFieldError,
-            enabled = !isLoading,
-            modifier = Modifier.testTag(DialogTestTags.INPUT),
-            keepTextLocally = keepTextLocally,
-        )
 
         // Erro que não é do campo: junto dos botões, onde o olho está depois do toque.
         errorMessage?.takeIf { it.isNotBlank() }?.let {

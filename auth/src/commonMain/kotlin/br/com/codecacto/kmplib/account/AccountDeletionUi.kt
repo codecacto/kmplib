@@ -157,6 +157,9 @@ internal fun accountDeletionFieldError(typed: String, confirmationWord: String, 
  * a do SERVIDOR quando ele recusou por regra (ex.: 409 "Transfira o estabelecimento antes…"). Com o
  * `RecentAuthState.run`, `rememberRecentAuthTexts().errorMessage(falha)` dá a frase certa (e `null`
  * quando a pessoa desistiu da senha). Limpe ao fechar ou ao digitar de novo.
+ *
+ * [storeSubscriptionNotice] (2.408.0): **`true` em todo app que vende assinatura pela loja.** Mostra o
+ * [StoreSubscriptionDeletionNotice]: excluir a conta não cancela a assinatura, e o passo a passo para cancelar.
  */
 @Composable
 fun AccountDeletionDialog(
@@ -168,7 +171,23 @@ fun AccountDeletionDialog(
     confirmationWord: String = ACCOUNT_DELETION_CONFIRMATION_WORD,
     texts: AccountDeletionDialogTexts = rememberAccountDeletionDialogTexts(confirmationWord),
     errorMessage: String? = null,
+    storeSubscriptionNotice: Boolean = false,
 ) {
+    if (storeSubscriptionNotice) {
+        AccountDeletionDialog(
+            show = show,
+            onDismiss = onDismiss,
+            emailCode = null,
+            onConfirm = { palavra, _ -> onConfirm(palavra) },
+            modifier = modifier,
+            isLoading = isLoading,
+            confirmationWord = confirmationWord,
+            texts = texts,
+            errorMessage = errorMessage,
+            storeSubscriptionNotice = true,
+        )
+        return
+    }
     var typed by remember { mutableStateOf("") }
     LaunchedEffect(show) { if (!show) typed = "" }
     val confere = typedConfirmationMatches(typed, confirmationWord)
@@ -206,6 +225,8 @@ fun AccountDeletionDialog(
  * [renewal] (opcional, desligado por padrão) avisa da assinatura: a da loja do aparelho **não para com a exclusão**, e só
  * quem assinou cancela, lá. Passe `rememberAccountRenewalController(repositório)`; não impede nem atrasa o pedido.
  *
+ * [storeSubscriptionNotice]: o mesmo da outra variante; com [renewal], quem fala da loja é o aviso da renovação.
+ *
  * [emailCode] `null` = o diálogo de antes (só a palavra; [onConfirm] recebe `code = null`) — para o
  * projeto cujo servidor ainda não ligou `AccountDeletionConfig(emailCode = true)`.
  *
@@ -229,8 +250,9 @@ fun AccountDeletionDialog(
     codeTexts: SensitiveCodeTexts = rememberSensitiveCodeTexts(),
     confirmWithCodeText: String = kmpStringResource(Res.string.kmplib_account_deletion_code_confirm),
     renewal: AccountRenewalController? = null,
+    storeSubscriptionNotice: Boolean = false,
 ) {
-    if (emailCode == null && renewal == null) {
+    if (emailCode == null && renewal == null && !storeSubscriptionNotice) {
         AccountDeletionDialog(
             show = show,
             onDismiss = onDismiss,
@@ -270,12 +292,14 @@ fun AccountDeletionDialog(
             // Com o aviso da assinatura o texto cresce: só ele rola, e os botões ficam sempre à vista.
             val rolagem = rememberScrollState()
             Column(
-                modifier = if (renewal == null) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rolagem),
+                modifier = if (renewal == null && !storeSubscriptionNotice) Modifier else Modifier.weight(1f, fill = false).verticalScroll(rolagem),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
                 DialogMessage(texts.message)
                 renewal?.let { AccountRenewalNotice(it, beforeRequest = true, enabled = !isLoading) }
+                // O aviso da renovação já fala da assinatura da loja quando ela existe.
+                if (storeSubscriptionNotice && renewal == null) StoreSubscriptionDeletionNotice(enabled = !isLoading)
                 DialogWordField(
                     typed = typed,
                     onTyped = { typed = it },

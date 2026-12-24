@@ -632,6 +632,9 @@
     <string name="kmplib_account_deletion_dialog_title">Delete your account?</string>
     <string name="kmplib_account_deletion_dialog_message">Your account will be permanently deleted after %1$d days. Until then, you can change your mind: the account stays locked and your data is kept — sign in again to restore it.</string>
     <string name="kmplib_account_deletion_dialog_instruction">To continue, type %1$s below.</string>
+    <string name="kmplib_account_deletion_store_notice">If you subscribed in the app, deleting your account does not cancel the subscription. It is managed by the store on your device, and you cancel it there. Until you do, the store keeps charging you.</string>
+    <string name="kmplib_account_deletion_store_steps_android">How to cancel: open the store on your device, tap your photo, then “Payments &amp; subscriptions” and “Subscriptions”. Choose this app and tap “Cancel subscription”.</string>
+    <string name="kmplib_account_deletion_store_steps_ios">How to cancel: open Settings on your device, tap your name, then “Subscriptions”. Choose this app and tap “Cancel Subscription”.</string>
     <string name="kmplib_account_deletion_dialog_field_label">Type %1$s</string>
     <string name="kmplib_account_deletion_dialog_field_error">Type %1$s to confirm</string>
     <string name="kmplib_account_deletion_dialog_confirm">Delete</string>

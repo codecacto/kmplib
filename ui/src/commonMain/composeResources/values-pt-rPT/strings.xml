@@ -632,6 +632,9 @@
     <string name="kmplib_account_deletion_dialog_title">Eliminar a sua conta?</string>
     <string name="kmplib_account_deletion_dialog_message">A sua conta será eliminada definitivamente após %1$d dias. Até lá, pode desistir: a conta fica bloqueada e os seus dados ficam guardados — ao voltar a iniciar sessão, poderá restaurá-la.</string>
     <string name="kmplib_account_deletion_dialog_instruction">Para continuar, escreva %1$s abaixo.</string>
+    <string name="kmplib_account_deletion_store_notice">Se subscreveu pela aplicação, eliminar a conta não cancela a subscrição. É gerida pela loja do dispositivo, e o cancelamento é feito por si, na loja. Enquanto não for cancelada, a loja continua a cobrar.</string>
+    <string name="kmplib_account_deletion_store_steps_android">Como cancelar: abra a loja do dispositivo, toque na sua fotografia, em “Pagamentos e subscrições” e em “Subscrições”. Escolha esta aplicação e toque em “Cancelar subscrição”.</string>
+    <string name="kmplib_account_deletion_store_steps_ios">Como cancelar: abra as Definições do dispositivo, toque no seu nome e em “Assinaturas”. Escolha esta aplicação e toque em “Cancelar assinatura”.</string>
     <string name="kmplib_account_deletion_dialog_field_label">Escreva %1$s</string>
     <string name="kmplib_account_deletion_dialog_field_error">Escreva %1$s para confirmar</string>
     <string name="kmplib_account_deletion_dialog_confirm">Eliminar</string>
