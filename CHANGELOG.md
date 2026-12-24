@@ -5,6 +5,22 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.407.0 — seletor com cartões, folha alta e "Novo …" (2026-12-23)
+
+> **Muda sozinho ao subir:** todo `AppPickerField` (e quem o usa: `AddressFields`, `CurrencyPickerField`, fiscal). Os textos das
+> opções não mudam. **Só com chamada nova:** `createLabel`/`onCreate` e os campos novos do `PickerOption`.
+
+- **`AppPickerField` (padrão da fábrica, fundador, 23/dez/2026):** a folha abre alta mesmo com poucas opções (70% da tela até 6
+  opções, 92% acima disso ou com busca), com título grande e botão de fechar; cada opção é um cartão com borda e círculo de escolha.
+  Abre com a escolhida à vista, e a lista fica acima do teclado.
+- **O campo tem cara de campo ativo.** Era desenhado com `enabled = false` e todo seletor parecia desligado. Desabilitado de verdade
+  continua cinza.
+- **`createLabel` + `onCreate`:** botão "Novo …" no topo da folha, fora da lista e da busca.
+- **`PickerOption(supportingText, badge, icon, swatch)`**, opcionais: 2ª linha, sigla, ícone ou cor. A busca acha também pela sigla.
+- `AddressFields`: títulos "Escolha o estado" e "Escolha a cidade", e o estado também tem busca.
+- **`AppTextField(trailingIcon, trailingIconTint)`**, opcionais: ícone decorativo à direita, dentro do campo.
+- Ids para teste: `picker-opcao-<value>`, `picker-criar`, `picker-busca`, `picker-fechar`.
+
 ## 2.406.0 — na troca de conta, nada é gravado no nome errado (2026-12-23)
 
 > **Muda sozinho ao subir:** a troca de conta no espelho (quem usa `setAccountScope`), senha nova com 8 caracteres, título longo

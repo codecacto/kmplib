@@ -109,6 +109,9 @@ fun AppTextField(
      * Para busca nova, prefira o [AppSearchField] (já traz lupa, "x" e o teclado de busca).
      */
     keepTextLocally: Boolean = false,
+    /** Ícone decorativo à direita, dentro do campo (2.407.0). Em campo de senha vale o olho. */
+    trailingIcon: ImageVector? = null,
+    trailingIconTint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     var passwordVisible by remember { mutableStateOf(false) }
 
@@ -156,7 +159,9 @@ fun AppTextField(
                 )
             }
         }
-    } else null
+    } else {
+        trailingIcon?.let { { Icon(imageVector = it, contentDescription = null, tint = trailingIconTint) } }
+    }
     val effectiveTransformation = when {
         isPassword && !passwordVisible -> PasswordVisualTransformation()
         else -> visualTransformation

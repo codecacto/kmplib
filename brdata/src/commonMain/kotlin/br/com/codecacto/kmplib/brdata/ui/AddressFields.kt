@@ -203,7 +203,9 @@ fun AddressFields(
             placeholder = "Escolha o estado",
             errorMessage = errors.uf,
             enabled = enabled,
-            sheetTitle = "Estado",
+            sheetTitle = "Escolha o estado",
+            searchable = true,
+            searchPlaceholder = "Buscar estado",
         )
 
         // A cidade é **escolhida de uma lista com BUSCA**, não digitada. São os municípios do IBGE
@@ -222,7 +224,7 @@ fun AddressFields(
             placeholder = if (value.uf.isBlank()) "Escolha o estado primeiro" else "Escolha a cidade",
             errorMessage = errors.cidade,
             enabled = enabled && value.uf.isNotBlank(),
-            sheetTitle = "Cidade",
+            sheetTitle = "Escolha a cidade",
             searchable = true,
             searchPlaceholder = "Buscar cidade",
         )
