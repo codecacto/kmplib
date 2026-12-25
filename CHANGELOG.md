@@ -5,6 +5,25 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.411.0 — link cortado no "&" no iPhone, e a tela sabe quando nada abriu (2026-12-25)
+
+> **Muda sozinho ao subir:** no iPhone, a mensagem do WhatsApp, o e-mail e a busca no mapa chegam inteiros. **Só com chamada nova:**
+> as variantes `…ForResult`.
+
+- **iPhone (piso): "Silva & Filhos" saía cortado em "Silva "** na mensagem do WhatsApp, no assunto e no corpo do e-mail e na busca do
+  mapa; "+" virava espaço. O valor era codificado com `URLQueryAllowedCharacterSet`, que serve para a consulta inteira e deixa passar
+  `&`, `=`, `+` e `?`. Agora só passam os caracteres não reservados da RFC 3986. O destinatário do e-mail também é codificado (antes
+  ia cru). Android e desktop já estavam certos e montam os mesmos links.
+- **`openUrlForResult`, `openEmailForResult`, `openPhoneForResult`, `openWhatsAppForResult` e `openMapForResult`** no `UrlLauncher`
+  entregam um `OpenLinkResult`: `OPENED`, `NO_APP`, `INVALID_LINK`, `CANCELLED` (portão de pais), `FAILED`, `UNKNOWN` (dublê). Para
+  avisar a pessoa, `if (resultado.couldNotOpen)`. No iPhone o resultado vem depois, do `completionHandler` do `openURL`.
+- As funções sem resultado continuam iguais, e quem implementa `UrlLauncher` à mão não muda nada: as novas têm corpo default.
+- No iPhone, endereço malformado saía calado; agora vai ao log, só com esquema e servidor. Se o Apple Maps recusar o link, abre o
+  Google Maps no navegador.
+- **Provado:** acento, emoji, `&`, `+`, `#`, `?` e quebra de linha chegam iguais no link do Android e no do iPhone; sem app, os cinco
+  resultados saem e o log não leva link nem dado pessoal; suíte Android (6709 testes, nenhuma falha, 15 ignorados que já eram), `compileKotlinIosArm64` (32 módulos) e
+  testes JVM da `platform`, sem SKIPPED. **Não provado:** aparelho, iPhone e o link no Xcode.
+
 ## 2.410.0 — a cor do topo das telas da lib sai do tema (2026-12-25)
 
 > **Muda sozinho ao subir:** a seta do `AppDropdownField` e do `AppMultiDropdownField`. **Só com chamada nova:** a cor do topo.

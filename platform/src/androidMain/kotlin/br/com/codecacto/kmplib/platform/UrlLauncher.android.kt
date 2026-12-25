@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.platform
 
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -34,70 +35,61 @@ class AndroidUrlLauncher(private val context: Context) : UrlLauncher {
         private const val TAG = "UrlLauncher"
     }
 
-    override fun openUrl(url: String) {
-        try {
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            // Só esquema + host e o TIPO do erro: a URL (e a mensagem da exceção, que a repete) pode levar token.
-            AppLogger.e(TAG, "Erro ao abrir URL ${urlForLog(url)}: ${e::class.simpleName}")
+    override fun openUrl(url: String) = openUrlForResult(url) {}
+
+    override fun openEmail(to: String, subject: String, body: String) = openEmailForResult(to, subject, body) {}
+
+    override fun openPhone(phoneNumber: String) = openPhoneForResult(phoneNumber) {}
+
+    override fun openWhatsApp(phone: String, message: String) = openWhatsAppForResult(phone, message) {}
+
+    override fun openMap(query: String) = openMapForResult(query) {}
+
+    override fun openUrlForResult(url: String, onResult: (OpenLinkResult) -> Unit) =
+        onResult(start(Intent.ACTION_VIEW, url))
+
+    override fun openEmailForResult(to: String, subject: String, body: String, onResult: (OpenLinkResult) -> Unit) {
+        val params = buildList {
+            if (subject.isNotEmpty()) add("subject=${Uri.encode(subject)}")
+            if (body.isNotEmpty()) add("body=${Uri.encode(body)}")
         }
+        val uri = "mailto:" + Uri.encode(to) + if (params.isEmpty()) "" else params.joinToString("&", prefix = "?")
+        onResult(start(Intent.ACTION_SENDTO, uri))
     }
 
-    override fun openEmail(to: String, subject: String, body: String) {
-        try {
-            val uri = buildString {
-                append("mailto:")
-                append(Uri.encode(to))
-                val params = mutableListOf<String>()
-                if (subject.isNotEmpty()) {
-                    params.add("subject=${Uri.encode(subject)}")
-                }
-                if (body.isNotEmpty()) {
-                    params.add("body=${Uri.encode(body)}")
-                }
-                if (params.isNotEmpty()) {
-                    append("?")
-                    append(params.joinToString("&"))
-                }
-            }
+    override fun openPhoneForResult(phoneNumber: String, onResult: (OpenLinkResult) -> Unit) =
+        onResult(start(Intent.ACTION_DIAL, "tel:" + phoneNumber.filter { it.isDigit() || it == '+' }))
 
-            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse(uri)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao abrir email: ${e::class.simpleName}")
-        }
+    override fun openWhatsAppForResult(phone: String, message: String, onResult: (OpenLinkResult) -> Unit) {
+        val cleanPhone = phone.filter { it.isDigit() }
+        val encodedMessage = URLEncoder.encode(message, "UTF-8")
+        onResult(start(Intent.ACTION_VIEW, "https://api.whatsapp.com/send?phone=$cleanPhone&text=$encodedMessage"))
     }
 
-    override fun openPhone(phoneNumber: String) {
-        try {
-            val cleanNumber = phoneNumber.filter { it.isDigit() || it == '+' }
-            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanNumber")).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao abrir telefone: ${e::class.simpleName}") // o número é dado pessoal
-        }
+    override fun openMapForResult(query: String, onResult: (OpenLinkResult) -> Unit) {
+        val encodedQuery = Uri.encode(query)
+        val onMapsApp = start(Intent.ACTION_VIEW, "geo:0,0?q=$encodedQuery")
+        onResult(
+            // Sem app de mapas, o Google Maps no navegador.
+            if (onMapsApp == OpenLinkResult.OPENED) onMapsApp
+            else start(Intent.ACTION_VIEW, "https://www.google.com/maps/search/?api=1&query=$encodedQuery")
+        )
     }
 
-    override fun openWhatsApp(phone: String, message: String) {
-        try {
-            val cleanPhone = phone.filter { it.isDigit() }
-            val encodedMessage = URLEncoder.encode(message, "UTF-8")
-            val url = "https://api.whatsapp.com/send?phone=$cleanPhone&text=$encodedMessage"
-
-            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao abrir WhatsApp: ${e::class.simpleName}")
-        }
+    /**
+     * Abre e responde. Não consulta antes (`resolveActivity`): desde o Android 11 a visibilidade de pacotes
+     * esconde apps que abririam o link; a recomendação oficial é tentar e tratar a exceção.
+     */
+    private fun start(action: String, uri: String): OpenLinkResult = try {
+        context.startActivity(Intent(action, Uri.parse(uri)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        OpenLinkResult.OPENED
+    } catch (e: ActivityNotFoundException) {
+        // No log, só esquema + host: a URL (e a mensagem da exceção, que a repete) pode levar token ou telefone.
+        AppLogger.w(TAG, "Nenhum app abre ${urlForLog(uri)}")
+        unresolvedLinkResult(uri)
+    } catch (e: Exception) {
+        AppLogger.e(TAG, "Erro ao abrir ${urlForLog(uri)}: ${e::class.simpleName}")
+        OpenLinkResult.FAILED
     }
 
     override fun openStorePage(androidPackage: String?, iosAppId: String?) {
@@ -118,27 +110,6 @@ class AndroidUrlLauncher(private val context: Context) : UrlLauncher {
             }
         } catch (e: Exception) {
             AppLogger.e(TAG, "Erro ao abrir loja: ${e::class.simpleName}")
-        }
-    }
-
-    override fun openMap(query: String) {
-        try {
-            val encodedQuery = Uri.encode(query)
-            val intent = Intent(
-                Intent.ACTION_VIEW,
-                Uri.parse("geo:0,0?q=$encodedQuery")
-            ).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-
-            try {
-                context.startActivity(intent)
-            } catch (e: Exception) {
-                // Se não tiver app de mapas, abre no Google Maps web
-                openUrl("https://www.google.com/maps/search/?api=1&query=$encodedQuery")
-            }
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao abrir mapa: ${e::class.simpleName}")
         }
     }
 

@@ -9,6 +9,7 @@ import br.com.codecacto.kmplib.platform.WhatsAppFileShareResult
 import br.com.codecacto.kmplib.core.util.AppLogger
 import br.com.codecacto.kmplib.platform.FileOpenResult
 import br.com.codecacto.kmplib.platform.FileOpener
+import br.com.codecacto.kmplib.platform.OpenLinkResult
 import br.com.codecacto.kmplib.platform.ShareFileResult
 import br.com.codecacto.kmplib.platform.ShareHandler
 import br.com.codecacto.kmplib.platform.UrlLauncher
@@ -32,6 +33,20 @@ internal class ParentalGatedUrlLauncher(private val delegate: UrlLauncher) : Url
     override fun openSubscriptionManagement() = ParentalGate.guard { delegate.openSubscriptionManagement() }
     override fun openAppSettings() = ParentalGate.guard { delegate.openAppSettings() }
     override fun openNotificationSettings() = ParentalGate.guard { delegate.openNotificationSettings() }
+
+    override fun openUrlForResult(url: String, onResult: (OpenLinkResult) -> Unit) =
+        gated(onResult) { delegate.openUrlForResult(url, onResult) }
+    override fun openEmailForResult(to: String, subject: String, body: String, onResult: (OpenLinkResult) -> Unit) =
+        gated(onResult) { delegate.openEmailForResult(to, subject, body, onResult) }
+    override fun openPhoneForResult(phoneNumber: String, onResult: (OpenLinkResult) -> Unit) =
+        gated(onResult) { delegate.openPhoneForResult(phoneNumber, onResult) }
+    override fun openWhatsAppForResult(phone: String, message: String, onResult: (OpenLinkResult) -> Unit) =
+        gated(onResult) { delegate.openWhatsAppForResult(phone, message, onResult) }
+    override fun openMapForResult(query: String, onResult: (OpenLinkResult) -> Unit) =
+        gated(onResult) { delegate.openMapForResult(query, onResult) }
+
+    private fun gated(onResult: (OpenLinkResult) -> Unit, open: () -> Unit) =
+        ParentalGate.request { passed -> if (passed) open() else onResult(OpenLinkResult.CANCELLED) }
 }
 
 /**

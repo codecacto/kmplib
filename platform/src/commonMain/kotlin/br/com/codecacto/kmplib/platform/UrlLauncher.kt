@@ -103,6 +103,58 @@ interface UrlLauncher {
     fun openNotificationSettings() {
         openAppSettings()
     }
+
+    /**
+     * [openUrl] **dizendo se abriu**, para a tela avisar em vez de o toque não fazer nada:
+     *
+     * ```kotlin
+     * getUrlLauncher().openUrlForResult(link) { resultado ->
+     *     if (resultado.couldNotOpen) mostrarAviso("Não foi possível abrir o link.")
+     * }
+     * ```
+     *
+     * **Nunca lança.** [onResult] vem uma vez, na thread principal (chame dela). No Android vem antes de
+     * a função voltar; no iPhone, depois, quando o sistema responde. No modo infantil, só depois do
+     * portão de pais: se o adulto não passar, chega [OpenLinkResult.CANCELLED].
+     *
+     * Default desta e das outras `…ForResult` (dublê, implementação do app): chama a função sem resultado
+     * e responde [OpenLinkResult.UNKNOWN].
+     */
+    fun openUrlForResult(url: String, onResult: (OpenLinkResult) -> Unit) =
+        openWithoutKnowing(onResult) { openUrl(url) }
+
+    /** [openEmail] dizendo se abriu; ver [openUrlForResult]. */
+    fun openEmailForResult(
+        to: String,
+        subject: String = "",
+        body: String = "",
+        onResult: (OpenLinkResult) -> Unit,
+    ) = openWithoutKnowing(onResult) { openEmail(to, subject, body) }
+
+    /** [openPhone] dizendo se abriu (tablet sem telefone: [OpenLinkResult.NO_APP]); ver [openUrlForResult]. */
+    fun openPhoneForResult(phoneNumber: String, onResult: (OpenLinkResult) -> Unit) =
+        openWithoutKnowing(onResult) { openPhone(phoneNumber) }
+
+    /**
+     * [openWhatsApp] dizendo se abriu; ver [openUrlForResult]. Sem o WhatsApp instalado abre o navegador,
+     * e isso é [OpenLinkResult.OPENED].
+     */
+    fun openWhatsAppForResult(phone: String, message: String = "", onResult: (OpenLinkResult) -> Unit) =
+        openWithoutKnowing(onResult) { openWhatsApp(phone, message) }
+
+    /** [openMap] dizendo se abriu, contando a alternativa pelo navegador; ver [openUrlForResult]. */
+    fun openMapForResult(query: String, onResult: (OpenLinkResult) -> Unit) =
+        openWithoutKnowing(onResult) { openMap(query) }
+}
+
+private inline fun openWithoutKnowing(onResult: (OpenLinkResult) -> Unit, open: () -> Unit) {
+    val result = try {
+        open()
+        OpenLinkResult.UNKNOWN
+    } catch (_: Exception) {
+        OpenLinkResult.FAILED
+    }
+    onResult(result)
 }
 
 /**

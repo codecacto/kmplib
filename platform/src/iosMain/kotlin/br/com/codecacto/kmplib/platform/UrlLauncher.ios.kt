@@ -1,10 +1,6 @@
 package br.com.codecacto.kmplib.platform
 
 import platform.Foundation.NSURL
-import platform.Foundation.NSString
-import platform.Foundation.stringByAddingPercentEncodingWithAllowedCharacters
-import platform.Foundation.NSCharacterSet
-import platform.Foundation.URLQueryAllowedCharacterSet
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIApplicationOpenNotificationSettingsURLString
@@ -21,61 +17,57 @@ class IosUrlLauncher : UrlLauncher {
         private const val TAG = "UrlLauncher"
     }
 
-    override fun openUrl(url: String) {
-        try {
-            val nsUrl = NSURL.URLWithString(url) ?: return
-            UIApplication.sharedApplication.openURL(nsUrl, options = emptyMap<Any?, Any>(), completionHandler = null)
-        } catch (e: Exception) {
-            // Só esquema + host e o TIPO do erro: a URL (e a mensagem da exceção, que a repete) pode levar token.
-            AppLogger.e(TAG, "Erro ao abrir URL ${urlForLog(url)}: ${e::class.simpleName}")
+    override fun openUrl(url: String) = openUrlForResult(url) {}
+
+    override fun openEmail(to: String, subject: String, body: String) = openEmailForResult(to, subject, body) {}
+
+    override fun openPhone(phoneNumber: String) = openPhoneForResult(phoneNumber) {}
+
+    override fun openWhatsApp(phone: String, message: String) = openWhatsAppForResult(phone, message) {}
+
+    override fun openMap(query: String) = openMapForResult(query) {}
+
+    override fun openUrlForResult(url: String, onResult: (OpenLinkResult) -> Unit) {
+        val nsUrl = NSURL.URLWithString(url)
+        if (nsUrl == null) {
+            AppLogger.w(TAG, "Endereço inválido, nada foi aberto: ${urlForLog(url)}")
+            onResult(OpenLinkResult.INVALID_LINK)
+            return
+        }
+        open(nsUrl) { opened ->
+            // No log, só esquema + host: a URL pode levar token, telefone ou a mensagem.
+            if (!opened) AppLogger.w(TAG, "Nenhum app abriu ${urlForLog(url)}")
+            onResult(if (opened) OpenLinkResult.OPENED else unresolvedLinkResult(url))
         }
     }
 
-    override fun openEmail(to: String, subject: String, body: String) {
-        try {
-            val encodedSubject = encodeUrlComponent(subject)
-            val encodedBody = encodeUrlComponent(body)
+    override fun openEmailForResult(to: String, subject: String, body: String, onResult: (OpenLinkResult) -> Unit) =
+        openUrlForResult(mailtoUri(to, subject, body), onResult)
 
-            val url = buildString {
-                append("mailto:")
-                append(to)
-                val params = mutableListOf<String>()
-                if (subject.isNotEmpty()) {
-                    params.add("subject=$encodedSubject")
-                }
-                if (body.isNotEmpty()) {
-                    params.add("body=$encodedBody")
-                }
-                if (params.isNotEmpty()) {
-                    append("?")
-                    append(params.joinToString("&"))
-                }
-            }
+    override fun openPhoneForResult(phoneNumber: String, onResult: (OpenLinkResult) -> Unit) =
+        openUrlForResult(telUri(phoneNumber), onResult)
 
-            openUrl(url)
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao abrir email: ${e::class.simpleName}")
+    override fun openWhatsAppForResult(phone: String, message: String, onResult: (OpenLinkResult) -> Unit) =
+        openUrlForResult(whatsAppUri(phone, message), onResult)
+
+    override fun openMapForResult(query: String, onResult: (OpenLinkResult) -> Unit) {
+        val onWeb = { openUrlForResult(googleMapsUri(query), onResult) }
+        // Apple Maps primeiro; sem ele, o Google Maps no navegador.
+        val nsUrl = NSURL.URLWithString(appleMapsUri(query))
+        if (nsUrl != null && UIApplication.sharedApplication.canOpenURL(nsUrl)) {
+            open(nsUrl) { opened -> if (opened) onResult(OpenLinkResult.OPENED) else onWeb() }
+        } else {
+            onWeb()
         }
     }
 
-    override fun openPhone(phoneNumber: String) {
-        try {
-            val cleanNumber = phoneNumber.filter { it.isDigit() || it == '+' }
-            openUrl("tel:$cleanNumber")
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao abrir telefone: ${e::class.simpleName}") // o número é dado pessoal
-        }
-    }
-
-    override fun openWhatsApp(phone: String, message: String) {
-        try {
-            val cleanPhone = phone.filter { it.isDigit() }
-            val encodedMessage = encodeUrlComponent(message)
-            openUrl("https://api.whatsapp.com/send?phone=$cleanPhone&text=$encodedMessage")
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao abrir WhatsApp: ${e::class.simpleName}")
-        }
-    }
+    /** O `completionHandler` chega na thread principal, com `false` quando nenhum app abre o esquema. */
+    private fun open(url: NSURL, onOpened: (Boolean) -> Unit) =
+        UIApplication.sharedApplication.openURL(
+            url,
+            options = emptyMap<Any?, Any>(),
+            completionHandler = onOpened,
+        )
 
     override fun openStorePage(androidPackage: String?, iosAppId: String?) {
         try {
@@ -86,24 +78,6 @@ class IosUrlLauncher : UrlLauncher {
             }
         } catch (e: Exception) {
             AppLogger.e(TAG, "Erro ao abrir loja: ${e::class.simpleName}")
-        }
-    }
-
-    override fun openMap(query: String) {
-        try {
-            val encodedQuery = encodeUrlComponent(query)
-            // Tenta abrir no Apple Maps
-            val mapsUrl = "maps://?q=$encodedQuery"
-            val nsUrl = NSURL.URLWithString(mapsUrl)
-
-            if (nsUrl != null && UIApplication.sharedApplication.canOpenURL(nsUrl)) {
-                UIApplication.sharedApplication.openURL(nsUrl, options = emptyMap<Any?, Any>(), completionHandler = null)
-            } else {
-                // Fallback para Google Maps web
-                openUrl("https://www.google.com/maps/search/?api=1&query=$encodedQuery")
-            }
-        } catch (e: Exception) {
-            AppLogger.e(TAG, "Erro ao abrir mapa: ${e::class.simpleName}")
         }
     }
 
@@ -129,12 +103,6 @@ class IosUrlLauncher : UrlLauncher {
         )
         if (atLeast154) openUrl(UIApplicationOpenNotificationSettingsURLString)
         else openAppSettings()
-    }
-
-    private fun encodeUrlComponent(value: String): String {
-        return (value as NSString).stringByAddingPercentEncodingWithAllowedCharacters(
-            NSCharacterSet.URLQueryAllowedCharacterSet
-        ) ?: value
     }
 }
 

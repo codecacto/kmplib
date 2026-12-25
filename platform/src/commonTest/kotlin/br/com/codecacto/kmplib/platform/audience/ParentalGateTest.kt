@@ -3,6 +3,7 @@ package br.com.codecacto.kmplib.platform.audience
 import br.com.codecacto.kmplib.core.time.MonotonicTimeSource
 import br.com.codecacto.kmplib.platform.AppReviewManager
 import br.com.codecacto.kmplib.platform.FakeReviewStore
+import br.com.codecacto.kmplib.platform.OpenLinkResult
 import br.com.codecacto.kmplib.platform.ShareHandler
 import br.com.codecacto.kmplib.platform.SharedFilesCleanup
 import br.com.codecacto.kmplib.platform.UrlLauncher
@@ -254,6 +255,11 @@ class ParentalGateTest {
             { launcher.openSubscriptionManagement() },
             { launcher.openAppSettings() },
             { launcher.openNotificationSettings() },
+            { launcher.openUrlForResult("https://x") {} },
+            { launcher.openEmailForResult("a@b.c") {} },
+            { launcher.openPhoneForResult("1") {} },
+            { launcher.openWhatsAppForResult("1") {} },
+            { launcher.openMapForResult("q") {} },
         )
         saidas.forEachIndexed { i, saida ->
             saida()
@@ -268,6 +274,23 @@ class ParentalGateTest {
         val fake = RecordingUrlLauncher()
         fake.withParentalGate().openUrl("https://x")
         assertEquals(listOf("url:https://x"), fake.calls)
+    }
+
+    @Test
+    fun resultadoDoLinkSoChegaDepoisDoPortaoERecusaNaoEAviso() {
+        val launcher = RecordingUrlLauncher().withParentalGate()
+        val results = mutableListOf<OpenLinkResult>()
+        kids()
+        launcher.openUrlForResult("https://x") { results += it }
+        assertTrue(results.isEmpty())
+        ParentalGate.resolve(ParentalGate.pending.value!!, passed = true)
+        // Dublê que só conhece o openUrl: a chamada passa por ele e o resultado é "não sei".
+        assertEquals(listOf(OpenLinkResult.UNKNOWN), results)
+
+        launcher.openWhatsAppForResult("1") { results += it }
+        ParentalGate.resolve(ParentalGate.pending.value!!, passed = false)
+        assertEquals(OpenLinkResult.CANCELLED, results.last())
+        assertFalse(results.any { it.couldNotOpen })
     }
 
     @Test

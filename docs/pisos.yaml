@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.411.0
+    motivo: "iPhone: mensagem do WhatsApp, e-mail e busca no mapa cortados no \"&\" (\"Silva & Filhos\"), e \"+\" virando espaço"
+    simbolos: [openWhatsApp, openEmail, openMap, openMapByAddress, WhatsAppIconButton]
+
   # Senha nova com 8 é regra que o servidor já aplica; o título da subtela, o extenso de R$ 101 e o aviso BANNER são visuais
   # ou raros: entram quando o app for tocado, sem piso.
   - versao: 2.406.0
