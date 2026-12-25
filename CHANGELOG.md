@@ -18,6 +18,9 @@
 - Não mudam as barras de `kmplib-familia` e `kmplib-inspection`, que têm desenho próprio.
 - **`AppDropdownField` e `AppMultiDropdownField` com a mesma seta do `AppPickerField`**, na cor de ação e dentro do campo: não fica
   mais fora do eixo quando há dica ou erro embaixo, nem por cima do texto longo.
+- **Provado:** sem cor no tema, 10 telas em claro e escuro saem iguais às da 2.409.0, pixel a pixel; com a cor, fundo, título, seta e
+  ícones da barra de status conferidos em 9 telas, claro e escuro; a seta sai igual nos três campos; suíte Android (6695 testes, sem
+  falha), `compileKotlinIosArm64` e JVM sem SKIPPED. **Não provado:** aparelho, iPhone e o link no Xcode.
 
 ## 2.409.0 — a grade "Desenvolvido por" não oferece o próprio app (2026-12-24)
 
