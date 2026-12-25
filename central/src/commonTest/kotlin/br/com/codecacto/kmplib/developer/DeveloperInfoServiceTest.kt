@@ -50,7 +50,8 @@ class DeveloperInfoServiceTest {
         init(captured = cap)
         DeveloperInfoService.fetchContact()
         assertEquals("GET", cap.method)
-        assertTrue(cap.url!!.endsWith("/public/developer"))
+        // Sem a query: o `projeto` vem do FeedbackService (global), se outro teste já o configurou.
+        assertTrue(cap.url!!.substringBefore('?').endsWith("/public/developer"))
     }
 
     @Test
