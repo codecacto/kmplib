@@ -9,10 +9,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
@@ -229,11 +227,9 @@ private fun AncoraDeMenu(
                 // `enabled` do clique externo já barra a abertura; aqui o campo herda esse estado.
                 enabled = enabled,
                 readOnly = true,
-            )
-            Icon(
-                imageVector = Icons.Default.ArrowDropDown,
-                contentDescription = null,
-                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 12.dp),
+                // A mesma seta do `AppPickerField` (2.410.0), dentro do campo: não cobre mais o texto longo.
+                trailingIcon = PickerFieldArrow,
+                trailingIconTint = pickerFieldArrowTint(enabled),
             )
             // ⚠️ **Overlay de toque para iOS** (2.164.0). No Compose Multiplatform iOS, o TextField
             // com `readOnly = true` intercepta os toques e não deixa o `Box.clickable()` pai

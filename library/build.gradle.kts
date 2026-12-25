@@ -89,7 +89,7 @@ compose.resources {
 }
 
 // Cobertura: medida na raiz, somando os módulos (`./gradlew koverVerifyUnit`, ver build.gradle.kts).
-// Este módulo é só a fachada: 2 fontes e nenhum teste.
+// Este módulo é só a fachada: 2 fontes, e o teste das telas prontas juntas.
 
 android {
     namespace = "br.com.codecacto.kmplib"
@@ -99,6 +99,8 @@ android {
     }
     testOptions {
         unitTests.isReturnDefaultValues = true
+        // O Robolectric lê o manifesto e os textos.
+        unitTests.isIncludeAndroidResources = true
     }
 }
 
@@ -316,6 +318,12 @@ kotlin {
             implementation(libs.ktor.serialization.kotlinx.json)
             @OptIn(org.jetbrains.compose.ExperimentalComposeLibrary::class)
             implementation(compose.uiTest)
+        }
+
+        // As telas prontas de vários módulos juntas (cor do topo, 2.410.0): só o umbrella as enxerga todas.
+        androidUnitTest.dependencies {
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.robolectric)
         }
 
         androidMain.dependencies {

@@ -35,6 +35,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
+import br.com.codecacto.kmplib.ui.theme.LocalAppTopBarColors
+import br.com.codecacto.kmplib.ui.theme.TopBarSystemBars
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -204,8 +207,8 @@ fun SearchTopBar(
     filter: FilterAction? = null,
     actions: @Composable RowScope.() -> Unit = {},
     texts: SearchTopBarTexts = rememberSearchTopBarTexts(),
-    backgroundColor: Color = MaterialTheme.colorScheme.surface,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    backgroundColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
     onSearchClosed: () -> Unit = {},
     onSearch: (String) -> Unit = {},
 ) {
@@ -214,6 +217,13 @@ fun SearchTopBar(
     LaunchedEffect(state.active) {
         if (state.active) runCatching { focusRequester.requestFocus() }
     }
+
+    // Cor própria da chamada vence; sem ela, a do tema; sem nenhuma, a superfície de sempre.
+    val themed = LocalAppTopBarColors.current.takeIf { backgroundColor == Color.Unspecified }
+    TopBarSystemBars(themed)
+    val container = themed?.container ?: backgroundColor.takeOrElse { MaterialTheme.colorScheme.surface }
+    val titleColor = contentColor.takeOrElse { themed?.title ?: MaterialTheme.colorScheme.onSurface }
+    val iconColor = contentColor.takeOrElse { themed?.icons ?: MaterialTheme.colorScheme.onSurface }
 
     TopAppBar(
         modifier = modifier,
@@ -253,7 +263,18 @@ fun SearchTopBar(
                         disabledContainerColor = Color.Transparent,
                         focusedIndicatorColor = Color.Transparent,
                         unfocusedIndicatorColor = Color.Transparent,
-                    ),
+                    ).let { base ->
+                        // Sobre o topo colorido, o texto do campo segue a barra (`onSurface` sumiria no fundo).
+                        if (themed == null) base else base.copy(
+                            focusedTextColor = titleColor,
+                            unfocusedTextColor = titleColor,
+                            cursorColor = titleColor,
+                            focusedPlaceholderColor = titleColor.copy(alpha = 0.75f),
+                            unfocusedPlaceholderColor = titleColor.copy(alpha = 0.75f),
+                            focusedTrailingIconColor = iconColor,
+                            unfocusedTrailingIconColor = iconColor,
+                        )
+                    },
                 )
             } else {
                 Text(
@@ -311,10 +332,10 @@ fun SearchTopBar(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = backgroundColor,
-            titleContentColor = contentColor,
-            navigationIconContentColor = contentColor,
-            actionIconContentColor = contentColor,
+            containerColor = container,
+            titleContentColor = titleColor,
+            navigationIconContentColor = iconColor,
+            actionIconContentColor = iconColor,
         ),
     )
 }

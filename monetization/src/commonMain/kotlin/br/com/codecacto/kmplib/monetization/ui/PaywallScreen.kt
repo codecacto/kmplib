@@ -1,5 +1,8 @@
 package br.com.codecacto.kmplib.ui.screens.paywall
 
+import br.com.codecacto.kmplib.ui.theme.LocalAppTopBarColors
+import br.com.codecacto.kmplib.ui.theme.TopBarSystemBars
+import androidx.compose.ui.graphics.Color
 import br.com.codecacto.kmplib.core.locale.DateSkeletons
 import br.com.codecacto.kmplib.core.locale.RegionalFormat
 import androidx.compose.foundation.BorderStroke
@@ -115,6 +118,8 @@ fun PaywallScreen(
     Scaffold(
         modifier = modifier,
         topBar = {
+            val topBar = LocalAppTopBarColors.current
+            TopBarSystemBars(topBar)
             CenterAlignedTopAppBar(
                 title = {
                     Text(text = texts.screenTitle, fontWeight = FontWeight.SemiBold)
@@ -131,7 +136,9 @@ fun PaywallScreen(
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    containerColor = topBar?.container ?: MaterialTheme.colorScheme.surface,
+                    titleContentColor = topBar?.title ?: Color.Unspecified,
+                    navigationIconContentColor = topBar?.icons ?: Color.Unspecified,
                 ),
             )
         },

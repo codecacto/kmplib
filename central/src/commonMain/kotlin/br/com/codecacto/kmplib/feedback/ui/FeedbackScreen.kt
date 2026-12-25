@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.ui.screens.feedback
 
+import br.com.codecacto.kmplib.ui.theme.LocalAppTopBarColors
+import br.com.codecacto.kmplib.ui.theme.TopBarSystemBars
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
@@ -606,6 +608,10 @@ private fun FeedbackHeader(
     backgroundColor: Color,
     onBack: () -> Unit,
 ) {
+    // A cor do topo definida no tema vence o fundo da tela.
+    val themed = LocalAppTopBarColors.current
+    TopBarSystemBars(themed)
+    val container = themed?.container ?: backgroundColor
     val contentColor = contentColorFor(backgroundColor).takeOrElse(MaterialTheme.colorScheme.onSurface)
     TopAppBar(
         title = {
@@ -627,10 +633,10 @@ private fun FeedbackHeader(
             }
         },
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = backgroundColor,
-            scrolledContainerColor = backgroundColor,
-            titleContentColor = contentColor,
-            navigationIconContentColor = contentColor,
+            containerColor = container,
+            scrolledContainerColor = container,
+            titleContentColor = themed?.title ?: contentColor,
+            navigationIconContentColor = themed?.icons ?: contentColor,
         ),
     )
 }

@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.help
 
+import br.com.codecacto.kmplib.ui.theme.LocalAppTopBarColors
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -112,6 +114,10 @@ fun HelpScreen(
                         TextButton(
                             onClick = { viewModel.onAction(HelpAction.NewConversation) },
                             modifier = Modifier.testTag(HelpTestTags.NEW_CONVERSATION_BUTTON),
+                            // Sobre o topo colorido do tema, a cor de ação do app pode sumir.
+                            colors = ButtonDefaults.textButtonColors(
+                                contentColor = LocalAppTopBarColors.current?.icons ?: MaterialTheme.colorScheme.primary,
+                            ),
                         ) { Text(texts.newConversation) }
                     }
                 },

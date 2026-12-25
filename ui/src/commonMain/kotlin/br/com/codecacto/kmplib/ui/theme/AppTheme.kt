@@ -55,6 +55,8 @@ import br.com.codecacto.kmplib.platform.motion.rememberReduceMotion
  *   (relógio, bateria, botões de navegação) pelo fundo da paleta EFETIVA — o que o app de fato
  *   desenha, e não o modo do aparelho. Ver [SystemBarsAppearance]. `false` só para o app que
  *   controla as barras por conta própria. Desde 2.241.0.
+ * @param topBarColors cores da barra do topo de todas as telas da lib (Sobre, Feedback, Ajuda…), para o app de topo
+ *   colorido. `null` (padrão) = cor de superfície. Ver [AppTopBarColors]. Desde 2.410.0.
  * @param content Conteúdo da aplicação
  *
  * **Portão de pais (2.259.0):** o tema instala o `ParentalGateHost` e um `LocalUriHandler` que passa
@@ -72,6 +74,7 @@ fun AppTheme(
     highContrast: Boolean = false,
     displayFontFamily: FontFamily = fontFamily,
     systemBars: Boolean = true,
+    topBarColors: AppTopBarColors? = null,
     content: @Composable () -> Unit
 ) {
     // Memoiza o esquema por (palette, darkTheme, highContrast): evita recomputar as derivações de
@@ -111,6 +114,7 @@ fun AppTheme(
         LocalFontScale provides effectiveScale,
         LocalHighContrast provides highContrast,
         LocalReduceMotion provides reduceMotion,
+        LocalAppTopBarColors provides topBarColors,
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

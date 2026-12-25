@@ -1,5 +1,7 @@
 package br.com.codecacto.kmplib.ui.screens.developer
 
+import br.com.codecacto.kmplib.ui.theme.LocalAppTopBarColors
+import br.com.codecacto.kmplib.ui.theme.TopBarSystemBars
 import br.com.codecacto.kmplib.ui.theme.readableContentColorFor
 import br.com.codecacto.kmplib.ui.screens.feedback.isCompleteWhatsapp
 import br.com.codecacto.kmplib.mask.PhoneInputFormat
@@ -127,6 +129,10 @@ fun ContactScreen(
     // Texto/ícone sobre `primaryColor` (cabeçalho e botão): branco ou escuro pelo contraste AA
     // (2.333.0) — era `Color.White` fixo, invisível com primária clara.
     val onPrimaryColor = readableContentColorFor(primaryColor)
+    // O cabeçalho segue a cor do topo do tema (2.410.0); sem ela, a `primaryColor` de sempre.
+    val topBar = LocalAppTopBarColors.current
+    TopBarSystemBars(topBar)
+    val headerTextColor = topBar?.title ?: onPrimaryColor
     var name by remember { mutableStateOf(defaultName.orEmpty()) }
     var email by remember { mutableStateOf(defaultEmail.orEmpty()) }
     var whatsapp by remember { mutableStateOf(phoneFormat.fromStoredValue(defaultWhatsapp)) }
@@ -163,7 +169,7 @@ fun ContactScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(primaryColor)
+                    .background(topBar?.container ?: primaryColor)
                     .padding(horizontal = 16.dp)
                     .padding(top = paddingValues.calculateTopPadding() + 12.dp, bottom = 24.dp)
             ) {
@@ -175,19 +181,19 @@ fun ContactScreen(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = texts.backContentDescription,
-                            tint = onPrimaryColor
+                            tint = topBar?.icons ?: onPrimaryColor
                         )
                     }
                     Column {
                         Text(
                             text = texts.title,
-                            color = onPrimaryColor,
+                            color = headerTextColor,
                             fontSize = 24.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
                             text = texts.subtitle,
-                            color = onPrimaryColor.copy(alpha = 0.8f),
+                            color = headerTextColor.copy(alpha = 0.8f),
                             fontSize = 14.sp
                         )
                     }

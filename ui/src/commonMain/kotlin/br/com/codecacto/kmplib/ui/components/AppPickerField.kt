@@ -160,8 +160,8 @@ fun AppPickerField(
             enabled = enabled,
             readOnly = true,
             modifier = Modifier.focusProperties { canFocus = false },
-            trailingIcon = Icons.Default.KeyboardArrowDown,
-            trailingIconTint = if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+            trailingIcon = PickerFieldArrow,
+            trailingIconTint = pickerFieldArrowTint(enabled),
         )
         // ⚠️ **Overlay de toque para iOS** (2.164.0). No Compose Multiplatform iOS, o TextField
         // (mesmo com `enabled = false`) pode interceptar os toques e não deixar o `Box.clickable()`
@@ -396,3 +396,10 @@ private fun rememberNoResultsText(): (String) -> String {
     val modelo = kmpStringResource(Res.string.kmplib_search_no_results)
     return { termo -> modelo.replace("%1\$s", termo) }
 }
+
+/** A seta de todo campo de escolha da lib: `AppPickerField`, `AppDropdownField` e `AppMultiDropdownField`. */
+internal val PickerFieldArrow: ImageVector get() = Icons.Default.KeyboardArrowDown
+
+@Composable
+internal fun pickerFieldArrowTint(enabled: Boolean): Color =
+    if (enabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)

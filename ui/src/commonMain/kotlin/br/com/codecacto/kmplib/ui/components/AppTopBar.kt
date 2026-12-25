@@ -9,6 +9,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.takeOrElse
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -19,6 +20,8 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import br.com.codecacto.kmplib.platform.automation.TopBarTestTags
+import br.com.codecacto.kmplib.ui.theme.LocalAppTopBarColors
+import br.com.codecacto.kmplib.ui.theme.TopBarSystemBars
 
 /**
  * Tipo de navegação na TopBar
@@ -39,8 +42,8 @@ enum class NavigationType {
  * @param onNavigationClick Callback do botão de navegação
  * @param actions Ações à direita (ícones, botões)
  * @param centerTitle Se o título deve ser centralizado
- * @param backgroundColor Cor de fundo
- * @param contentColor Cor do conteúdo (texto e ícones)
+ * @param backgroundColor Cor de fundo. Sem ela, a do tema (`AppTheme(topBarColors)`, 2.410.0) ou a superfície
+ * @param contentColor Cor do conteúdo (texto e ícones). Sem ela, segue a mesma ordem do fundo
  * @param elevation Elevação da barra
  * @param titleSize Tamanho da fonte do título
  * O texto do título leva a `testTag` [TopBarTestTags.TITULO] (`topbar-titulo`, 2.237.0): é o alvo
@@ -67,8 +70,8 @@ fun AppTopBar(
     onNavigationClick: () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     centerTitle: Boolean = false,
-    backgroundColor: Color = MaterialTheme.colorScheme.surface,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    backgroundColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified,
     elevation: Dp = 0.dp,
     titleSize: TextUnit = 20.sp,
     subtitle: String? = null
@@ -78,6 +81,13 @@ fun AppTopBar(
         NavigationType.MENU -> Icons.Default.Menu
         NavigationType.NONE -> null
     }
+
+    // Cor própria da chamada vence; sem ela, a do tema; sem nenhuma, a superfície de sempre.
+    val themed = LocalAppTopBarColors.current.takeIf { backgroundColor == Color.Unspecified }
+    TopBarSystemBars(themed)
+    val container = themed?.container ?: backgroundColor.takeOrElse { MaterialTheme.colorScheme.surface }
+    val titleColor = contentColor.takeOrElse { themed?.title ?: MaterialTheme.colorScheme.onSurface }
+    val iconColor = contentColor.takeOrElse { themed?.icons ?: MaterialTheme.colorScheme.onSurface }
 
     TopAppBar(
         title = {
@@ -130,10 +140,10 @@ fun AppTopBar(
         },
         actions = actions,
         colors = TopAppBarDefaults.topAppBarColors(
-            containerColor = backgroundColor,
-            titleContentColor = contentColor,
-            navigationIconContentColor = contentColor,
-            actionIconContentColor = contentColor
+            containerColor = container,
+            titleContentColor = titleColor,
+            navigationIconContentColor = iconColor,
+            actionIconContentColor = iconColor
         )
     )
 }
@@ -193,8 +203,8 @@ private fun TopBarTitle(
 fun SimpleTopBar(
     title: String,
     modifier: Modifier = Modifier,
-    backgroundColor: Color = MaterialTheme.colorScheme.surface,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface
+    backgroundColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified
 ) {
     AppTopBar(
         title = title,
@@ -214,8 +224,8 @@ fun BackTopBar(
     onBackClick: () -> Unit,
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
-    backgroundColor: Color = MaterialTheme.colorScheme.surface,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface
+    backgroundColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified
 ) {
     AppTopBar(
         title = title,
@@ -237,8 +247,8 @@ fun MenuTopBar(
     onMenuClick: () -> Unit,
     modifier: Modifier = Modifier,
     actions: @Composable RowScope.() -> Unit = {},
-    backgroundColor: Color = MaterialTheme.colorScheme.surface,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface
+    backgroundColor: Color = Color.Unspecified,
+    contentColor: Color = Color.Unspecified
 ) {
     AppTopBar(
         title = title,

@@ -5,6 +5,20 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.410.0 — a cor do topo das telas da lib sai do tema (2026-12-25)
+
+> **Muda sozinho ao subir:** a seta do `AppDropdownField` e do `AppMultiDropdownField`. **Só com chamada nova:** a cor do topo.
+
+- **`AppTheme(topBarColors = AppTopBarColors(container, title, icons))`:** um lugar só define o topo de Sobre, Feedback, Ajuda,
+  Biblioteca, Licenças, Desenvolvido por, Contato, Premium, notas fiscais e lixeira, e de todo `AppTopBar`, `BackTopBar`,
+  `MenuTopBar`, `SimpleTopBar` e `SearchTopBar` sem cor própria. Sem ela, nada muda. Só com o fundo, título e ícones saem em branco
+  ou escuro, o que for legível. A cor passada na chamada da barra continua vencendo. `LocalAppTopBarColors` troca só um trecho do app.
+- No Android, os ícones da barra de status acompanham a cor do topo enquanto a tela está aberta. No iPhone eles seguem o tema claro
+  ou escuro, como antes (`GAP-IOS-STATUSBAR-01`).
+- Não mudam as barras de `kmplib-familia` e `kmplib-inspection`, que têm desenho próprio.
+- **`AppDropdownField` e `AppMultiDropdownField` com a mesma seta do `AppPickerField`**, na cor de ação e dentro do campo: não fica
+  mais fora do eixo quando há dica ou erro embaixo, nem por cima do texto longo.
+
 ## 2.409.0 — a grade "Desenvolvido por" não oferece o próprio app (2026-12-24)
 
 > **Muda sozinho ao subir:** o app some da grade dele mesmo (quem inicializa o `FeedbackService` ou o `CentralServices` não muda
