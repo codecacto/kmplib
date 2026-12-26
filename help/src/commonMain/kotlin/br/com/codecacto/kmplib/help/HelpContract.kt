@@ -67,6 +67,8 @@ data class HelpState(
     val turns: List<HelpTurn> = emptyList(),
     /** Fluxo aberto inteiro pelo "Ver passo a passo"; `null` = a conversa está à vista (2.367.0). */
     val openFlow: HelpFlow? = null,
+    /** A Biblioteca tem conteúdo; `false` até o servidor confirmar, e o botão dela não aparece (2.412.0). */
+    val hasLibrary: Boolean = false,
 ) {
     /** Há uma pergunta esperando o servidor: um novo envio é ignorado até ela voltar. */
     val isAsking: Boolean get() = turns.lastOrNull()?.status == HelpTurnStatus.Asking

@@ -77,6 +77,7 @@ import br.com.codecacto.kmplib.ui.theme.leituraMaxWidth
  * pessoa ao WhatsApp, e chamar os dois abriria duas saídas de uma vez). Ele segue obrigatório: é o caminho quando o
  * número do [HelpSupportWhatsApp] não é válido.
  *
+ * @param onOpenLibrary toque em "Biblioteca"; o botão só aparece quando ela tem conteúdo (2.412.0).
  * @param supportWhatsApp suporte pelo WhatsApp; `null` (default) = o botão "Falar com o suporte" de sempre.
  * @param bottomBar rodapé fixo (o lugar do banner); o campo de pergunta fica acima dele e do teclado.
  */
@@ -215,7 +216,7 @@ internal fun HelpContent(
                                 modifier = Modifier.fillMaxWidth().testTag(HelpTestTags.SUPPORT_BUTTON),
                             )
                         }
-                        if (!inactive) {
+                        if (state.hasLibrary) {
                             AppOutlinedButton(
                                 text = texts.openLibrary,
                                 onClick = onOpenLibrary,

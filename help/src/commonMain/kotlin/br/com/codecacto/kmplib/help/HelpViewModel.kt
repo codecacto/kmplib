@@ -121,14 +121,16 @@ class HelpViewModel internal constructor(
         viewModelScope.launch {
             val status: HelpContentStatus
             var suggestions = emptyList<HelpFlow>()
+            var hasLibrary = false
             when (val result = source.loadCatalog()) {
                 is ApiResult.Success -> {
                     status = if (result.data.active) HelpContentStatus.Ready else HelpContentStatus.Inactive
                     suggestions = result.data.flows.take(HELP_SUGGESTION_COUNT)
+                    hasLibrary = result.data.hasLibraryContent
                 }
                 is ApiResult.Error, ApiResult.Loading -> status = HelpContentStatus.Failed
             }
-            updateState { it.copy(status = status, suggestions = suggestions) }
+            updateState { it.copy(status = status, suggestions = suggestions, hasLibrary = hasLibrary) }
         }
     }
 

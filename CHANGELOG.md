@@ -5,6 +5,23 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.412.0 — a Biblioteca só aparece quando há alguma coisa dentro (2026-12-26)
+
+> **Muda sozinho ao subir:** dentro da Ajuda, o botão "Biblioteca" some quando ela está vazia. **Só com chamada nova:** a entrada
+> "Biblioteca" do menu do app (`rememberHasHelpLibrary`).
+
+- **Regra da fábrica (fundador, 26/dez/2026).** Projeto com a ajuda ligada e nenhum fluxo ou vídeo publicado mostrava "Biblioteca" e
+  abria uma tela vazia: `rememberIsHelpEnabled` só diz que a ajuda está ligada.
+- **`rememberHasHelpLibrary(config)`** e **`suspend hasHelpLibrary(config)`**: `true` só com a ajuda ligada e pelo menos um fluxo ou
+  vídeo que a `HelpLibraryScreen` mostraria para aquele perfil e idioma. No menu, troque `rememberIsHelpEnabled` por ela na entrada
+  "Biblioteca"; o "?" do topo continua com `rememberIsHelpEnabled`.
+- As duas respostas saem da mesma requisição, do mesmo cache e da mesma recheca no `ON_RESUME`. Ícone e menu na mesma tela fazem uma
+  consulta só também quando ela falha (antes, a segunda repetia a falha).
+- **`HelpScreen`:** o botão "Biblioteca" aparece quando o conteúdo é confirmado; enquanto carrega, se a carga falha ou se está vazia,
+  não aparece. A pergunta e o suporte não mudam.
+- Novos: `HelpCatalog.hasLibraryContent` e `HelpState.hasLibrary`, para tela própria.
+- **Provado:** `kmplib-help` com 81 testes verdes; `compileKotlinIosArm64` do módulo e, na casca-mobile, Android e `iosArm64` compilados. O botão da Biblioteca é provado pelo estado da tela, não por renderização. **Não provado:** a tela em aparelho e no iPhone.
+
 ## 2.411.0 — link cortado no "&" no iPhone, e a tela sabe quando nada abriu (2026-12-25)
 
 > **Muda sozinho ao subir:** no iPhone, a mensagem do WhatsApp, o e-mail e a busca no mapa chegam inteiros. **Só com chamada nova:**

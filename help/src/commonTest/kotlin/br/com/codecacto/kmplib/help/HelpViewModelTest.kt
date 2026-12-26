@@ -5,6 +5,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
@@ -109,6 +111,25 @@ class HelpViewModelTest {
         assertEquals(HelpContentStatus.Ready, vm.state.value.status)
         assertEquals(flows.take(5), vm.state.value.suggestions)
         assertTrue(vm.state.value.turns.isEmpty())
+    }
+
+    @Test
+    fun `botao da Biblioteca so com conteudo confirmado, e a ajuda continua`() = runTest {
+        fun estado(catalog: ApiResult<HelpCatalog>) = HelpViewModel(FakeSource(catalog)).state.value
+
+        val vazia = estado(ApiResult.Success(HelpCatalog(true, emptyList(), emptyList())))
+        assertFalse(vazia.hasLibrary)
+        assertEquals(HelpContentStatus.Ready, vazia.status)
+        assertTrue(estado(ApiResult.Success(HelpCatalog(true, listOf(flow("a")), emptyList()))).hasLibrary)
+        assertTrue(estado(ApiResult.Success(HelpCatalog(true, emptyList(), listOf(video("v"))))).hasLibrary)
+        assertFalse(estado(ApiResult.Success(HelpCatalog(false, emptyList(), emptyList()))).hasLibrary)
+
+        val source = FakeSource(failure)
+        val vm = HelpViewModel(source)
+        assertFalse(vm.state.value.hasLibrary)
+        source.catalog = ApiResult.Success(HelpCatalog(true, listOf(flow("a")), emptyList()))
+        vm.onAction(HelpAction.RetryLoad)
+        assertTrue(vm.state.value.hasLibrary)
     }
 
     @Test
@@ -567,13 +588,13 @@ class HelpAvailabilityCacheTest {
         val time = TestTimeSource()
         val cache = HelpAvailabilityCache(timeSource = time, minInterval = 5.minutes)
         val fake = source(on)
-        assertTrue(cache.refresh("k", fake))
-        assertTrue(cache.refresh("k", fake))
+        assertTrue(cache.refresh("k", fake).enabled)
+        assertTrue(cache.refresh("k", fake).enabled)
         assertEquals(1, fake.catalogCalls)
 
         fake.catalog = off
         time += 6.minutes
-        assertFalse(cache.refresh("k", fake))
+        assertFalse(cache.refresh("k", fake).enabled)
         assertEquals(2, fake.catalogCalls)
     }
 
@@ -581,42 +602,125 @@ class HelpAvailabilityCacheTest {
     fun `sem nenhuma resposta fica desligado e falha mantem o valor conhecido`() = runTest {
         val time = TestTimeSource()
         val cache = HelpAvailabilityCache(timeSource = time, minInterval = 5.minutes)
-        assertFalse(cache.refresh("sem-rede", source(failure)))
+        assertFalse(cache.refresh("sem-rede", source(failure)).enabled)
 
-        assertTrue(cache.refresh("k", source(on)))
+        assertTrue(cache.refresh("k", source(on)).enabled)
         time += 6.minutes
-        assertTrue(cache.refresh("k", source(failure)))
+        assertTrue(cache.refresh("k", source(failure)).enabled)
     }
 
     @Test
     fun `true em cache vence depois de falhas alem da validade maxima`() = runTest {
         val time = TestTimeSource()
         val cache = HelpAvailabilityCache(timeSource = time, minInterval = 5.minutes, maxStaleness = 1.hours)
-        assertTrue(cache.refresh("k", source(on)))
+        assertTrue(cache.refresh("k", source(on)).enabled)
 
         time += 59.minutes
-        assertTrue(cache.refresh("k", source(failure)))
+        assertTrue(cache.refresh("k", source(failure)).enabled)
         time += 1.minutes
-        assertFalse(cache.refresh("k", source(failure)))
+        assertFalse(cache.refresh("k", source(failure)).enabled)
         assertFalse(cache.values.value.containsKey("k"))
 
-        assertTrue(cache.refresh("k", source(on)), "resposta boa religa")
+        assertTrue(cache.refresh("k", source(on)).enabled, "resposta boa religa")
     }
 
     @Test
     fun `falso nao vira verdadeiro por falha`() = runTest {
         val time = TestTimeSource()
         val cache = HelpAvailabilityCache(timeSource = time, minInterval = 5.minutes, maxStaleness = 1.hours)
-        assertFalse(cache.refresh("k", source(off)))
+        assertFalse(cache.refresh("k", source(off)).enabled)
         time += 2.hours
-        assertFalse(cache.refresh("k", source(failure)))
+        assertFalse(cache.refresh("k", source(failure)).enabled)
     }
 
     @Test
     fun `combinacoes de conteudo sao independentes`() = runTest {
         val cache = HelpAvailabilityCache()
-        assertTrue(cache.refresh("cliente", source(on)))
-        assertFalse(cache.refresh("profissional", source(off)))
-        assertEquals(mapOf("cliente" to true, "profissional" to false), cache.values.value)
+        assertTrue(cache.refresh("cliente", source(on)).enabled)
+        assertFalse(cache.refresh("profissional", source(off)).enabled)
+        assertEquals(mapOf("cliente" to true, "profissional" to false), cache.values.value.mapValues { it.value.enabled })
+    }
+
+    @Test
+    fun `biblioteca so existe com ajuda ligada e algum conteudo`() = runTest {
+        val cache = HelpAvailabilityCache()
+        val soFluxo = ApiResult.Success(HelpCatalog(true, listOf(flow("f")), emptyList()))
+        val soVideo = ApiResult.Success(HelpCatalog(true, emptyList(), listOf(video("v"))))
+
+        assertEquals(HelpAvailability(enabled = true, hasLibrary = false), cache.refresh("vazio", source(on)))
+        assertEquals(HelpAvailability(enabled = true, hasLibrary = true), cache.refresh("fluxo", source(soFluxo)))
+        assertEquals(HelpAvailability(enabled = true, hasLibrary = true), cache.refresh("video", source(soVideo)))
+        assertEquals(HelpAvailability(), cache.refresh("inativo", source(off)))
+        assertEquals(HelpAvailability(), cache.refresh("sem-rede", source(failure)))
+        assertFalse(HelpCatalog(false, listOf(flow("f")), emptyList()).hasLibraryContent, "desligado vence o conteúdo")
+    }
+
+    @Test
+    fun `biblioteca vale o que a tela mostra, nao o que o servidor listou`() {
+        val real = parseHelpCatalog("""{"ativo":true,"fluxos":[],"videos":[]}""")
+        assertEquals(false, real?.hasLibraryContent)
+        val descartados = """{"ativo":true,"fluxos":[{"id":"1"}],"videos":[{"id":"2","titulo":"x","url":"http://a.b/c.mp4"}]}"""
+        assertEquals(false, parseHelpCatalog(descartados)?.hasLibraryContent)
+    }
+
+    @Test
+    fun `conteudo publicado aparece e conteudo retirado some na consulta seguinte`() = runTest {
+        val time = TestTimeSource()
+        val cache = HelpAvailabilityCache(timeSource = time, minInterval = 5.minutes)
+        val fake = source(on)
+        assertFalse(cache.refresh("k", fake).hasLibrary)
+
+        fake.catalog = ApiResult.Success(HelpCatalog(true, listOf(flow("f")), emptyList()))
+        assertFalse(cache.refresh("k", fake).hasLibrary, "dentro do intervalo não consulta")
+        time += 6.minutes
+        assertTrue(cache.refresh("k", fake).hasLibrary)
+
+        fake.catalog = failure
+        time += 6.minutes
+        assertTrue(cache.refresh("k", fake).hasLibrary, "falha curta mantém")
+        time += 1.hours
+        assertFalse(cache.refresh("k", fake).hasLibrary, "falha longa esquece")
+
+        fake.catalog = on
+        assertFalse(cache.refresh("k", fake).hasLibrary)
+        assertTrue(cache.refresh("k", fake).enabled)
+    }
+
+    @Test
+    fun `icone e menu na mesma tela fazem uma consulta so, mesmo quando ela falha`() = runTest {
+        listOf(on, failure).forEach { resposta ->
+            val cache = HelpAvailabilityCache()
+            val gate = CompletableDeferred<ApiResult<HelpCatalog>>()
+            val fake = source(resposta).apply { catalogGate = gate }
+            val icone = launch { cache.refresh("k", fake) }
+            val menu = launch { cache.refresh("k", fake) }
+            testScheduler.runCurrent()
+            gate.complete(resposta)
+            icone.join()
+            menu.join()
+            assertEquals(1, fake.catalogCalls)
+
+            if (resposta === failure) {
+                cache.refresh("k", fake)
+                assertEquals(2, fake.catalogCalls, "a próxima volta à tela tenta de novo")
+            }
+        }
+    }
+
+    @Test
+    fun `consulta cancelada deixa quem esperava consultar`() = runTest {
+        val cache = HelpAvailabilityCache()
+        val nunca = object : HelpSource {
+            override suspend fun loadCatalog(): ApiResult<HelpCatalog> = awaitCancellation()
+            override suspend fun ask(question: String): ApiResult<HelpAnswer> = failure
+        }
+        val primeira = launch { cache.refresh("k", nunca) }
+        val fake = source(on)
+        val segunda = launch { cache.refresh("k", fake) }
+        testScheduler.runCurrent()
+        primeira.cancel()
+        segunda.join()
+        assertEquals(1, fake.catalogCalls)
+        assertTrue(cache.values.value.getValue("k").enabled)
     }
 }

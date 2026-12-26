@@ -67,7 +67,10 @@ data class HelpCatalog(
     val active: Boolean,
     val flows: List<HelpFlow>,
     val videos: List<HelpVideo>,
-)
+) {
+    /** A Biblioteca tem o que mostrar: ajuda ligada e pelo menos um fluxo ou vídeo (2.412.0). */
+    val hasLibraryContent: Boolean get() = active && (flows.isNotEmpty() || videos.isNotEmpty())
+}
 
 /** O que o servidor respondeu a uma pergunta. */
 sealed interface HelpAnswer {
