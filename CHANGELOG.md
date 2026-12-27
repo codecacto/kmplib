@@ -5,6 +5,16 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.413.0 — a caixa do aceite alinhada com o texto (2026-12-26)
+
+> **Muda sozinho ao subir:** em todo `AppCheckbox` a caixa fica no centro da primeira linha do rótulo.
+
+- **`AppCheckbox`:** "Li e aceito os Termos…" saía 7dp abaixo da caixa (13dp com a letra do aparelho ampliada). A folga fixa de 10dp
+  supunha a caixa com 40dp de altura, e sem clique próprio ela mede 24dp. A posição agora sai da altura da primeira linha.
+- A linha ganha 8dp em cima e embaixo (alvo de toque de 40dp em rótulo de uma linha; eram cerca de 30dp).
+- **Provado:** `AppCheckboxAlinhamentoTest` mede o centro da caixa e o da primeira linha em uma linha, duas linhas e letra ampliada;
+  reprovava na 2.412.0. **Não provado:** em aparelho.
+
 ## 2.412.0 — a Biblioteca só aparece quando há alguma coisa dentro (2026-12-26)
 
 > **Muda sozinho ao subir:** dentro da Ajuda, o botão "Biblioteca" some quando ela está vazia. **Só com chamada nova:** a entrada
