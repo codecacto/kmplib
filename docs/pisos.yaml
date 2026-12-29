@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.414.0
+    motivo: "Android: depois de entrar com o Google, a aba do navegador ficava aberta carregando por cima do app já logado"
+    simbolos: [SocialBrowserRedirect]
+
   - versao: 2.411.0
     motivo: "iPhone: mensagem do WhatsApp, e-mail e busca no mapa cortados no \"&\" (\"Silva & Filhos\"), e \"+\" virando espaço"
     simbolos: [openWhatsApp, openEmail, openMap, openMapByAddress, WhatsAppIconButton]

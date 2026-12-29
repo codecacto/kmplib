@@ -2,6 +2,8 @@ package br.com.codecacto.kmplib.auth.social
 
 import android.app.Application
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
+import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.browser.customtabs.CustomTabsIntent
@@ -22,6 +24,32 @@ internal object SocialBrowserLoginState {
      */
     @Volatile
     var esquemaEsperado: String? = null
+
+    /** Traz o aplicativo de volta à frente, por cima do navegador, quando o login termina (2.414.0). */
+    @Volatile
+    var voltarAoApp: (() -> Unit)? = null
+}
+
+/**
+ * Reabre a tela que pediu o login, fechando a Custom Tab que ficou por cima dela.
+ *
+ * A Custom Tab mora na MESMA pilha do aplicativo, entre a tela de login e a Activity de callback. O
+ * `finish()` da callback só descobre o que está logo abaixo: a aba, ainda carregando a página do
+ * provedor. É `CLEAR_TOP` que a encerra (a regra do AppAuth-Android). `SINGLE_TOP` reaproveita a tela
+ * viva: sem ele, uma Activity `standard` seria recriada e o login em andamento se perderia.
+ * `NEW_TASK` atende o navegador comum, que abre em pilha própria.
+ *
+ * Chamado de dentro da Activity de callback, que está à frente: é o que o Android exige para abrir tela.
+ */
+private fun voltarParaATela(context: Context, tela: ComponentName) {
+    // Falhar aqui não pode derrubar um login que já deu certo: no pior caso a pessoa fecha a aba.
+    runCatching {
+        context.startActivity(
+            Intent().setComponent(tela).addFlags(
+                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP,
+            ),
+        )
+    }
 }
 
 /**
@@ -93,6 +121,10 @@ actual class SocialBrowserLogin actual constructor() {
         )
         SocialBrowserLoginState.pendente = aguardando
         SocialBrowserLoginState.esquemaEsperado = redirectScheme
+        val appContext = context.applicationContext
+        val tela = activity?.componentName
+            ?: appContext.packageManager.getLaunchIntentForPackage(appContext.packageName)?.component
+        SocialBrowserLoginState.voltarAoApp = tela?.let { { voltarParaATela(appContext, it) } }
 
         // Custom Tabs pela biblioteca oficial (androidx.browser): o navegador que não as suporta abre
         // a URL normalmente, com o mesmo fluxo. Sem compartilhar: a URL leva o `state` do login.
@@ -148,6 +180,9 @@ object SocialBrowserRedirect {
     /**
      * Entrega ao fluxo suspenso a URI do *deep link* de volta.
      *
+     * Desde a 2.414.0 também fecha a aba do navegador e traz o aplicativo à frente, no sucesso e no
+     * erro. Chame de dentro da Activity de callback, antes do `finish()`.
+     *
      * Ignora URI quando não há login em andamento — o mesmo esquema pode ser aberto por outro
      * caminho, e completar um fluxo que ninguém pediu seria pior do que não fazer nada.
      */
@@ -166,6 +201,9 @@ object SocialBrowserRedirect {
             )
         }
         SocialBrowserLoginState.pendente = null
+        // Só depois de responder ao pedido: a volta da tela não pode ser lida como desistência pelo vigia.
+        SocialBrowserLoginState.voltarAoApp?.invoke()
+        SocialBrowserLoginState.voltarAoApp = null
     }
 
     /**

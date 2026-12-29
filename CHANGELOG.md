@@ -5,6 +5,18 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.414.0 — o login pelo navegador fecha a aba e volta ao app (Android) (2026-12-29)
+
+> **Muda sozinho ao subir:** em todo app com login social pelo backend (`SocialLoginMode.BACKEND`), sem mudar chamada nenhuma.
+
+- **O defeito (FotuNex, visto pelo fundador):** depois de escolher a conta do Google, a aba ficava carregando para sempre; fechada à
+  mão, a pessoa já estava logada. A Custom Tab mora na pilha do app, entre a tela de login e a `AuthCallbackActivity`: o `finish()` da
+  callback só descobria a aba de novo.
+- **A correção:** `SocialBrowserRedirect.handleRedirect` reabre a tela que pediu o login com `CLEAR_TOP | SINGLE_TOP | NEW_TASK`, o que
+  encerra a aba (a regra do AppAuth-Android), no sucesso e no erro. A tela é reaproveitada, não recriada.
+- URI sem login em andamento, ou de outro esquema, continua ignorada e não abre tela.
+- **Provado:** `SocialBrowserReturnToAppTest` (Robolectric): o pedido de volta, a tela e as flags. **Não provado:** em aparelho.
+
 ## 2.413.0 — a caixa do aceite alinhada com o texto (2026-12-26)
 
 > **Muda sozinho ao subir:** em todo `AppCheckbox` a caixa fica no centro da primeira linha do rótulo.
