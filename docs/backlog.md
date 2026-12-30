@@ -735,8 +735,12 @@ Estudo: `docs/estudos/igrejas-e-perfis-instagram-2026-11-11/familia-12-apps/00-L
       beach tennis, TorneioDePenalti (migra quando tocado).
 - [ ] **GAP-TOURNAMENT-UI-01 (P3) — componentes de chave/tabela** (árvore do mata-mata, tabela de grupo). Só quando o
       Super 8 e o app novo mostrarem o MESMO desenho — sem dois desenhos iguais é abstração especulativa (estudo §3).
-- [ ] **GAP-TOURNAMENT-02 (P3) — "melhores 2ºs/3ºs" quando a conta de vagas não fecha potência de 2** como opção do
+- [x] **GAP-TOURNAMENT-02** — ✅ **2.415.0** (`tournament.engine`: `GroupStageOptions.bestOfNextPlace`). Era: **"melhores 2ºs/3ºs" quando a conta de vagas não fecha potência de 2** como opção do
       `Qualifiers` (hoje o app monta com `Standings.rankAcrossGroups`). Promover quando o 1º app pedir.
+- [ ] **GAP-TOURNAMENT-03 (P3) — rei da quadra por rali** (5 duplas, só o rei pontua, sai quem ficou menos tempo como rei): é marcação ao
+      vivo por eventos, não tabela. 2ª versão do Torneia.
+- [ ] **GAP-TOURNAMENT-04 (P3) — melhora da agenda por trocas** (menos espera entre jogos, última rodada do grupo ao mesmo tempo). A de hoje
+      cumpre todas as regras duras, mas não otimiza conforto.
 
 ### Registrado em 03/out/2026 — id por opção (2.247.0)
 - [x] **Id por segmento/chip de escolha única** — ✅ **2.247.0**: `OptionTestTags` + `testTag`/`optionTestKeys` em

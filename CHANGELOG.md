@@ -5,6 +5,33 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.415.0 — o motor de torneio completo, também no servidor (2026-12-30)
+
+> **Só com chamada nova.** Tudo mora no pacote novo `kmplib.tournament.engine`. O pacote antigo (`TournamentGenerator`, `Standings`,
+> `MatchFormat`, usados pelo Super 8) não mudou uma linha, e a suíte dele continua verde.
+
+- **Alvo JVM.** `kmplib-tournament` passou a `kmplib.module.pure`: o backend Ktor consome `br.com.codecacto:kmplib-tournament` e calcula a
+  mesma chave que o app. Continua só com a stdlib.
+- **Formatos:** eliminatória simples (cabeças de chave, três modos de sorteio, separação por associação, 3º lugar), dupla eliminação (jogo
+  extra, final única ou vantagem), consolação em dois modos, todas as colocações, todos contra todos por Berger, grupos (três políticas de
+  tamanho, serpentina ou potes, melhores terceiros, ouro e prata, grupo de 4 com 4 jogos), cruzamento sem reencontro, suíço, suíço com corte,
+  Super 8/12/16 individual e misto, americano, mexicano, sobe e desce, liga e confronto por equipes.
+- **Vaga como referência** (`Slot`) e `CompetitionPlan.previewCorrection`: corrigir um resultado devolve, como dado, quais jogos encerrados
+  seriam desfeitos e quais estão em andamento.
+- **Placar** (`ScoringRules`) de quatro famílias, com predefinições por esporte, W.O. e desistência que completa o placar.
+- **Desempate** (`RankingRules`) configurável: ordem, escopo, reiniciar ou continuar ao separar, W.O. que anula ou mantém. Cada posição traz a
+  explicação como dado (`TieStep`: critério e valores).
+- **Agenda** (`Scheduler`): conflito por **atleta**, descanso, janelas de quadra e de atleta, dependências e replanejamento; o que não cabe volta
+  com a regra que impediu. **Estimativa** (`DayEstimate`) e **ranking de circuito** (`CircuitRanking`).
+- **Sorteio reproduzível** (`SeededRandom`): a mesma semente dá a mesma chave em qualquer plataforma e versão.
+- O super tie-break vale 1 set e **0** games no motor novo (`superTieBreakUnits` troca); no antigo continua valendo 1.
+- Predefinição sem regulamento oficial lido (padel, futevôlei, futsal, handebol, vôlei de quadra) diz `NÃO CONFERIDO` no KDoc.
+- **Fora:** rei da quadra por rali e melhora da agenda por trocas.
+- **Provado:** 161 testes do módulo na JVM e no Android (115 do motor novo), 99,2% das linhas e 92,5% dos desvios. Todos os exemplos
+  resolvidos da especificação viraram teste; propriedades com resultados aleatórios para todo n de 2 a 64 em cada formato. `compileKotlinIosArm64`
+  rodou de verdade e a kmplib inteira foi publicada no mavenLocal. Agenda de 4 categorias e 344 jogos: menos de 1 s.
+  **Não provado:** execução dos testes no simulador iOS (Mac) e uso em torneio real.
+
 ## 2.414.0 — o login pelo navegador fecha a aba e volta ao app (Android) (2026-12-29)
 
 > **Muda sozinho ao subir:** em todo app com login social pelo backend (`SocialLoginMode.BACKEND`), sem mudar chamada nenhuma.

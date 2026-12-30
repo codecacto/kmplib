@@ -1,8 +1,18 @@
 plugins {
-    id("kmplib.module")
+    // Domínio puro: Android + iOS + `jvm()` (o backend Ktor usa o MESMO motor que o app).
+    id("kmplib.module.pure")
+    alias(libs.plugins.kover)
 }
 
-// Motor de torneio: estrutura (round-robin, grupos, mata-mata), placar (pontos ou sets), formato de
-// partida de raquete e classificação configurável. Domínio PURO — nenhuma dependência além da
-// stdlib (sem Compose, sem Koin, sem datetime, sem persistência). Cada app guarda o torneio no seu
-// próprio banco e desenha as suas telas; o que é igual entre eles (a regra) mora aqui.
+// Motor de torneio PURO: grupos, chaves, rodízios, placar, desempate, agenda e ranking. Só a stdlib,
+// sem Compose, sem banco e sem string de interface. Quem consome mapeia as próprias entidades.
+//
+// Consumo no servidor: `br.com.codecacto:kmplib-tournament` (o Gradle resolve a variante `-jvm`).
+
+kover {
+    reports {
+        verify {
+            rule { minBound(95) }
+        }
+    }
+}
