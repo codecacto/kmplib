@@ -320,8 +320,18 @@ class ScheduleTest {
         val plan = GroupStage.withKnockout(GroupStage.snake(range(8), listOf(4, 4)))
         val finishes = CircuitRanking.finishes(plan, plan.resolve(plan.playAll()))
         assertEquals(8, finishes.size)
-        assertEquals(2, finishes.values.count { it == Finish.GROUP_STAGE })
-        assertEquals(2, finishes.values.count { it == Finish.QUARTERFINAL })
+        // Quem não entrou na chave é fase de grupos, mesmo com vitória.
+        assertEquals(4, finishes.values.count { it == Finish.GROUP_STAGE })
+        // Só um por grupo: a chave é a final, e ninguém dos grupos vira semifinalista.
+        val small = GroupStage.withKnockout(GroupStage.snake(range(8), listOf(4, 4)), GroupStageOptions(qualifiersPerGroup = 1))
+        val state = small.resolve(small.playAll())
+        assertEquals(6, CircuitRanking.finishes(small, state).values.count { it == Finish.GROUP_STAGE })
+        assertEquals(listOf(400, 240) + List(6) { 5 }, CircuitRanking.points(small, state, CircuitPoints.FCT_400).values.sortedDescending())
+        val generous = CircuitPoints.FCT_400.copy(groupStage = 300)
+        assertEquals(listOf(400) + List(7) { 240 }, CircuitRanking.points(small, state, generous).values.sortedDescending())
+        // Terceiros e quartos comparados entre os grupos, com a explicação.
+        assertEquals(setOf(1, 2, 3, 4), state.crossGroups.keys)
+        assertTrue(state.crossGroups.getValue(3).rows.let { it.size == 2 && it[0].below?.participantId == it[1].participantId })
         val league = GroupStage.roundRobin(range(10))
         val all = CircuitRanking.finishes(league, league.resolve(league.playAll()))
         assertEquals(listOf(Finish.CHAMPION, Finish.FINALIST, Finish.THIRD, Finish.FOURTH) + List(6) { Finish.QUARTERFINAL }, range(10).map { all[it] })

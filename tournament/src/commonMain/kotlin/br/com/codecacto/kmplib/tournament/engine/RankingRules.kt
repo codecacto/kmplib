@@ -55,6 +55,9 @@ enum class Metric(val lowerIsBetter: Boolean = false) {
 
     /** Sorteio com a semente gravada, ou [RankingInput.manualOrder]. Sempre o último, mesmo sem declarar. */
     DRAW(lowerIsBetter = true),
+
+    /** Soma, jogo a jogo, de games ganhos ÷ jogados. Não é a razão das somas: as duas podem inverter a ordem (FPT-PR). */
+    UNIT_RATIO_SUM,
 }
 
 enum class Scope {
@@ -65,8 +68,22 @@ enum class Scope {
     AMONG_TIED,
 }
 
-/** @property onlyForTwo pula o critério quando há três ou mais empatados. */
-data class Criterion(val metric: Metric, val scope: Scope = Scope.ALL, val onlyForTwo: Boolean = false)
+/**
+ * @property onlyForTwo pula o critério quando há três ou mais empatados. O confronto direto é sempre assim.
+ * @property tiedCount o critério só vale com esta quantidade de empatados (praia da FIVB: razão entre eles com três).
+ * @property restarts o que fazer depois que ESTE critério separa; nulo = [RankingRules.afterSplit]. Na Copa de 2026, os
+ *   critérios entre os empatados recomeçam e os gerais não.
+ * @property revisited só para o confronto direto como PRIMEIRO desempate: volta a valer quando um bloco maior se reduz a
+ *   dois. Desligue quando o regulamento usa cada passo uma vez só.
+ */
+data class Criterion(
+    val metric: Metric,
+    val scope: Scope = Scope.ALL,
+    val onlyForTwo: Boolean = false,
+    val tiedCount: IntRange? = null,
+    val restarts: Boolean? = null,
+    val revisited: Boolean = true,
+)
 
 /** O que fazer com quem CONTINUA empatado depois que um critério separou o bloco. */
 enum class AfterSplit {
@@ -105,6 +122,7 @@ enum class AbsencePolicy {
  * @property bothAbsent para cada um, quando ninguém apareceu.
  * @property unfinished derrota de quem parou no meio. Nulo = igual a [loss].
  * @property penaltyWin e [penaltyLoss] empate decidido nos pênaltis na fase de grupos.
+ * @property extraTimeWin e [extraTimeLoss] jogo decidido na prorrogação (futebol de areia).
  * @property unitsAsPoints americano: cada ponto do jogo vai para os dois da dupla.
  */
 data class PointsTable(
@@ -119,6 +137,8 @@ data class PointsTable(
     val penaltyWin: Ratio? = null,
     val penaltyLoss: Ratio? = null,
     val unitsAsPoints: Boolean = false,
+    val extraTimeWin: Ratio? = null,
+    val extraTimeLoss: Ratio? = null,
 ) {
     companion object {
         fun of(win: Int, draw: Int, loss: Int, absence: Int = 0): PointsTable =
@@ -130,15 +150,47 @@ data class PointsTable(
 enum class RestCompensation { NONE, OWN_AVERAGE, HALF_OF_TOTAL }
 
 /**
+ * Convenções de cálculo com que a regra nasceu. Torneio criado antes fica na [ORIGINAL]; toda regra de
+ * [SportRankings] é [REVISED].
+ */
+enum class RankingEdition {
+    ORIGINAL,
+
+    /**
+     * - Quem não sofreu nada fica à frente também quando não fez nada (0 ÷ 0, vencedor por W.O. na praia).
+     * - Folga do suíço conforme FIDE C.07, 16.4: adversário com os pontos do próprio participante, até meio ponto por rodada.
+     * - Jogo cancelado que deixa alguém com jogos a menos: a comparação passa a ser pela média por jogo.
+     * - Desclassificação e saída com atestado usam o placar de W.O. da regra.
+     * - O sorteio de cada um não depende de quem mais está na lista.
+     */
+    REVISED,
+}
+
+/**
  * Regra completa de classificação. Predefinições por esporte em [RankingPresets].
  *
  * @property criteria em ordem, começando pelo que abre a tabela (pontos ou vitórias).
- * @property directWhenTwoRemain assim que um bloco fica com dois, o confronto direto vem antes de tudo.
+ * @property directWhenTwoRemain **ignorado desde a 2.418.0.** Quem decide é a lista: com o confronto direto como PRIMEIRO
+ *   desempate ([directComesFirst]), ele volta a valer quando um bloco se reduz a dois; em qualquer outra posição, só na
+ *   vez dele; fora da lista, nunca.
  * @property walkoverSheet placar padrão do W.O., visto pelo vencedor. Nulo = o do resultado.
  * @property walkoverLoserSheet placar do W.O. para QUEM PERDE, visto por ele, quando é assimétrico
  *   (vôlei de praia: o vencedor leva 2-0 com 0:0; o ausente, 0-2 com 0:42).
  * @property superTieBreakUnits games que o super tie-break vale. **As predefinições usam 0** (conta como
  *   set, não como game). O motor antigo (`Score.Sets`) conta 1 e não mudou.
+ * @property withdrawal o que fazer com quem SAI da competição (desclassificado ou com atestado), quando é diferente de
+ *   [absence], que vale para quem só faltou a um jogo: no futebol, W.O. é 3 a 0 e quem abandona tem tudo anulado.
+ *   Para manter os jogos feitos, `copy(withdrawal = AbsencePolicy.STANDARD_SCORE)`: quem saiu fica fora da disputa.
+ * @property averageWhenCancelled jogo cancelado que deixa alguém com jogos a menos: tudo o que se soma (pontos, vitórias,
+ *   saldos, cartões) passa a média por jogo. Decisão do produto, sem norma. Suíço e americano têm compensação própria.
+ * @property retirementKeepsWinnerUnits na desistência, o vencedor leva só os pontos que fez ([Encounter.partial]); para quem
+ *   parou, o set conta completo (vôlei de praia: FIVB 2026).
+ * @property superTieBreakSets sets que o super tie-break vale (1 em todas as normas lidas).
+ * @property averageWhenUneven usa a média por jogo quando alguém jogou menos que os outros.
+ * @property walkoverInAverage falso = os pontos do W.O. não entram na média de pontos (FIBA 3x3).
+ * @property keepsAnnulledCards os cartões de jogo anulado pela saída do adversário continuam contando.
+ * @property zeroAsOne no "ganhos ÷ perdidos", zero perdido vira 1 (CBT Kids). Sem isso, quem não perdeu nada fica à frente.
+ * @property secondYellowWeight e [yellowThenRedWeight] pesos de [Cards.secondYellow] e [Cards.yellowThenRed].
  * @property drawAsHalfWin empate vale meia vitória na contagem de vitórias.
  * @property perMatchAverage divide pontos, vitórias e saldos pelos jogos feitos (rodízio em que alguém
  *   ficou com jogos a menos).
@@ -157,22 +209,51 @@ data class RankingRules(
     val yellowWeight: Int = 1,
     val redWeight: Int = 3,
     val restCompensation: RestCompensation = RestCompensation.NONE,
+    val edition: RankingEdition = RankingEdition.ORIGINAL,
+    val superTieBreakSets: Int = 1,
+    val averageWhenUneven: Boolean = false,
+    val walkoverInAverage: Boolean = true,
+    val keepsAnnulledCards: Boolean = false,
+    val zeroAsOne: Boolean = false,
+    val secondYellowWeight: Int = 3,
+    val yellowThenRedWeight: Int = 5,
+    val withdrawal: AbsencePolicy? = null,
+    val averageWhenCancelled: Boolean = edition == RankingEdition.REVISED,
+    val retirementKeepsWinnerUnits: Boolean = false,
 ) {
     init {
         require(criteria.isNotEmpty()) { "criteria must not be empty" }
         require(superTieBreakUnits in 0..1)
+        require(superTieBreakSets in 0..1)
+        require(withdrawal == null || (withdrawal != AbsencePolicy.ANNUL_MATCH && absence != AbsencePolicy.ANNUL_MATCH)) {
+            "withdrawal does not combine with ANNUL_MATCH"
+        }
     }
+
+    /** O que esta regra faz com os jogos de quem perdeu assim. */
+    internal fun policyFor(ending: MatchEnding): AbsencePolicy =
+        if (ending == MatchEnding.DISQUALIFICATION || ending == MatchEnding.EXCUSED_WITHDRAWAL) withdrawal ?: absence else absence
+
+    /** O confronto direto é o primeiro desempate, e por isso volta a valer sempre que um bloco se reduz a dois. */
+    val directComesFirst: Boolean get() = criteria.getOrNull(1)?.let { it.metric == Metric.HEAD_TO_HEAD && it.revisited } == true
+
+    /**
+     * O que acontece com quem não apareceu ou saiu, com o placar padrão do esporte.
+     * @param sheet placar visto pelo vencedor; veja [ScoringRules.walkoverSheet].
+     */
+    fun withAbsence(policy: AbsencePolicy, sheet: ScoreSheet? = walkoverSheet): RankingRules =
+        copy(absence = policy, walkoverSheet = sheet, walkoverLoserSheet = walkoverLoserSheet.takeIf { sheet == walkoverSheet })
 
     /**
      * Desempate na ordem escolhida pelo organizador, em qualquer formato. O critério que abre a tabela (pontos ou
-     * vitórias) continua o primeiro; o confronto direto vale quando há só dois empatados. A ordem é seguida à risca:
-     * [directWhenTwoRemain] é desligado. Lista vazia não muda nada.
+     * vitórias) continua o primeiro; o confronto direto vale quando há só dois empatados e, sendo o primeiro da lista,
+     * volta a valer quando um bloco se reduz a dois. Lista vazia não muda nada.
      */
     fun withTieBreakers(order: List<Metric>): RankingRules {
         val opening = criteria.first()
         val chosen = order.distinct().filter { it != opening.metric }.map {
             if (it == Metric.HEAD_TO_HEAD) Criterion(it, Scope.AMONG_TIED, onlyForTwo = true) else Criterion(it)
         }
-        return if (chosen.isEmpty()) this else copy(criteria = listOf(opening) + chosen, directWhenTwoRemain = false)
+        return if (chosen.isEmpty()) this else copy(criteria = listOf(opening) + chosen)
     }
 }

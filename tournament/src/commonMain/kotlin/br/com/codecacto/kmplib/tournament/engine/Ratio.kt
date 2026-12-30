@@ -15,6 +15,7 @@ class Ratio private constructor(val num: Long, val den: Long) : Comparable<Ratio
     operator fun minus(other: Ratio): Ratio = of(num * other.den - other.num * den, den * other.den)
     operator fun times(other: Ratio): Ratio = of(num * other.num, den * other.den)
     operator fun div(value: Long): Ratio = of(num, den * value)
+    operator fun div(other: Ratio): Ratio = of(num * other.den, den * other.num)
 
     override fun compareTo(other: Ratio): Int = when {
         isInfinite && other.isInfinite -> num.compareTo(other.num)
@@ -34,6 +35,9 @@ class Ratio private constructor(val num: Long, val den: Long) : Comparable<Ratio
         val ZERO = Ratio(0, 1)
         val ONE = Ratio(1, 1)
         val HALF = Ratio(1, 2)
+
+        /** 0 ÷ 0 de quem jogou e não sofreu nada: à frente de todo valor finito, atrás de quem fez alguma coisa. */
+        internal val NOTHING_CONCEDED = Ratio(0, 0)
 
         fun of(value: Int): Ratio = Ratio(value.toLong(), 1)
 

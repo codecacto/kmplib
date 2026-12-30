@@ -111,7 +111,11 @@ object ScoringPresets {
 }
 
 /**
- * Classificações prontas. A ordem de cada uma é a do documento citado; **NÃO CONFERIDO** = sem fonte
+ * Classificações da 1ª geração: **para torneio que já nasceu com elas**. O efeito delas não muda, nem onde o estudo de
+ * 30/12/2026 achou diferença da norma (`FOOTBALL_FIFA`, `SWISS`, `BEACH_VOLLEYBALL`, `TENNIS_KIDS`, `HANDBALL_IHF`).
+ * **Torneio novo usa [SportRankings].**
+ *
+ * A ordem de cada uma é a do documento citado; **NÃO CONFERIDO** = sem fonte
  * oficial da modalidade.
  *
  * Todas são `data class`: `RankingPresets.BEACH_TENNIS_CBT.copy(superTieBreakUnits = 1)` troca só o que
@@ -121,13 +125,13 @@ object RankingPresets {
     private fun all(vararg metrics: Metric) = metrics.map { Criterion(it) }
     private fun tied(vararg metrics: Metric) = metrics.map { Criterion(it, Scope.AMONG_TIED) }
     private val DIRECT = Criterion(Metric.HEAD_TO_HEAD, Scope.AMONG_TIED, onlyForTwo = true)
+    private val DIRECT_ONCE = DIRECT.copy(revisited = false)
     private val WINS_ONLY = PointsTable()
     private val THREE_ONE_ZERO = PointsTable.of(3, 1, 0)
 
     private fun racket(vararg metrics: Metric) = RankingRules(
         points = WINS_ONLY,
-        criteria = all(Metric.WINS, *metrics),
-        directWhenTwoRemain = true,
+        criteria = all(Metric.WINS) + DIRECT + all(*metrics),
         absence = AbsencePolicy.ANNUL_ALL,
     )
 
@@ -227,7 +231,7 @@ object RankingPresets {
     /** Melhor de 3, 3/2/1/0. Fenae 2026. **Padrão de vôlei amador.** */
     val VOLLEYBALL_AMATEUR = RankingRules(
         points = PointsTable(win = Ratio.of(3), tightWin = Ratio.of(2), tightLoss = Ratio.ONE),
-        criteria = all(Metric.POINTS) + DIRECT + tied(Metric.SET_RATIO_BY_LOST, Metric.UNIT_RATIO_BY_LOST) +
+        criteria = all(Metric.POINTS) + DIRECT_ONCE + tied(Metric.SET_RATIO_BY_LOST, Metric.UNIT_RATIO_BY_LOST) +
             all(Metric.SET_DIFFERENCE, Metric.UNIT_DIFFERENCE),
         walkoverSheet = ScoreSheet.sets(25 to 0, 25 to 0),
     )
@@ -246,7 +250,7 @@ object RankingPresets {
     /** W.O. vira 18 a 0 em todos os jogos. **NÃO CONFERIDO** na confederação: Arapiraca 2025. */
     val FOOTVOLLEY = RankingRules(
         points = WINS_ONLY,
-        criteria = all(Metric.WINS) + DIRECT + all(Metric.UNIT_DIFFERENCE, Metric.UNIT_RATIO_BY_LOST),
+        criteria = all(Metric.WINS) + DIRECT_ONCE + all(Metric.UNIT_DIFFERENCE, Metric.UNIT_RATIO_BY_LOST),
         absence = AbsencePolicy.REVERT_ALL,
         walkoverSheet = ScoreSheet.sets(18 to 0),
     )
@@ -364,6 +368,31 @@ data class CrossGroupRules(
             ),
             unequalGroups = listOf(Metric.POINTS_PERCENTAGE, Metric.UNIT_RATIO_BY_LOST),
         )
+
+        private fun discarding(vararg metrics: Metric) = CrossGroupRules(metrics.toList(), metrics.toList(), discardAgainstLast = true)
+
+        /** Raquete, torneio novo: % de vitórias, de sets e de games, com grupos iguais ou não. ABTERJ 2026 e LTA. */
+        val RACKET_PERCENTAGE = listOf(Metric.POINTS_PERCENTAGE, Metric.SET_RATIO, Metric.UNIT_RATIO).let { CrossGroupRules(it, it) }
+
+        /** Coletivos, torneio novo: nos grupos maiores saem os jogos contra o último. FIBA D.4.2, Londrina 10.1, SEEL-PA art. 16. */
+        val TEAM_DISCARDING_LAST = TEAM.copy(discardAgainstLast = true)
+
+        /** Melhores terceiros da Copa de 2026: pontos, saldo, gols, conduta e ranking. */
+        val FOOTBALL_FIFA_2026 =
+            discarding(Metric.POINTS, Metric.UNIT_DIFFERENCE, Metric.UNITS_FOR, Metric.CARD_POINTS, Metric.EXTERNAL_RANK)
+
+        /** Basquete (FIBA D.4) e handebol (IHF): pontos, saldo e feitos. */
+        val POINTS_AND_DIFFERENCE = discarding(Metric.POINTS, Metric.UNIT_DIFFERENCE, Metric.UNITS_FOR, Metric.EXTERNAL_RANK)
+
+        /** FIBA 3x3: % de vitórias e média de pontos feitos. */
+        val BASKETBALL_3X3 = listOf(Metric.POINTS_PERCENTAGE, Metric.UNITS_FOR, Metric.EXTERNAL_RANK).let { CrossGroupRules(it, it) }
+
+        /** Pontos, vitórias, average de sets e de pontos. */
+        val VOLLEYBALL = discarding(Metric.POINTS, Metric.WINS, Metric.SET_RATIO_BY_LOST, Metric.UNIT_RATIO_BY_LOST)
+
+        /** CBV vôlei de praia 2026: pontos average, sets average e ranking de entrada. */
+        val BEACH_VOLLEYBALL =
+            discarding(Metric.POINTS, Metric.UNIT_RATIO_BY_LOST, Metric.SET_RATIO_BY_LOST, Metric.EXTERNAL_RANK)
     }
 }
 
@@ -374,7 +403,10 @@ object CrossGroupRanking {
 
     /**
      * Ordena os colocados [place] de cada grupo. Grupo com menos gente que [place] não entra.
-     * O participante volta com a [RankingRow] recalculada para a comparação (e a explicação dela).
+     * O participante volta com a [RankingRow] recalculada para a comparação (e a explicação dela). Os índices de jogo da
+     * explicação são da lista `groups.flatMap { it.encounters }`; os descartados aparecem em [RankingRow.ignored].
+     *
+     * @param manualOrder sorteio feito pelo organizador entre grupos.
      */
     fun rank(
         groups: List<RankedGroup>,
@@ -383,6 +415,8 @@ object CrossGroupRanking {
         cross: CrossGroupRules,
         seed: Long = 0,
         externalRank: Map<Long, Int> = emptyMap(),
+        pointsAdjustment: Map<Long, Int> = emptyMap(),
+        manualOrder: List<Long> = emptyList(),
     ): List<RankingRow> {
         require(place >= 1) { "place starts at 1" }
         val standing = groups.map { group -> group.rows.filter { !it.excluded } }
@@ -390,16 +424,23 @@ object CrossGroupRanking {
         val sizes = standing.filter { it.size >= place }.map { it.size }
         val smallest = sizes.minOrNull() ?: 0
         val equal = sizes.toSet().size <= 1
-        val encounters = groups.flatMapIndexed { index, group ->
-            if (!cross.discardAgainstLast || equal) return@flatMapIndexed group.encounters
-            val dropped = standing[index].drop(maxOf(smallest, place)).map { it.participantId }.toSet()
-            group.encounters.filter { e -> (e.sideA + e.sideB).none { it in dropped } }
+        val encounters = groups.flatMap { it.encounters }
+        val discarded = buildSet {
+            var first = 0
+            groups.forEachIndexed { index, group ->
+                if (cross.discardAgainstLast && !equal) {
+                    val dropped = standing[index].drop(maxOf(smallest, place)).map { it.participantId }.toSet()
+                    group.encounters.forEachIndexed { game, e -> if ((e.sideA + e.sideB).any { it in dropped }) add(first + game) }
+                }
+                first += group.encounters.size
+            }
         }
         val metrics = if (equal || cross.discardAgainstLast) cross.equalGroups else cross.unequalGroups
-        val criteria = metrics.map { Criterion(it) }
         return Ranking.compute(
-            RankingInput(placed, encounters, seed, externalRank = externalRank),
-            rules.copy(criteria = criteria, directWhenTwoRemain = false),
+            RankingInput(
+                placed, encounters, seed, pointsAdjustment.filterKeys { it in placed }, externalRank, manualOrder, discarded = discarded,
+            ),
+            rules.copy(criteria = metrics.map { Criterion(it) }),
         )
     }
 }

@@ -122,7 +122,18 @@ data class ResolvedMatch(
     val vacated: Boolean = false,
 )
 
-data class ResolvedGroup(val index: Int, val rows: List<RankingRow>, val complete: Boolean)
+/**
+ * @property matchIds o jogo de cada índice citado na explicação das [rows] ([Parcel.game], [IgnoredGame.game]).
+ */
+data class ResolvedGroup(val index: Int, val rows: List<RankingRow>, val complete: Boolean, val matchIds: List<String> = emptyList())
+
+/**
+ * Os colocados em [place] de todos os grupos, comparados entre si (os melhores segundos, por exemplo).
+ *
+ * @property rows na ordem da comparação, com a explicação DELA. A posição de cada um no grupo não muda.
+ * @property matchIds o jogo de cada índice citado na explicação.
+ */
+data class CrossGroupTable(val place: Int, val rows: List<RankingRow>, val matchIds: List<String>)
 
 /**
  * [from] a [to] divididos por [participants]. Entre os que caíram na mesma altura, quem jogou fica à frente de
@@ -149,6 +160,8 @@ class Resolution internal constructor(
     /** O jogo de grupo como a classificação o vê; nulo = não conta. Só dos que têm resultado. */
     internal val effective: Map<String, Encounter?>,
     private val overall: List<Placement>,
+    /** Comparação entre grupos, por colocação (2 = os segundos). Vazio até os grupos terminarem. */
+    val crossGroups: Map<Int, CrossGroupTable> = emptyMap(),
 ) {
     private val byId = matches.associateBy { it.match.id }
 
@@ -380,7 +393,7 @@ internal class PlanResolver(
 
     private val groups: List<GroupData> by lazy { plan.groups.map(::resolveGroup) }
     private val crossings: Map<Int, List<Slot>?> by lazy { plan.crossings.associate { it.index to resolveCrossing(it) } }
-    private val bestPlaced = HashMap<Int, List<Long>>()
+    private val bestPlaced = HashMap<Int, CrossGroupTable>()
     private val phaseEnds = HashMap<Long, Int>()
 
     fun run(): Resolution {
@@ -392,6 +405,7 @@ internal class PlanResolver(
             annulled = groups.flatMap { it.annulled }.toSet(),
             effective = groups.fold(emptyMap()) { acc, group -> acc + group.effective },
             overall = overall,
+            crossGroups = bestPlaced.toMap(),
         )
     }
 
@@ -489,15 +503,18 @@ internal class PlanResolver(
     private fun resolveGroup(group: PlanGroup): GroupData {
         val games = groupMatches[group.index].orEmpty()
         val rules = context.rules
-        val removed = games.mapNotNull { reports[it.id]?.takeIf { r -> r.ending.removesLoser }?.let { r -> it to r } }
+        fun removedBy(policy: AbsencePolicy): Set<Long> = games
+            .mapNotNull { reports[it.id]?.takeIf { r -> r.ending.removesLoser && rules.policyFor(r.ending) == policy }?.let { r -> it to r } }
             .flatMap { (match, report) ->
                 val (home, away) = resolve(match.id).let { it.home.participantId to it.away.participantId }
                 listOfNotNull(home.takeIf { report.winner != Side.A }, away.takeIf { report.winner != Side.B })
             }.toSet()
-        val dropsRemoved = rules.absence == AbsencePolicy.ANNUL_ALL || rules.absence == AbsencePolicy.REVERT_ALL
+        val annulled = removedBy(AbsencePolicy.ANNUL_ALL)
+        val turned = removedBy(AbsencePolicy.REVERT_ALL)
         var complete = true
         val dropped = mutableSetOf<String>()
         val reported = HashMap<String, Encounter>()
+        val counted = mutableListOf<String>()
         val encounters = games.mapNotNull { game ->
             val resolved = resolve(game.id)
             val home = resolved.home.participantId
@@ -509,13 +526,12 @@ internal class PlanResolver(
             val report = reports[game.id]
             when {
                 report != null -> encounterOf(home, away, report).also { reported[game.id] = it }
-                dropsRemoved && (home in removed || away in removed) ->
-                    Encounter(listOf(home), listOf(away), null, ending = MatchEnding.DOUBLE_WALKOVER)
-                        .takeIf { rules.absence == AbsencePolicy.REVERT_ALL }
-                        ?.copy(winner = if (home in removed) Side.B else Side.A, ending = MatchEnding.WALKOVER)
+                home in annulled || away in annulled -> null.also { dropped += game.id }
+                home in turned || away in turned ->
+                    Encounter(listOf(home), listOf(away), if (home in turned) Side.B else Side.A, ending = MatchEnding.WALKOVER)
                         .also { dropped += game.id }
                 else -> null.also { complete = false }
-            }
+            }?.also { counted += game.id }
         }
         val engine = RankingEngine(
             RankingInput(
@@ -531,7 +547,7 @@ internal class PlanResolver(
         val rows = engine.run()
         val effective = reported.mapValues { engine.effective(it.value) }
         return GroupData(
-            ResolvedGroup(group.index, rows, complete), RankedGroup(rows, encounters),
+            ResolvedGroup(group.index, rows, complete, counted), RankedGroup(rows, encounters),
             annulled = dropped + effective.filterValues { it == null }.keys, effective = effective,
         )
     }
@@ -544,6 +560,7 @@ internal class PlanResolver(
         ending = report.ending,
         cardsA = report.cardsA,
         cardsB = report.cardsB,
+        partial = report.sheet.takeIf { report.ending == MatchEnding.RETIREMENT && report.standingSheet != null },
     )
 
     private fun groupPlace(slot: Slot.GroupPlace): SlotState {
@@ -556,11 +573,13 @@ internal class PlanResolver(
     }
 
     private fun bestPlaced(place: Int): List<Long> = bestPlaced.getOrPut(place) {
-        CrossGroupRanking.rank(
-            groups.map { it.ranked }, place, context.rules, context.cross,
-            SeededRandom.derive(context.seed, -place), context.externalRank,
-        ).map { it.participantId }
-    }
+        CrossGroupTable(place, compareAcross(groups.map { it.ranked }, place), groups.flatMap { it.group.matchIds })
+    }.rows.map { it.participantId }
+
+    private fun compareAcross(ranked: List<RankedGroup>, place: Int): List<RankingRow> = CrossGroupRanking.rank(
+        ranked, place, context.rules, context.cross, SeededRandom.derive(context.seed, -place), context.externalRank,
+        context.pointsAdjustment, context.manualOrder,
+    )
 
     /** Linhas do cruzamento pela campanha; nulo enquanto houver grupo em aberto. */
     private fun resolveCrossing(crossing: Crossing): List<Slot>? {
@@ -606,9 +625,9 @@ internal class PlanResolver(
             RankedGroup(data.group.rows.sortedBy { row -> places.indexOf(row.participantId).let { if (it < 0) places.size else it } }, data.ranked.encounters)
         }
         for (place in 1..(ordered.maxOfOrNull { it.rows.size } ?: 0)) {
-            val rows = CrossGroupRanking.rank(
-                ordered, place, context.rules, context.cross, SeededRandom.derive(context.seed, -place), context.externalRank,
-            ).filter { it.participantId !in placed }
+            val compared = compareAcross(ordered, place)
+            bestPlaced.getOrPut(place) { CrossGroupTable(place, compared, groups.flatMap { it.group.matchIds }) }
+            val rows = compared.filter { it.participantId !in placed }
             // Quem só o sorteio separaria divide a posição.
             rows.groupBy { row -> row.explanation.lastOrNull()?.takeIf { it.metric == Metric.DRAW }?.tied ?: row.participantId }
                 .values.forEach { tied -> add(tied.map { it.participantId }) }

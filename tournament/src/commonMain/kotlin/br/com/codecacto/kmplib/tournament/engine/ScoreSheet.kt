@@ -46,17 +46,21 @@ sealed interface ScoreSheet {
     /**
      * Totais do lado A. Unidade = game, ponto ou gol, conforme o esporte.
      * @param superTieBreakUnits games que o super tie-break soma para quem o venceu (0 ou 1).
+     * @param superTieBreakSets sets que ele soma (1 em todas as normas lidas).
      */
-    fun totals(superTieBreakUnits: Int = 0): SheetTotals = when (this) {
+    fun totals(superTieBreakUnits: Int = 0, superTieBreakSets: Int = 1): SheetTotals = when (this) {
         is Goals -> SheetTotals(0, 0, a + (extraA ?: 0), b + (extraB ?: 0))
         is Totals -> SheetTotals(setsA, setsB, unitsA, unitsB)
         is Sets -> SheetTotals(
-            setsWon = sets.count { it.winner == Side.A },
-            setsLost = sets.count { it.winner == Side.B },
+            setsWon = sets.sumOf { it.sets(Side.A, superTieBreakSets) },
+            setsLost = sets.sumOf { it.sets(Side.B, superTieBreakSets) },
             unitsWon = sets.sumOf { it.units(Side.A, superTieBreakUnits) },
             unitsLost = sets.sumOf { it.units(Side.B, superTieBreakUnits) },
         )
     }
+
+    private fun SheetSet.sets(side: Side, superTieBreakSets: Int): Int =
+        if (winner != side) 0 else if (superTieBreak) superTieBreakSets else 1
 
     private fun SheetSet.units(side: Side, superTieBreakUnits: Int): Int = when {
         !superTieBreak -> of(side)
@@ -94,7 +98,7 @@ enum class MatchEnding {
     DOUBLE_WALKOVER,
     DISQUALIFICATION,
 
-    /** Retirada com atestado: não é punição, mas os jogos saem da conta do mesmo jeito. */
+    /** SAIU da competição (desistência do torneio ou atestado), sem punição. Faltar a UM jogo é [WALKOVER]. */
     EXCUSED_WITHDRAWAL,
 
     /** Não vai acontecer e não conta para ninguém. */
@@ -106,8 +110,23 @@ enum class MatchEnding {
         get() = this == WALKOVER || this == DOUBLE_WALKOVER || this == DISQUALIFICATION || this == EXCUSED_WITHDRAWAL
 }
 
-data class Cards(val yellow: Int = 0, val red: Int = 0) {
-    operator fun plus(o: Cards) = Cards(yellow + o.yellow, red + o.red)
+/**
+ * Cartões de um lado no jogo. Cada advertência entra em UM campo só.
+ *
+ * @property yellow amarelos que não viraram expulsão.
+ * @property red vermelhos diretos (ou todos os vermelhos, quando não se separa).
+ * @property secondYellow expulsões por segundo amarelo.
+ * @property yellowThenRed quem levou amarelo e depois vermelho direto.
+ */
+data class Cards(val yellow: Int = 0, val red: Int = 0, val secondYellow: Int = 0, val yellowThenRed: Int = 0) {
+    operator fun plus(o: Cards) =
+        Cards(yellow + o.yellow, red + o.red, secondYellow + o.secondYellow, yellowThenRed + o.yellowThenRed)
+
+    /** Todas as expulsões. */
+    val sentOff: Int get() = red + secondYellow + yellowThenRed
+
+    /** Amarelos que valem como amarelo: o segundo já conta como vermelho. */
+    val cautions: Int get() = yellow + yellowThenRed
 
     companion object {
         val NONE = Cards()

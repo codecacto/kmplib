@@ -5,6 +5,28 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.418.0 — torneio: regra por esporte com fonte, e desempate que se explica (2026-12-30)
+
+> Pacote `tournament.engine`. Torneio que nasceu com `RankingPresets` mantém a regra. **Torneio novo usa `SportRankings`.**
+
+- **`SportRankings`:** uma regra por esporte, com a norma no KDoc (raquete, coletivos, vôlei, praia, rodízios, suíço, liga parcial). 54 grupos
+  resolvidos à mão a partir das normas são testes permanentes.
+- **Corrigido: a lista do organizador manda.** `directWhenTwoRemain` fazia o confronto direto decidir antes de tudo mesmo quando estava por
+  último ou fora da lista. O campo passou a ser ignorado: o direto só volta quando é o PRIMEIRO desempate (`RankingRules.directComesFirst`).
+- **Explicação completa:** `TieStep` diz quem estava empatado, quem o passo separou, os jogos que formam cada número (`parcels`), critérios
+  iguais (`equal`) e pulados (`skipped`), se é média e por quê (`averageReason`) e se a ordem foi manual. `RankingRow` ganhou `above`, `below`,
+  `unusedDirects`, `ignored` e `excludedBy`. O mesmo entre grupos, em `Resolution.crossGroups`.
+- **W.O. ≠ sair:** `RankingRules.withdrawal` separa quem falta a um jogo (`WALKOVER`) de quem sai (`DISQUALIFICATION`, `EXCUSED_WITHDRAWAL`).
+  Nos coletivos, quem sai tem tudo anulado e os cartões dos outros ficam.
+- **Edição revista (`RankingEdition.REVISED`), só nas regras novas:** jogo cancelado que deixa alguém com jogos a menos compara por média; quem
+  não sofreu nada fica à frente; folga do suíço pela FIDE 16.4; o sorteio de um não depende de quem mais está na lista.
+- **Corrigido: punição de pontos** (`pointsAdjustment`) não entrava na comparação entre grupos.
+- **Corrigido: circuito.** Quem não entrou na chave recebia pontos de semifinalista em chave pequena. Agora é sempre `Finish.GROUP_STAGE`;
+  `CircuitRanking.points` limita esses pontos aos do primeiro eliminado da chave.
+- **`CircuitRanking.rank`:** ranking sem posição dividida, com critérios em ordem e explicação.
+- `Cards.secondYellow`/`yellowThenRed`, `PointsTable.extraTimeWin`, `Encounter.partial`, `Metric.UNIT_RATIO_SUM`, novas `CrossGroupRules`.
+  `when` exaustivo sobre `Metric` precisa do valor novo.
+
 ## 2.417.0 — torneio: W.O. no rodízio, efeito antes de aplicar, suspensão, artilharia e liga por rodadas (2026-12-30)
 
 > Pacote `tournament.engine`. Tudo compila como na 2.416.2. **Três comportamentos mudam** (os três primeiros itens).

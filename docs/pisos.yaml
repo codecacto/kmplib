@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.418.0
+    motivo: "torneio: confronto direto decidia mesmo fora da ordem do organizador; circuito pagava semifinal a quem não saiu do grupo"
+    simbolos: [withTieBreakers, CircuitRanking]
+
   - versao: 2.414.0
     motivo: "Android: depois de entrar com o Google, a aba do navegador ficava aberta carregando por cima do app já logado"
     simbolos: [SocialBrowserRedirect]

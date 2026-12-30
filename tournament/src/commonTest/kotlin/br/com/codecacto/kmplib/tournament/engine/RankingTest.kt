@@ -216,7 +216,7 @@ class RankingTest {
             assertEquals((1..n).toList(), rows.map { it.position })
             assertEquals(0, rows.sumOf { it.totals.unitsWon - it.totals.unitsLost })
             assertEquals(rows.sumOf { it.wins }, rows.sumOf { it.losses })
-            assertEquals(rows, rank(games.shuffled(random), rules, n), "a ordem dos jogos não importa")
+            assertEquals(rows.map { it.figures() }, rank(games.shuffled(random), rules, n).map { it.figures() }, "a ordem dos jogos não importa")
         }
     }
 
