@@ -106,6 +106,11 @@ enum class MatchState {
     val isSettled: Boolean get() = this != WAITING && this != READY && this != NEEDS_WINNER
 }
 
+/**
+ * @property vacated o jogo seria disputado, mas um resultado anterior deixou vazia a vaga de um lado
+ *   (`WALKED_THROUGH`) ou dos dois (`VOID`): ausência dupla, jogo cancelado, perdedor ausente que não segue na
+ *   chave. Mostre-o: "passou sem jogo". Com `false`, não haveria jogo ali: é bye.
+ */
 data class ResolvedMatch(
     val match: PlanMatch,
     val home: SlotState,
@@ -114,13 +119,15 @@ data class ResolvedMatch(
     val winner: Long? = null,
     val loser: Long? = null,
     val report: MatchReport? = null,
+    val vacated: Boolean = false,
 )
 
 data class ResolvedGroup(val index: Int, val rows: List<RankingRow>, val complete: Boolean)
 
 /**
- * [from] a [to] divididos por [participants]. Final sem ninguém (ausência dupla): os dois ficam com `from = 2`,
- * `to = 2` e não há 1º.
+ * [from] a [to] divididos por [participants]. Entre os que caíram na mesma altura, quem jogou fica à frente de
+ * quem não compareceu a um jogo de ausência dupla. Sem campeão (final ou as duas semifinais com ausência dupla),
+ * ninguém tem `from = 1`: os primeiros começam em 2, e na final os dois ficam com `from = 2`, `to = 2`.
  */
 data class Placement(val from: Int, val to: Int, val participants: List<Long>)
 
@@ -133,6 +140,8 @@ class Resolution internal constructor(
     val matches: List<ResolvedMatch>,
     val groups: List<ResolvedGroup>,
     private val placementsByBracket: List<List<Placement>>,
+    /** Última posição da faixa em que cada um caiu: diz a FASE a que chegou, sem separar quem faltou. */
+    internal val phaseEnds: Map<Long, Int>,
     val notes: Set<PlanNote>,
 ) {
     private val byId = matches.associateBy { it.match.id }
@@ -259,11 +268,12 @@ internal class PlanResolver(
     private val groups: List<GroupData> by lazy { plan.groups.map(::resolveGroup) }
     private val crossings: Map<Int, List<Slot>?> by lazy { plan.crossings.associate { it.index to resolveCrossing(it) } }
     private val bestPlaced = HashMap<Int, List<Long>>()
+    private val phaseEnds = HashMap<Long, Int>()
 
     fun run(): Resolution {
         val resolved = plan.matches.map { resolve(it.id) }
         val placements = plan.brackets.map(::placementsOf)
-        return Resolution(resolved, groups.map { it.group }, placements, notes)
+        return Resolution(resolved, groups.map { it.group }, placements, phaseEnds, notes)
     }
 
     // ---- Jogos --------------------------------------------------------------------------------
@@ -290,10 +300,12 @@ internal class PlanResolver(
         val awayId = away.participantId
         val report = reports[match.id]
         return when {
-            home == SlotState.Empty && away == SlotState.Empty -> ResolvedMatch(match, home, away, MatchState.VOID)
+            home == SlotState.Empty && away == SlotState.Empty ->
+                ResolvedMatch(match, home, away, MatchState.VOID, vacated = isVacated(match.home) && isVacated(match.away))
             home == SlotState.Pending || away == SlotState.Pending -> ResolvedMatch(match, home, away, MatchState.WAITING)
             homeId == null || awayId == null ->
-                ResolvedMatch(match, home, away, MatchState.WALKED_THROUGH, winner = homeId ?: awayId)
+                ResolvedMatch(match, home, away, MatchState.WALKED_THROUGH, winner = homeId ?: awayId,
+                    vacated = isVacated(if (homeId == null) match.home else match.away))
             report == null -> ResolvedMatch(match, home, away, MatchState.READY)
             report.winner == null && report.ending == MatchEnding.NORMAL && match.stage != PlanStage.GROUP ->
                 ResolvedMatch(match, home, away, MatchState.NEEDS_WINNER, report = report)
@@ -324,12 +336,33 @@ internal class PlanResolver(
         if (!source.state.isSettled) return SlotState.Pending
         val loser = source.loser ?: return SlotState.Empty
         if (slot.playedOnly && source.report?.ending?.removesLoser == true) return SlotState.Empty
-        if (slot.firstMatchOnly) {
-            val origin = if (source.home.participantId == loser) source.match.home else source.match.away
-            val before = (origin as? Slot.WinnerOf)?.let { resolve(it.matchId) }
-            if (before != null && before.state != MatchState.WALKED_THROUGH) return SlotState.Empty
-        }
+        if (slot.firstMatchOnly && !lostFirstMatch(source)) return SlotState.Empty
         return SlotState.Known(loser)
+    }
+
+    private fun lostFirstMatch(source: ResolvedMatch): Boolean {
+        val origin = if (source.home.participantId == source.loser) source.match.home else source.match.away
+        val before = (origin as? Slot.WinnerOf)?.let { resolve(it.matchId) }
+        return before == null || before.state == MatchState.WALKED_THROUGH
+    }
+
+    /** Para uma vaga VAZIA: viria alguém, se um resultado não a tivesse esvaziado? Bye não conta. */
+    private fun isVacated(slot: Slot): Boolean = when (slot) {
+        Slot.Bye, is Slot.Participant -> false
+        is Slot.WinnerOf -> resolve(slot.matchId).let { source ->
+            source.state == MatchState.DONE || isVacated(source.match.home) || isVacated(source.match.away)
+        }
+        is Slot.LoserOf -> resolve(slot.matchId).let { source ->
+            when {
+                source.state != MatchState.DONE -> source.vacated
+                source.loser == null -> true
+                slot.firstMatchOnly && !lostFirstMatch(source) -> false
+                else -> slot.playedOnly && source.report?.ending?.removesLoser == true
+            }
+        }
+        is Slot.GroupPlace -> plan.groups.first { it.index == slot.group }.places?.getOrNull(slot.place - 1)?.let(::isVacated) ?: true
+        // Byes de montagem são `Slot.Bye`: linha vazia aqui é classificado que faltou.
+        is Slot.BestPlaced, is Slot.CrossingLine -> true
     }
 
     // ---- Grupos -------------------------------------------------------------------------------
@@ -429,23 +462,49 @@ internal class PlanResolver(
         val stopped = stoppedByTier(bracket)
         val tiers = bracket.tiers.mapIndexed { index, tier ->
             val arrived = tier.map(::finishers)
-            if (arrived.any { it == null }) null else arrived.flatMap { it!! } + stopped[index].orEmpty()
+            if (arrived.any { it == null }) null else splitTier(tier.zip(arrived.map { it!! }), stopped[index].orEmpty())
         }
+        val sizes = tiers.map { tier -> tier?.sumOf { it.size } }
         val placements = mutableListOf<Placement>()
+        // Ninguém chegou ao título: as posições começam em 2 e o primeiro grupo de dois ou mais absorve a vaga.
+        var vacantTitle = false
         // De cima: o campeão sai antes de a consolação acabar. De baixo: quem já caiu tem posição.
         tiers.forEachIndexed { index, tier ->
-            if (tier.isNullOrEmpty()) return@forEachIndexed
-            val above = tiers.take(index)
-            val below = tiers.drop(index + 1)
-            val from = when {
-                above.none { it == null } -> 1 + above.sumOf { it!!.size }
-                total != null && below.none { it == null } -> total - below.sumOf { it!!.size } - tier.size + 1
+            val size = sizes[index] ?: return@forEachIndexed
+            val above = sizes.take(index)
+            val below = sizes.drop(index + 1)
+            val first = when {
+                above.none { it == null } -> 1 + above.sumOf { it!! }
+                total != null && below.none { it == null } -> total - below.sumOf { it!! } - size + 1
                 else -> return@forEachIndexed
             }
-            val vacantTitle = index == 1 && from == 1
-            placements += if (vacantTitle) Placement(2, 2, tier) else Placement(from, from + tier.size - 1, tier)
+            var from = first
+            for (people in tier!!) {
+                val to = from + people.size - 1
+                if (index > 0 && from == 1) vacantTitle = true
+                val start = if (vacantTitle) from + 1 else from
+                placements += Placement(start, maxOf(start, to), people)
+                if (people.size > 1) vacantTitle = false
+                if (bracket.index == 0) people.forEach { phaseEnds[it] = maxOf(if (index > 0) 2 else 1, first + size - 1) }
+                from = to + 1
+            }
         }
         return placements
+    }
+
+    /**
+     * Quem jogou à frente de quem faltou, dentro da faixa. Só separa quando houve ausência dupla nela; aí o
+     * perdedor por W.O. simples também conta como ausente.
+     */
+    private fun splitTier(arrived: List<Pair<Slot, List<Long>>>, stopped: List<Pair<ResolvedMatch, List<Long>>>): List<List<Long>> {
+        val (missed, cancelled) = stopped.partition { (match, _) -> match.report?.ending == MatchEnding.DOUBLE_WALKOVER }
+        val (absent, present) = arrived.partition { (slot, _) ->
+            missed.isNotEmpty() && loserOf(slot)?.let { resolve(it).report?.ending } == MatchEnding.WALKOVER
+        }
+        return listOf(
+            present.flatMap { it.second } + cancelled.flatMap { it.second },
+            absent.flatMap { it.second } + missed.flatMap { it.second },
+        ).filter { it.isNotEmpty() }
     }
 
     /**
@@ -453,17 +512,17 @@ internal class PlanResolver(
      * perdedor ainda jogaria (chave de perdedores, disputa de colocação), vale a faixa de quem perde também os
      * seguintes.
      */
-    private fun stoppedByTier(bracket: PlanBracket): Map<Int, List<Long>> {
+    private fun stoppedByTier(bracket: PlanBracket): Map<Int, List<Pair<ResolvedMatch, List<Long>>>> {
         val tierOf = bracket.tiers.flatMapIndexed { index, tier -> tier.filterIsInstance<Slot.LoserOf>().map { it.matchId to index } }.toMap()
         val own = plan.matches.filter { it.bracket == bracket.index }
         fun exitOf(id: String): Int? = tierOf[id]
             ?: own.firstOrNull { loserOf(it.home) == id || loserOf(it.away) == id || it.playIf?.matchId == id }?.let { exitOf(it.id) }
-        val result = HashMap<Int, List<Long>>()
+        val result = HashMap<Int, List<Pair<ResolvedMatch, List<Long>>>>()
         for (match in own) {
             val resolved = resolve(match.id)
             if (resolved.state != MatchState.DONE || resolved.winner != null) continue
             val tier = exitOf(match.id) ?: continue
-            result[tier] = result[tier].orEmpty() + listOfNotNull(resolved.home.participantId, resolved.away.participantId)
+            result[tier] = result[tier].orEmpty() + (resolved to listOfNotNull(resolved.home.participantId, resolved.away.participantId))
         }
         return result
     }

@@ -125,7 +125,8 @@ object CircuitRanking {
     /**
      * Até onde cada inscrito chegou, a partir da chave resolvida.
      *
-     * Semifinalistas sem disputa de 3º ficam com [Finish.FOURTH]. Regras (ITF): quem recebeu bye ou venceu por W.O. e perdeu o primeiro jogo que DISPUTOU fica com a
+     * Vale a FASE, não a colocação: o semifinalista que sobe a 2º porque a outra semifinal teve ausência dupla
+     * continua semifinalista aqui. Semifinalistas sem disputa de 3º ficam com [Finish.FOURTH]. Regras (ITF): quem recebeu bye ou venceu por W.O. e perdeu o primeiro jogo que DISPUTOU fica com a
      * fase anterior. Quem perdeu por W.O. ou foi desclassificado não pontua e não aparece.
      */
     fun finishes(plan: CompetitionPlan, resolution: Resolution): Map<Long, Finish> {
@@ -152,7 +153,7 @@ object CircuitRanking {
         val advanced = resolution.matches.filter { it.match.stage != PlanStage.GROUP }.mapNotNull { it.winner }.toSet()
         val result = HashMap<Long, Finish>()
         for (placement in resolution.placements()) for (id in placement.participants) {
-            val finish = byPosition(placement.to)
+            val finish = byPosition(resolution.phaseEnds.getValue(id))
             result[id] = if (id in advanced && id !in winners && placement.from > 1) phaseBefore(finish) else finish
         }
         val firstPhase = Brackets.bracketSize(maxOf(2, plan.brackets.first().entries.count { it != Slot.Bye }))

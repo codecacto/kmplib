@@ -241,6 +241,30 @@ class GroupStageTest {
         assertTrue(!plan.resolve(reports, StandingsContext(RankingPresets.FOOTBALL_CBF, CrossGroupRules.TEAM)).groups[0].complete)
     }
 
+    /** Classificado que faltou ao grupo deixa a vaga vazia: o jogo do mata-mata continua na chave, sem adversário. */
+    @Test
+    fun absenceInTheGroupsReachesTheKnockout() {
+        for (order in CrossingOrder.entries) {
+            val plan = GroupStage.withKnockout(listOf(listOf(1, 2, 3), listOf(4, 5, 6)), GroupStageOptions(qualifiersPerGroup = 2, thirdPlace = true, order = order))
+            assertTrue(plan.resolve(plan.playAll()).matches.none { it.vacated })
+            val pair = plan.matches.first { it.group == 0 && setOf(it.home, it.away) == setOf<Slot>(Slot.Participant(2), Slot.Participant(3)) }
+            val absent = MatchReport(pair.id, null, MatchEnding.DOUBLE_WALKOVER)
+            val state = plan.resolve(plan.playAll(start = listOf(absent)))
+            assertTrue(state.isFinished)
+            assertEquals(1, state.matches.count { it.match.stage == PlanStage.MAIN && it.match.round == 1 && it.vacated }, "$order")
+            assertEquals(listOf(1L, 4L, 5L), state.placements().flatMap { it.participants }.sorted())
+
+            // Ausência dupla já na semifinal vinda dos grupos.
+            val games = plan.playAll().filter { it.matchId[0] == 'G' }
+            val semi = plan.resolve(plan.playAll(start = games + MatchReport("M1-1", null, MatchEnding.DOUBLE_WALKOVER)))
+            assertEquals(listOf(1 to 1, 2 to 2, 3 to 4), semi.placements().map { it.from to it.to })
+            assertTrue(semi["M2-1"].vacated && semi["T1"].vacated)
+            // Corrigir o jogo do grupo devolve o adversário.
+            val fixed = plan.previewCorrection(plan.playAll(start = listOf(absent)), pair.id, MatchReport(pair.id, Side.A)).after
+            assertTrue(fixed.matches.none { it.vacated })
+        }
+    }
+
     /** Corrigir um jogo do GRUPO muda quem classifica, e o motor diz o que cai no mata-mata. */
     @Test
     fun correctingAGroupMatchReachesTheKnockout() {

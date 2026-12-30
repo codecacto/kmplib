@@ -5,6 +5,18 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.416.2 — torneio: ausência dupla não some com o jogo seguinte nem empata quem jogou com quem faltou (2026-12-30)
+
+> **Correção** no pacote `tournament.engine`. Chave sem ausência dupla não muda.
+
+- **Colocação:** entre os que caíram na mesma altura, quem jogou fica à frente dos ausentes. Numa chave de 4 com uma semifinal jogada e a outra
+  com W.O. duplo: 1º a vencedora, 2º a perdedora da semifinal jogada, 3º e 4º as ausentes. Vale para 3º lugar, dupla eliminação, consolação, todas
+  as colocações e mata-mata vindo de grupos. Quem perdeu por W.O. simples na mesma faixa conta como ausente; jogo cancelado, não.
+- **`ResolvedMatch.vacated`** (novo): o jogo sem adversário por causa de um resultado (`WALKED_THROUGH` ou `VOID`), diferente do bye de
+  montagem. Mostre-o na chave; antes não havia como distinguir os dois.
+- **Duas semifinais com ausência dupla:** não há campeão e os quatro saem "2º a 4º". Saíam "1º a 4º".
+- **`CircuitRanking.finishes`** não muda: vale a fase alcançada, então a semifinalista que subiu a 2º segue pontuando como semifinalista.
+
 ## 2.416.1 — torneio: número fora da faixa é recusado antes de reservar memória (2026-12-30)
 
 > **Correção**, no pacote `tournament.engine`. Entrada de uso real não muda de resultado.

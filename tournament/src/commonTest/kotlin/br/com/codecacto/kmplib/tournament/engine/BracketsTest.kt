@@ -270,9 +270,118 @@ class BracketsTest {
         val state = plan.resolve(listOf(MatchReport("M1-1", null, MatchEnding.DOUBLE_WALKOVER), MatchReport("M1-2", Side.A)))
         assertEquals(MatchState.WALKED_THROUGH, state["M2-1"].state)
         assertEquals(listOf(3L), state.placements().first().participants)
-        assertEquals(listOf(1L, 2L, 4L), state.placements().last().participants.sorted())
-        val nobody = plan.resolve(listOf("M1-1", "M1-2").map { MatchReport(it, null, MatchEnding.DOUBLE_WALKOVER) })
+        assertEquals(listOf(Placement(1, 1, listOf(3)), Placement(2, 2, listOf(2)), Placement(3, 4, listOf(1, 4))), state.placements())
+        // A final continua na chave: passagem por ausência, não bye.
+        assertTrue(state["M2-1"].vacated)
+        val nobody = plan.resolve(listOf(nobody("M1-1"), nobody("M1-2")))
         assertEquals(MatchState.VOID, nobody["M2-1"].state)
+        assertTrue(nobody["M2-1"].vacated)
+        assertEquals(listOf(2 to 4), nobody.placements().map { it.from to it.to })
+        // No circuito vale a fase: ela perdeu na semifinal.
+        assertEquals(Finish.FOURTH, CircuitRanking.finishes(plan, state)[2L])
+    }
+
+    @Test
+    fun whoPlayedComesBeforeWhoMissed() {
+        val four = Draw.ofIds(range(4))
+        val missed = listOf(nobody("M1-1"), MatchReport("M1-2", Side.A))
+        for (plan in listOf(
+            Brackets.singleElimination(four, thirdPlace = true),
+            Brackets.singleElimination(four, consolation = ConsolationMode.ALL_ROUNDS),
+            Brackets.singleElimination(four, consolation = ConsolationMode.FIRST_MATCH_LOSERS),
+            Brackets.allPlaces(four),
+        )) {
+            val state = plan.resolve(plan.playAll(start = missed))
+            assertTrue(state.isFinished)
+            assertEquals(listOf(1 to 1, 2 to 2, 3 to 4), listOf(state.at(3), state.at(2), state.at(1)))
+            // A final e o jogo dos perdedores ficam na chave.
+            val open = state.matches.filter { it.state == MatchState.WALKED_THROUGH }
+            assertEquals(2, open.size)
+            assertTrue(open.all { it.vacated })
+            val void = plan.resolve(listOf(nobody("M1-1"), nobody("M1-2")))
+            assertTrue(void.placements().none { it.from == 1 } && void.matches.filter { it.state == MatchState.VOID }.all { it.vacated })
+        }
+        // Sem campeão, quem só venceu na consolação não vira 1º: 5 perdeu a 1ª rodada e abre em 2º.
+        val five = Brackets.singleElimination(Draw.ofIds(range(5)), consolation = ConsolationMode.ALL_ROUNDS)
+        val vacant = five.resolve(five.playAll { if (it.match.id.startsWith("M2")) nobody(it.match.id) else lowerWins(it) })
+        assertEquals(listOf(Placement(2, 2, listOf(5)), Placement(3, 5, listOf(1, 4, 3, 2))), vacant.placements())
+        // Quartas: os que perderam jogando vêm antes dos dois ausentes.
+        val eight = Brackets.singleElimination(Draw.ofIds(range(8)))
+        val quarters = eight.resolve(eight.playAll(start = listOf(nobody("M1-1"))))
+        assertEquals(listOf(4 to 6, 7 to 8, 7 to 8), listOf(quarters.at(7), quarters.at(1), quarters.at(8)))
+        assertTrue(quarters["M2-1"].vacated && !quarters["M3-1"].vacated)
+        // Dupla eliminação: na chave de perdedores também.
+        val double = Brackets.doubleElimination(Draw.ofIds(range(8)))
+        val state = double.resolve(double.playAll(start = listOf(nobody("M1-1"))))
+        assertEquals(listOf(6 to 6, 7 to 8, 7 to 8), listOf(state.placements().single { it.to == 6 }.let { it.from to it.to }, state.at(1), state.at(8)))
+        assertEquals(setOf("M2-1", "L1-1", "L2-2"), state.matches.filter { it.vacated }.map { it.match.id }.toSet())
+        val unbeaten = double.resolve(double.playAll().filter { it.matchId[0] == 'M' && it.matchId != "M3-1" }.let { double.playAll(start = it + nobody("M3-1")) })
+        assertTrue(unbeaten["F1"].vacated && unbeaten["F1"].winner != null)
+        assertEquals(MatchState.NOT_NEEDED, unbeaten["F2"].state)
+    }
+
+    /** Ausente por W.O. simples não passa à frente dos ausentes da outra semifinal; cancelado não é ausência. */
+    @Test
+    fun onlyAbsenceMovesBack() {
+        val plan = Brackets.singleElimination(Draw.ofIds(range(4)))
+        val single = plan.resolve(listOf(nobody("M1-1"), MatchReport("M1-2", Side.A, MatchEnding.WALKOVER)))
+        assertEquals(listOf(1 to 1, 2 to 4), single.placements().map { it.from to it.to })
+        val cancelled = plan.resolve(listOf(MatchReport("M1-1", null, MatchEnding.CANCELLED), MatchReport("M1-2", Side.A)))
+        assertEquals(listOf(1 to 1, 2 to 4), cancelled.placements().map { it.from to it.to })
+        assertTrue(cancelled["M2-1"].vacated)
+        // Sem ausência dupla, o W.O. simples divide a faixa como sempre.
+        val normal = plan.resolve(listOf(MatchReport("M1-1", Side.A, MatchEnding.WALKOVER), MatchReport("M1-2", Side.A), MatchReport("M2-1", Side.A)))
+        assertEquals(listOf(1 to 1, 2 to 2, 3 to 4), normal.placements().map { it.from to it.to })
+    }
+
+    @Test
+    fun byesAreNeverVacated() {
+        for (n in 3..33) for (plan in listOf(
+            Brackets.singleElimination(Draw.ofIds(range(n)), thirdPlace = true),
+            Brackets.singleElimination(Draw.ofIds(range(n)), consolation = ConsolationMode.ALL_ROUNDS),
+            Brackets.singleElimination(Draw.ofIds(range(n)), consolation = ConsolationMode.FIRST_MATCH_LOSERS),
+            Brackets.doubleElimination(Draw.ofIds(range(n))),
+            Brackets.allPlaces(Draw.ofIds(range(n))),
+        )) assertTrue(plan.resolve(plan.playAll()).matches.none { it.vacated }, "n=$n")
+        // Consolação do primeiro jogo: quem já tinha vencido um jogo não iria para lá, nem perdendo por W.O.
+        val six = Brackets.singleElimination(Draw.ofIds(range(6)), consolation = ConsolationMode.FIRST_MATCH_LOSERS)
+        val absentLater = six.resolve(
+            six.playAll { if (it.match.id.startsWith("M2")) lowerWins(it).copy(ending = MatchEnding.WALKOVER, sheet = null) else lowerWins(it) },
+        )
+        assertTrue(absentLater.matches.none { it.vacated })
+        // Bye de um lado e ausência do outro: nunca houve jogo ali.
+        val five = Brackets.doubleElimination(Draw.ofIds(range(5)))
+        val real = five.matches.single { it.round == 1 && it.stage == PlanStage.MAIN && !it.isBye }
+        val state = five.resolve(five.playAll(start = listOf(nobody(real.id))))
+        assertTrue(state.matches.filter { it.match.id.startsWith("L1") }.none { it.vacated })
+        assertTrue(state.matches.any { it.match.stage == PlanStage.LOSERS && it.vacated })
+    }
+
+    /** Trocar a ausência dupla pelo placar real reabre a final; o caminho de volta a fecha de novo. */
+    @Test
+    fun correctionReopensTheMatchWithoutOpponent() {
+        for (plan in listOf(
+            Brackets.singleElimination(Draw.ofIds(range(4))),
+            Brackets.singleElimination(Draw.ofIds(range(4)), thirdPlace = true),
+            Brackets.doubleElimination(Draw.ofIds(range(4))),
+        )) {
+            val missed = plan.playAll(start = listOf(nobody("M1-1"), MatchReport("M1-2", Side.A)))
+            val fixed = plan.previewCorrection(missed, "M1-1", MatchReport("M1-1", Side.A))
+            assertTrue("M2-1" in (fixed.changed + fixed.undone).map { it.matchId })
+            assertEquals(MatchState.READY, fixed.after["M2-1"].state)
+            assertTrue(fixed.after.matches.none { it.vacated })
+            val played = plan.playAll(start = fixed.results)
+            assertEquals(1 to 1, plan.resolve(played).at(1))
+            val back = plan.previewCorrection(played, "M1-1", nobody("M1-1"))
+            assertTrue("M2-1" in back.undone.map { it.matchId })
+            assertTrue(back.after["M2-1"].vacated)
+            assertEquals(plan.resolve(missed).placements(), plan.resolve(plan.playAll(start = back.results)).placements())
+        }
+        val single = Brackets.singleElimination(Draw.ofIds(range(4)))
+        val both = listOf(nobody("M1-1"), nobody("M1-2"))
+        val half = single.previewCorrection(both, "M1-2", MatchReport("M1-2", Side.A)).after
+        assertEquals(1 to 1, half.at(3))
+        assertEquals(MatchState.WAITING, single.previewCorrection(both, "M1-2", null).after["M2-1"].state)
     }
 
     private fun nobody(id: String) = MatchReport(id, null, MatchEnding.DOUBLE_WALKOVER)
@@ -340,6 +449,8 @@ class BracketsTest {
                 assertEquals(range(n), placements.flatMap { it.participants }.sorted(), "n=$n plan=$index")
                 placements.zipWithNext { a, b -> assertEquals(a.to + 1, b.from, "n=$n plan=$index") }
                 assertEquals(n, placements.last().to)
+                val champion = plan.brackets.first().tiers.first().single().let { state[(it as Slot.WinnerOf).matchId].winner }
+                assertEquals(listOfNotNull(champion), placements.filter { it.from == 1 }.flatMap { it.participants })
                 // Quem não faltou nem perdeu por ausência sempre pontua no circuito.
                 val missed = state.matches.filter { it.report?.ending == MatchEnding.DOUBLE_WALKOVER }
                     .flatMap { listOf(it.home.participantId, it.away.participantId) }.toSet()
