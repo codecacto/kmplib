@@ -252,17 +252,33 @@ data class RankingRules(
         copy(absence = policy, walkoverSheet = sheet, walkoverLoserSheet = walkoverLoserSheet.takeIf { sheet == walkoverSheet })
 
     /**
-     * Desempate na ordem escolhida pelo organizador, ao pé da letra, em qualquer formato. O critério que abre a tabela
-     * (pontos ou vitórias) continua o primeiro; depois só valem os da lista e o sorteio. O confronto direto
-     * exige só dois empatados e, sendo o primeiro da lista, volta a valer quando um bloco se reduz a dois.
+     * Os desempates na ordem, cada um uma vez, sem o critério que abre a tabela nem o sorteio. É a lista a mostrar ao
+     * organizador: [withTieBreakers] com ela devolve esta mesma regra.
+     */
+    val tieBreakers: List<Metric> get() = tieBreakersOf(criteria.map { it.metric })
+
+    /**
+     * Desempate na ordem escolhida pelo organizador, em qualquer formato. O critério que abre a tabela (pontos ou
+     * vitórias) continua o primeiro.
      *
-     * Lista vazia, ou só com o critério que abre: empatou, sorteio. **Para manter a ordem do esporte, não chame.**
+     * - **Lista igual a [tieBreakers]:** devolve esta regra inteira, com o recomeço e os critérios entre os empatados que a
+     *   norma manda. O critério que abre a tabela e o sorteio no fim podem vir ou não na lista.
+     * - **Lista diferente:** ao pé da letra. Cada critério, sobre todos os jogos, decide na sua vez e **nada recomeça**; por
+     *   fim, o sorteio. Única volta: o confronto direto, sendo o primeiro da lista, vale de novo quando sobram dois. Em
+     *   outra posição, só na vez dele e com dois empatados.
+     * - **Lista vazia**, ou só com o critério que abre: empatou, sorteio.
+     *
+     * Chame sobre a regra do esporte, não sobre uma já alterada: a comparação é com a regra recebida.
      */
     fun withTieBreakers(order: List<Metric>): RankingRules {
-        val opening = criteria.first()
-        val chosen = order.distinct().filter { it != opening.metric }.map {
+        val chosen = tieBreakersOf(order)
+        if (chosen == tieBreakers) return this
+        val literal = chosen.map {
             if (it == Metric.HEAD_TO_HEAD) Criterion(it, Scope.AMONG_TIED, onlyForTwo = true) else Criterion(it)
         }
-        return copy(criteria = listOf(opening) + chosen)
+        return copy(criteria = listOf(criteria.first()) + literal, afterSplit = AfterSplit.CONTINUE)
     }
+
+    private fun tieBreakersOf(metrics: List<Metric>) =
+        metrics.takeWhile { it != Metric.DRAW }.distinct() - criteria.first().metric
 }

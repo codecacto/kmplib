@@ -5,6 +5,15 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.420.0 — torneio: a lista do organizador não recomeça (2026-12-30)
+
+- **`RankingRules.withTieBreakers`, lista DIFERENTE da do esporte:** cada critério decide na sua vez e nada recomeça, também nas regras que
+  recomeçam por norma (FIFA 2026, handebol, basquete, tênis de mesa). Única volta: o confronto direto, sendo o primeiro da lista, quando
+  sobram dois.
+- **Lista IGUAL à do esporte:** devolve a própria regra, com o recomeço e os critérios entre os empatados. Abrir e salvar sem mexer não muda o
+  resultado. Antes a lista igual perdia os critérios entre os empatados.
+- **Novo `RankingRules.tieBreakers`:** a lista do esporte a mostrar ao organizador.
+
 ## 2.419.0 — torneio: média do 3x3, jogo cancelado, razão sem sets jogados e ordem do organizador (2026-12-30)
 
 > Pacote `tournament.engine`. **Dois comportamentos mudam também em torneio antigo ou já em andamento:** os marcados com (!).

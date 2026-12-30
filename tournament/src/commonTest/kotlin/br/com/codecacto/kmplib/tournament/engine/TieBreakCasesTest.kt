@@ -587,6 +587,35 @@ class TieBreakCasesTest {
         }
     }
 
+    /** Lista igual à do esporte = a regra dele, que recomeça; lista diferente = cada critério na sua vez, sem recomeçar. */
+    @Test
+    fun onlyTheSportsOwnListRestarts() {
+        // 2-1, 1-0 e 2-1 em círculo: saldo zero para os três; 1 fez 3 gols, 2 e 3 fizeram 2, e 2 venceu 3.
+        val input = RankingInput(range(3), listOf(units(1, 2, 2, 1), units(2, 3, 1, 0), units(3, 1, 2, 1)), manualOrder = listOf(3, 2))
+        fun rows(rules: RankingRules) = Ranking.compute(input, rules)
+        fun path(rules: RankingRules) = rows(rules).first { it.participantId == 2L }.explanation.map { it.metric to it.scope }
+        val restarted = listOf(1L, 2L, 3L)
+        val once = listOf(1L, 3L, 2L)
+        for (sport in listOf(SportRankings.FOOTBALL_FIFA_2026, SportRankings.HANDBALL)) {
+            val same = sport.withTieBreakers(sport.tieBreakers)
+            assertEquals(restarted, rows(same).ids())
+            assertEquals(listOf(Metric.UNITS_FOR to Scope.AMONG_TIED, Metric.POINTS to Scope.AMONG_TIED), path(same))
+            assertEquals(once, rows(same.copy(afterSplit = AfterSplit.CONTINUE)).ids())
+
+            val other = sport.withTieBreakers(listOf(Metric.UNIT_DIFFERENCE, Metric.HEAD_TO_HEAD, Metric.UNITS_FOR))
+            assertEquals(once, rows(other).ids())
+            assertEquals(listOf(Metric.UNITS_FOR to Scope.ALL, Metric.DRAW to Scope.ALL), path(other))
+            assertEquals(restarted, rows(other.copy(afterSplit = AfterSplit.RESTART)).ids())
+            val direct = rows(other)[2].unusedDirects.single()
+            assertEquals(listOf(2L, 3L, UnusedDirectReason.NOT_REVISITED, Metric.DRAW), listOf(direct.winner, direct.loser, direct.reason, direct.decidedBy))
+
+            // A única volta: o direto na frente da lista, com dois restantes.
+            val first = sport.withTieBreakers(listOf(Metric.HEAD_TO_HEAD, Metric.UNIT_DIFFERENCE, Metric.UNITS_FOR))
+            assertEquals(restarted, rows(first).ids())
+            assertEquals(listOf(Metric.UNITS_FOR to Scope.ALL, Metric.HEAD_TO_HEAD to Scope.AMONG_TIED), path(first))
+        }
+    }
+
     @Test
     fun racketComparesGroupsByPercentage() {
         assertEquals(CrossGroupRules.RACKET_PERCENTAGE, StandingsContext(SportRankings.BEACH_TENNIS).cross)
@@ -670,6 +699,36 @@ class TieBreakCasesTest {
                 if (rules.edition == RankingEdition.REVISED) assertEquals(rows.ids(), again.ids())
             }
         }
+    }
+
+    /** Abrir e salvar sem mexer nunca muda o resultado; outra ordem anda sempre para a frente na lista. */
+    @Test
+    fun chosenListProperties() {
+        val random = Random(2420)
+        val inputs = List(150) { randomInput(random) }
+        var literal = 0
+        for (rules in everyRule) {
+            val list = rules.tieBreakers
+            val saved = listOf(list, list + Metric.DRAW, listOf(rules.criteria[0].metric) + list, rules.criteria.map { it.metric }).map(rules::withTieBreakers)
+            assertTrue(saved.all { it == rules })
+            for (input in inputs) {
+                assertEquals(Ranking.compute(input, rules), Ranking.compute(input, saved[0]))
+                val order = (list + Metric.HEAD_TO_HEAD + Metric.UNITS_FOR).distinct().shuffled(random).let { it.take(random.nextInt(it.size + 1)) }
+                val chosen = rules.withTieBreakers(order)
+                if (order - rules.criteria[0].metric == list) continue
+                literal++
+                val rows = Ranking.compute(input, chosen)
+                assertConsistent(input, chosen, rows)
+                val turns = chosen.criteria.map { it.metric } + Metric.DRAW
+                for (row in rows) {
+                    val used = row.explanation.map { it.metric }
+                    val forward = if (chosen.directComesFirst) used - Metric.HEAD_TO_HEAD else used
+                    assertEquals(forward.map(turns::indexOf).sorted().distinct(), forward.map(turns::indexOf), "$order")
+                    assertTrue(used.all { it in turns })
+                }
+            }
+        }
+        assertTrue(literal > 1000)
     }
 
     @Test

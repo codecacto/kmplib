@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.420.0
+    motivo: "torneio: a lista de desempate do organizador recomeçava em FIFA, handebol, basquete e tênis de mesa, e a igual à do esporte mudava a regra"
+    simbolos: [withTieBreakers]
+
   - versao: 2.419.0
     motivo: "torneio: razão sem sets jogados ficava em primeiro; no 3x3, W.O. perdido e pontos acima de 21 contavam errado na média"
     simbolos: [SportRankings]
