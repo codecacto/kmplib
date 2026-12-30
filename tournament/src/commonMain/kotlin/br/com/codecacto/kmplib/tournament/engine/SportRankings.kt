@@ -220,8 +220,8 @@ object SportRankings {
             all(Metric.UNIT_RATIO_BY_LOST) + DIRECT + all(Metric.EXTERNAL_RANK),
     )
 
-    /** Direto (dois), saldo, average. Com W.O. ou saída, todos os jogos do ausente viram 18 a 0 (Arapiraca 2025, única
-     * fonte; para anular, `copy(withdrawal = AbsencePolicy.ANNUL_ALL)`). Confederação **NÃO CONFERIDA**. */
+    /** Direto (dois), saldo, average. Com W.O. ou saída, todos os jogos do ausente viram 18 a 0 (Arapiraca 2025, de
+     * set único, a única fonte; em melhor de três, [RankingRules.withScoring] dá 18 a 0 em cada set; para anular, `copy(withdrawal = AbsencePolicy.ANNUL_ALL)`). Confederação **NÃO CONFERIDA**. */
     val FOOTVOLLEY = RankingPresets.FOOTVOLLEY.copy(
         criteria = all(Metric.WINS) + DIRECT + all(Metric.UNIT_DIFFERENCE, Metric.UNIT_RATIO_BY_LOST),
         edition = RankingEdition.REVISED,

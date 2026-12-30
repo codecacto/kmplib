@@ -5,6 +5,14 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.421.0 — torneio: placar do W.O. no formato do jogo (2026-12-30)
+
+- **Novo `RankingRules.withScoring(regraDePlacar)`:** em jogo de sets, o W.O., a saída e os jogos revertidos valem o alvo do set a zero em cada
+  set necessário para vencer (futevôlei: 18-0 em um set, 18-0 18-0 em melhor de três). Vale para todo esporte de sets; no vôlei de praia continua
+  assimétrico. **Subir a versão não basta: a regra de classificação não conhece o formato do jogo, então é preciso chamar.** Sem a chamada, valem
+  os placares fixos das predefinições (futevôlei em um set, tênis de mesa em três, vôlei em dois ou três).
+- `CrossingOrder.FIXED` ganhou teste com 2, 3, 4 e 8 grupos, um e dois classificados, com e sem os melhores do colocado seguinte.
+
 ## 2.420.0 — torneio: a lista do organizador não recomeça (2026-12-30)
 
 - **`RankingRules.withTieBreakers`, lista DIFERENTE da do esporte:** cada critério decide na sua vez e nada recomeça, também nas regras que

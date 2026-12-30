@@ -61,6 +61,7 @@ enum class PlanNote {
 /**
  * Regras que a classificação dos grupos usa.
  *
+ * @property rules em jogo de sets, já com [RankingRules.withScoring].
  * @property cross como comparar colocados de grupos diferentes. O padrão é o da raquete: [CrossGroupRules.RACKET_PERCENTAGE] com as
  *   regras de [SportRankings]; torneio criado antes fica em [CrossGroupRules.RACKET]. Nos outros esportes, informe.
  * @property seed semente do sorteio de desempate; grave junto da categoria.

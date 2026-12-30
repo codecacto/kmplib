@@ -173,7 +173,8 @@ enum class RankingEdition {
  * @property directWhenTwoRemain **ignorado desde a 2.418.0.** Quem decide é a lista: com o confronto direto como PRIMEIRO
  *   desempate ([directComesFirst]), ele volta a valer quando um bloco se reduz a dois; em qualquer outra posição, só na
  *   vez dele; fora da lista, nunca.
- * @property walkoverSheet placar padrão do W.O., visto pelo vencedor. Nulo = o do resultado.
+ * @property walkoverSheet placar padrão do W.O., visto pelo vencedor. Nulo = o do resultado. As predefinições trazem o do
+ *   formato mais comum do esporte: em jogo de sets, chame [withScoring].
  * @property walkoverLoserSheet placar do W.O. para QUEM PERDE, visto por ele, quando é assimétrico
  *   (vôlei de praia: o vencedor leva 2-0 com 0:0; o ausente, 0-2 com 0:42).
  * @property superTieBreakUnits games que o super tie-break vale. **As predefinições usam 0** (conta como
@@ -243,6 +244,24 @@ data class RankingRules(
 
     /** O confronto direto é o primeiro desempate, e por isso volta a valer sempre que um bloco se reduz a dois. */
     val directComesFirst: Boolean get() = criteria.getOrNull(1)?.let { it.metric == Metric.HEAD_TO_HEAD && it.revisited } == true
+
+    /**
+     * O placar do W.O. no formato do jogo: o alvo do set a zero, em CADA set necessário para vencer (futevôlei de um set,
+     * 18-0; melhor de três, 18-0 18-0). Vale para o W.O., para quem sai e para os jogos revertidos por isso. O set
+     * decisivo menor não entra: quem vence por W.O. não chega a ele. No vôlei de praia continua assimétrico.
+     *
+     * Chame em toda categoria de sets, com a regra da fase de grupos. Em gols e pontos corridos nada muda: ali o placar
+     * do W.O. é do esporte.
+     */
+    fun withScoring(scoring: ScoringRules): RankingRules {
+        val sheet = scoring.walkoverSheet() as? ScoreSheet.Sets ?: return this
+        if (walkoverLoserSheet == null) return copy(walkoverSheet = sheet)
+        val sets = sheet.sets.size
+        return copy(
+            walkoverSheet = ScoreSheet.Totals(sets, 0, 0, 0),
+            walkoverLoserSheet = ScoreSheet.Totals(0, sets, 0, sheet.sets.sumOf { it.a }),
+        )
+    }
 
     /**
      * O que acontece com quem não apareceu ou saiu, com o placar padrão do esporte.

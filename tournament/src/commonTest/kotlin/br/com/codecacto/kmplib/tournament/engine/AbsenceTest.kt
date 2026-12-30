@@ -126,6 +126,71 @@ class AbsenceTest {
         assertFailsWith<IllegalArgumentException> { Rotation.substitute(rounds, 1, 2) }
     }
 
+    // ---- Placar do W.O. no formato do jogo -----------------------------------------------------
+
+    /** Torneio real: perdeu um jogo por 14-18 14-18 e venceu o outro por W.O. O saldo é +28, não +10. */
+    @Test
+    fun walkoverCountsEverySetNeededToWin() {
+        val bestOfThree = SportRankings.FOOTVOLLEY.withScoring(ScoringPresets.FOOTVOLLEY_FINALS)
+        fun balance(rules: RankingRules, lost: Encounter) = Ranking.compute(
+            RankingInput(range(3), listOf(lost, Encounter(listOf(1), listOf(3), Side.A, null, MatchEnding.WALKOVER))), rules,
+        ).first { it.participantId == 1L }.totals
+        assertEquals(SheetTotals(2, 2, 64, 36), balance(bestOfThree, set(1, 2, 14 to 18, 14 to 18)))
+        assertEquals(SheetTotals(1, 1, 32, 18), balance(SportRankings.FOOTVOLLEY.withScoring(ScoringPresets.FOOTVOLLEY_GROUP), set(1, 2, 14 to 18)))
+
+        // Em cascata: 3 já tinha vencido 2 e perdido de 1; ao faltar com 4, os três viram o placar cheio.
+        val played = listOf(set(3, 2, 18 to 10, 18 to 10), set(1, 3, 18 to 16, 18 to 16), Encounter(listOf(4), listOf(3), Side.A, null, MatchEnding.WALKOVER))
+        for ((target, sets) in listOf(18 to 2, 18 to 1, 15 to 2, 21 to 2, 21 to 1)) {
+            val scoring = ScoringRules.PointSets(sets, target, decidingSetPoints = minOf(target, 15))
+            for (base in listOf(SportRankings.FOOTVOLLEY, RankingPresets.FOOTVOLLEY)) {
+                val rows = Ranking.compute(RankingInput(range(4), played), base.withScoring(scoring)).associateBy { it.participantId }
+                for (id in listOf(1L, 2L, 4L)) assertEquals(SheetTotals(sets, 0, sets * target, 0), rows.getValue(id).totals, "$target x $sets")
+                assertEquals(SheetTotals(0, 3 * sets, 0, 3 * sets * target), rows.getValue(3).totals)
+            }
+        }
+    }
+
+    /** Todo esporte de sets: o W.O. e a desclassificação valem o alvo do set em cada set necessário para vencer. */
+    @Test
+    fun walkoverFollowsTheFormatInEverySetSport() {
+        val gameSets = listOf(SportRankings.TENNIS, SportRankings.TENNIS_KIDS, SportRankings.BEACH_TENNIS, SportRankings.PADEL, SportRankings.PADEL_FIP)
+        val pointSets = listOf(
+            SportRankings.PICKLEBALL, SportRankings.TABLE_TENNIS, SportRankings.BADMINTON, SportRankings.SQUASH, SportRankings.FOOTVOLLEY,
+            SportRankings.VOLLEYBALL, SportRankings.VOLLEYBALL_CBV, SportRankings.VOLLEYBALL_BEST_OF_THREE, SportRankings.OTHER,
+        )
+        val cases = listOf(
+            gameSets to listOf(
+                ScoringPresets.BEACH_TENNIS_GROUP to (1 to 6), ScoringPresets.BEACH_TENNIS_PRO_SET to (1 to 8),
+                ScoringPresets.BEACH_TENNIS_SHORT_SETS to (2 to 8), ScoringPresets.TENNIS to (2 to 12), ScoringPresets.PADEL to (2 to 12),
+            ),
+            pointSets to listOf(
+                ScoringPresets.pickleballSingleGame(15) to (1 to 15), ScoringPresets.PICKLEBALL to (2 to 22), ScoringPresets.TABLE_TENNIS to (3 to 33),
+                ScoringPresets.TABLE_TENNIS_BEST_OF_SEVEN to (4 to 44), ScoringRules.PointSets(2, 11) to (2 to 22), ScoringPresets.BADMINTON to (2 to 42),
+                ScoringPresets.VOLLEYBALL to (3 to 75), ScoringPresets.VOLLEYBALL_AMATEUR to (2 to 50), ScoringRules.PointSets(1, 25) to (1 to 25),
+            ),
+        )
+        fun totals(rules: RankingRules, ending: MatchEnding) =
+            Ranking.compute(RankingInput(range(2), listOf(Encounter(listOf(1), listOf(2), Side.A, null, ending))), rules).associate { it.participantId to it.totals }
+        for ((sports, formats) in cases) for (sport in sports) for ((scoring, expected) in formats) {
+            val (sets, units) = expected
+            // Onde a norma anula os jogos do ausente, vale quando o organizador escolhe manter o jogado.
+            val kept = sport.copy(withdrawal = null).withAbsence(AbsencePolicy.STANDARD_SCORE).withScoring(scoring)
+            for (ending in listOf(MatchEnding.WALKOVER, MatchEnding.DISQUALIFICATION)) {
+                assertEquals(mapOf(1L to SheetTotals(sets, 0, units, 0), 2L to SheetTotals(0, sets, 0, units)), totals(kept, ending), "$scoring")
+            }
+        }
+        // Vôlei de praia: o vencedor leva os sets sem pontos; o ausente, o máximo contra ele.
+        for ((scoring, sets, units) in listOf(Triple(ScoringPresets.BEACH_VOLLEYBALL, 2, 42), Triple(ScoringPresets.beachVolleyballSingleSet(18), 1, 18))) {
+            val rules = SportRankings.BEACH_VOLLEYBALL.withScoring(scoring)
+            assertEquals(mapOf(1L to SheetTotals(sets, 0, 0, 0), 2L to SheetTotals(0, sets, 0, units)), totals(rules, MatchEnding.WALKOVER))
+        }
+        // Gols: o placar do W.O. é o do esporte. E a ordem das chamadas não importa.
+        for (rules in listOf(SportRankings.FOOTBALL, SportRankings.HANDBALL, SportRankings.BASKETBALL)) assertEquals(rules, rules.withScoring(ScoringPresets.football()))
+        val order = listOf(Metric.UNIT_DIFFERENCE, Metric.HEAD_TO_HEAD)
+        val scoring = ScoringPresets.FOOTVOLLEY_FINALS
+        assertEquals(SportRankings.FOOTVOLLEY.withScoring(scoring).withTieBreakers(order), SportRankings.FOOTVOLLEY.withTieBreakers(order).withScoring(scoring))
+    }
+
     // ---- Desempate escolhido ------------------------------------------------------------------
 
     @Test

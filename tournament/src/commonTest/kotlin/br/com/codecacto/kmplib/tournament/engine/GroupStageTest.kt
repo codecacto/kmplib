@@ -197,6 +197,58 @@ class GroupStageTest {
         assertEquals(SlotState.Pending, plan.resolve(emptyList())["M1-1"].home)
     }
 
+    /** Chave publicada antes: 2, 3, 4 e 8 grupos, um e dois classificados, com e sem os melhores do colocado seguinte. */
+    @Test
+    fun fixedCrossingForEveryOfferedSetup() {
+        fun name(slot: Slot) = when (slot) {
+            is Slot.GroupPlace -> "${'A' + slot.group}${slot.place}"
+            is Slot.BestPlaced -> "melhor${slot.order}"
+            Slot.Bye -> "-"
+            else -> error("$slot is not known before the groups")
+        }
+        fun firstRound(plan: CompetitionPlan) = plan.matches.filter { it.stage == PlanStage.MAIN && it.round == 1 }
+        val published = mapOf(
+            (2 to 1) to setOf("A1 B1"), (3 to 1) to setOf("A1 -", "B1 C1"), (4 to 1) to setOf("A1 D1", "B1 C1"),
+            (8 to 1) to setOf("A1 H1", "B1 G1", "C1 F1", "D1 E1"),
+            (2 to 2) to setOf("A1 B2", "A2 B1"), (3 to 2) to setOf("A1 -", "B2 C2", "B1 -", "A2 C1"),
+            (4 to 2) to setOf("A1 C2", "B2 D1", "B1 D2", "A2 C1"),
+        ).mapValues { (_, games) -> games.map { it.split(" ").toSet() }.toSet() }
+        val random = Random(2421)
+        for (count in listOf(2, 3, 4, 8)) for (qualifiers in 1..2) for (extra in 0..count) {
+            val label = "groups=$count qualifiers=$qualifiers extra=$extra"
+            val groups = GroupStage.snake(range(count * 4), List(count) { 4 })
+            val options = GroupStageOptions(qualifiersPerGroup = qualifiers, bestOfNextPlace = extra, order = CrossingOrder.FIXED, thirdPlace = true)
+            val plan = GroupStage.withKnockout(groups, options)
+            val first = firstRound(plan)
+            val slots = first.flatMap { listOf(it.home, it.away) }.filter { it != Slot.Bye }
+            val expected = (0 until count).flatMap { g -> (1..qualifiers).map { Slot.GroupPlace(g, it) } } + (1..extra).map { Slot.BestPlaced(qualifiers + 1, it) }
+            assertEquals(expected.toSet<Slot>(), slots.toSet(), label)
+            assertEquals(expected.size, slots.size, label)
+            if (extra == 0) published[count to qualifiers]?.let { assertEquals(it, first.map { m -> setOf(name(m.home), name(m.away)) }.toSet(), label) }
+            for (m in first) {
+                val known = listOf(m.home, m.away).filterIsInstance<Slot.GroupPlace>()
+                assertTrue(known.size < 2 || known[0].group != known[1].group, label)
+            }
+            // 1º e 2º do mesmo grupo em metades opostas.
+            if (qualifiers == 2) for (g in 0 until count) {
+                val halves = (1..2).map { place -> first.first { Slot.GroupPlace(g, place) in listOf(it.home, it.away) }.position * 2 > first.size }
+                assertTrue(halves[0] != halves[1], label)
+            }
+            assertTrue(plan.notes.isEmpty(), label)
+            repeat(5) {
+                val state = plan.resolve(plan.playAll(report = randomWins(random)))
+                assertTrue(state.isFinished, label)
+                val placed = state.placements().flatMap { it.participants }
+                assertEquals(expected.size, placed.toSet().size, label)
+                assertEquals(expected.size, placed.size, label)
+                // Cada vaga publicada recebe exatamente o colocado que ela diz.
+                for (m in first) for ((slot, side) in listOf(m.home to state[m.id].home, m.away to state[m.id].away)) {
+                    if (slot is Slot.GroupPlace) assertEquals(state.groups[slot.group].rows[slot.place - 1].participantId, side.participantId, label)
+                }
+            }
+        }
+    }
+
     @Test
     fun bestThirdsQualify() {
         val groups = GroupStage.snake(range(24), List(6) { 4 })
