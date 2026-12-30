@@ -237,13 +237,85 @@ class TieBreakCasesTest {
         )
         val last = CircuitRanking.rank(even, CircuitWindow.LastEvents(9), 9)
         assertEquals(listOf(2L, 1L), last.map { it.athleteId })
-        assertEquals(CircuitStep(CircuitCriterion.LAST_EVENT, mapOf(1L to 7, 2L to 8), listOf(listOf(2L), listOf(1L))), last[0].explanation.single())
+        assertEquals(CircuitStep(CircuitCriterion.LAST_EVENT, mapOf(1L to 7, 2L to 8), listOf(listOf(2L), listOf(1L)), events = mapOf(1L to 2L, 2L to 2L)), last[0].explanation.single())
         for (manual in listOf(listOf(1L, 2L), listOf(2L, 1L))) {
             val drawn = CircuitRanking.rank(even, CircuitWindow.LastEvents(9), 9, tieBreakers = emptyList(), manualOrder = manual)
             assertEquals(manual, drawn.map { it.athleteId })
             assertTrue(drawn[0].explanation.single().let { it.criterion == CircuitCriterion.DRAW && it.manual })
         }
         assertEquals(emptyList(), CircuitRanking.rank(emptyList(), CircuitWindow.LastEvents(1), 9))
+    }
+
+    /** Categoria encerrada antes do último dia: conta já, mas a etapa mantém a data dela na ordem, com qualquer id de evento. */
+    @Test
+    fun lastStageOfTheCircuit() {
+        fun rank(first: Long, second: Long, vararg order: Int) = CircuitRanking.rank(
+            listOf(
+                CircuitResult(1, first, 10, 100, Finish.CHAMPION, order[0]), CircuitResult(2, first, 10, 60, Finish.THIRD, order[0]),
+                CircuitResult(1, second, 10, 60, Finish.THIRD, order[1]), CircuitResult(2, second, 10, 100, Finish.CHAMPION, order[1]),
+            ),
+            CircuitWindow.Rolling52Weeks, 10, best = 1,
+        )
+        for ((first, second) in listOf(1L to 2L, 2L to 1L)) {
+            val rows = rank(first, second, 19, 26)
+            assertEquals(listOf(2L, 1L), rows.map { it.athleteId })
+            val step = rows[0].explanation.single()
+            assertEquals(CircuitCriterion.LAST_EVENT to mapOf(1L to second, 2L to second), step.criterion to step.events)
+            assertEquals(listOf(1L, 2L), rank(first, second, 26, 19).map { it.athleteId })
+            // No mesmo dia contam juntas: os dois foram campeões, e só o sorteio separa.
+            assertEquals(CircuitCriterion.DRAW, rank(first, second, 19, 19)[0].explanation.single().criterion)
+        }
+
+        // Duas etapas no último dia: vale a melhor de cada um, e a explicação diz em qual foi. O 3 não jogou nenhuma.
+        val shared = listOf(
+            CircuitResult(1, 7, 10, 50, Finish.FOURTH, 30), CircuitResult(1, 8, 10, 50, Finish.FINALIST, 30),
+            CircuitResult(2, 7, 10, 50, Finish.THIRD, 30), CircuitResult(2, 5, 9, 50, Finish.FOURTH),
+            CircuitResult(3, 5, 9, 50, Finish.FINALIST), CircuitResult(3, 4, 8, 50, Finish.FINALIST),
+        )
+        val rows = CircuitRanking.rank(shared, CircuitWindow.Rolling52Weeks, 10)
+        assertEquals(listOf(1L, 2L, 3L), rows.map { it.athleteId })
+        val step = rows[0].explanation.single()
+        assertEquals(mapOf(1L to 7, 2L to 6, 3L to 0), step.values)
+        assertEquals(mapOf(1L to 8L, 2L to 7L), step.events)
+
+        // A janela segue o dia em que o resultado conta; "os últimos N", a ordem das etapas.
+        val season = CircuitRanking.rank(shared, CircuitWindow.Season(0, 10), 10)
+        assertEquals(rows, season)
+        val latest = CircuitRanking.rank(shared, CircuitWindow.LastEvents(2), 10)
+        assertEquals(setOf(1L, 2L), latest.map { it.athleteId }.toSet())
+        assertEquals(emptyList(), CircuitRanking.rank(shared, CircuitWindow.Rolling52Weeks, 7))
+    }
+
+    /** Em cada critério, a conta é a dos jogos que ele considera, e as linhas saem na ordem da regra. */
+    @Test
+    fun tallyAndOrderOfEachCriterion() {
+        // Os três se vencem por 1 a 0 e ganham do 4 pelo mesmo saldo: só os gols em todos os jogos separam.
+        val games = listOf(units(1, 2, 1, 0), units(2, 3, 1, 0), units(3, 1, 1, 0), units(1, 4, 3, 0), units(2, 4, 5, 2), units(3, 4, 4, 1))
+        for (rules in listOf(SportRankings.BASKETBALL, SportRankings.HANDBALL, SportRankings.BEACH_SOCCER)) {
+            val rows = Ranking.compute(RankingInput(range(4), games), rules)
+            assertEquals(listOf(2L, 3L, 1L, 4L), rows.ids())
+            val step = rows[0].explanation.last()
+            assertEquals(Triple(Metric.UNITS_FOR, Scope.ALL, 5), Triple(step.metric, step.scope, step.index))
+            val among = Scope.AMONG_TIED
+            assertEquals(
+                listOf(Metric.POINTS to among, Metric.UNIT_DIFFERENCE to among, Metric.UNITS_FOR to among, Metric.UNIT_DIFFERENCE to Scope.ALL),
+                step.equal.sortedBy { it.index }.map { it.metric to it.scope },
+            )
+            assertEquals(listOf(2, 2, 2, 3), step.equal.map { it.tallies.getValue(1L).games })
+            assertEquals(Tally(Ratio.of(6), 3), step.tallies.getValue(2L))
+        }
+
+        // Jogo não realizado: 4 pontos em 3 jogos no geral, mas 3 em 1 contra 0 em 1 entre os dois.
+        val off = Encounter(listOf(3L), listOf(4L), null, null, MatchEnding.CANCELLED)
+        val beach = listOf(units(1, 2, 2, 0), units(3, 1, 1, 0), units(2, 3, 4, 0), units(1, 4, 1, 0), units(2, 4, 1, 0), off)
+        val input = RankingInput(range(4), beach)
+        val rows = Ranking.compute(input, SportRankings.BEACH_SOCCER)
+        assertEquals(listOf(1L, 2L), rows.ids().take(2))
+        val step = rows[0].explanation.last()
+        assertEquals(Metric.POINTS to Scope.AMONG_TIED, step.metric to step.scope)
+        assertEquals(listOf(Ratio.of(3) to 1, Ratio.ZERO to 1), listOf(1L, 2L).map { step.tallies.getValue(it).let { t -> t.sum to t.games } })
+        assertEquals(listOf(Ratio.of(6) to 3, Ratio.of(6) to 3), rows.take(2).map { it.points to it.played })
+        assertConsistent(input, SportRankings.BEACH_SOCCER, rows)
     }
 
     /** Exemplos 4, 5 e 7 do apêndice D da FIBA. */
@@ -293,7 +365,7 @@ class TieBreakCasesTest {
     fun skippedThenDecisive() {
         val rows = Ranking.compute(built("R03").input, SportRankings.BEACH_TENNIS)
         val (first, second) = rows[1].explanation.takeLast(2)
-        assertEquals(listOf(SkippedCriterion(Metric.HEAD_TO_HEAD, Scope.AMONG_TIED, SkipReason.ONLY_FOR_TWO)), first.skipped)
+        assertEquals(listOf(SkippedCriterion(Metric.HEAD_TO_HEAD, Scope.AMONG_TIED, SkipReason.ONLY_FOR_TWO, index = 1)), first.skipped)
         assertEquals(listOf(Metric.WINS, Metric.SET_DIFFERENCE), first.equal.map { it.metric })
         assertEquals(listOf(listOf(1L), listOf(2L, 3L)), first.groups)
         assertEquals(listOf(3L), first.stillTiedWith(2))
@@ -532,7 +604,9 @@ class TieBreakCasesTest {
         val capped = rows(3, units(1, 2, 22, 20), units(2, 3, 21, 20), units(3, 1, 21, 20))
         val draw = capped[0].explanation.single()
         assertEquals(Metric.DRAW, draw.metric)
-        assertEquals(EqualCriterion(Metric.UNITS_FOR, Scope.ALL, Ratio.of(41, 2), perMatch = true), draw.equal.last())
+        val equal = draw.equal.last()
+        assertEquals(EqualCriterion(Metric.UNITS_FOR, Scope.ALL, Ratio.of(41, 2), perMatch = true, index = 2, tallies = equal.tallies), equal)
+        assertEquals(Tally(Ratio.of(41), 2, Ratio.of(2)), equal.tallies.getValue(1L))
         assertEquals(42, capped.first { it.participantId == 1L }.totals.unitsWon)
 
         val twice = rows(3, units(1, 2, 15, 10), units(2, 1, 15, 14), units(1, 3, 11, 5), units(3, 1, 5, 11), units(2, 3, 21, 5), units(3, 2, 5, 21))
@@ -570,6 +644,7 @@ class TieBreakCasesTest {
         assertEquals(setOf(1L, 2L, 3L, 4L), among.tied)
         assertEquals(Triple(Metric.POINTS, Scope.AMONG_TIED, AverageReason.CANCELLED_GAME), Triple(among.metric, among.scope, among.averageReason))
         assertEquals(listOf(Ratio.of(3, 2), Ratio.of(3, 2), Ratio.of(4, 3), Ratio.of(5, 3)), range(4).map(among.values::getValue))
+        assertEquals(listOf(Tally(Ratio.of(3), 2, Ratio.of(2)), Tally(Ratio.of(5), 3, Ratio.of(3))), listOf(1L, 4L).map(among.tallies::getValue))
         assertTrue(rows[0].explanation.first { it.opening }.averageReason == null)
         assertConsistent(RankingInput(range(6), table), SportRankings.TABLE_TENNIS, rows)
     }
@@ -794,6 +869,7 @@ class TieBreakCasesTest {
                 assertEquals(step.groups.flatten().map { step.groups.indexOfFirst { g -> it in g } }, step.tied.sortedBy(place::getValue).map { step.groups.indexOfFirst { g -> it in g } })
                 assertEquals(step.opening, step === row.explanation.first() && step.metric == rules.criteria[0].metric && step.scope == rules.criteria[0].scope && step.tied.size == competing.size)
                 if (step.metric != Metric.DRAW && step.metric != Metric.EXTERNAL_RANK) step.tied.forEach { assertSum(step, it, rules) }
+                assertRuleOrder(step, rules)
                 assertTrue(step.skipped.all { it.reason != SkipReason.ONLY_FOR_TWO || step.tied.size > 2 })
             }
             assertTrue(row.unusedDirects.all { place.getValue(it.winner) > place.getValue(it.loser) && it.games.isNotEmpty() })
@@ -806,11 +882,27 @@ class TieBreakCasesTest {
         }
     }
 
+    /** Cada linha aponta para o seu critério na regra, e as que não separaram já vêm nessa ordem. */
+    private fun assertRuleOrder(step: TieStep, rules: RankingRules) {
+        val equal = step.equal.map { Triple(it.index, it.metric, it.scope) }
+        val skipped = step.skipped.map { Triple(it.index, it.metric, it.scope) }
+        for (lines in listOf(equal, skipped)) assertEquals(lines.map { it.first }.distinct().sorted(), lines.map { it.first })
+        for ((index, metric, scope) in equal + skipped + Triple(step.index, step.metric, step.scope)) {
+            val criterion = rules.criteria.getOrElse(index) { Criterion(Metric.DRAW) }
+            assertEquals(criterion.metric to if (metric == Metric.HEAD_TO_HEAD) Scope.AMONG_TIED else criterion.scope, metric to scope)
+        }
+        assertTrue((equal + skipped).all { it.first < step.index })
+        assertEquals(step.parcels.keys, step.tallies.keys)
+    }
+
     /** A soma das parcelas dá o número mostrado, refeita aqui sem o motor. */
     private fun assertSum(step: TieStep, id: Long, rules: RankingRules) {
         val shown = step.values.getValue(id)
         val parcels = step.parcels.getValue(id).filter { it.counted }
         val sum = parcels.fold(Ratio.ZERO) { acc, p -> acc + p.value }
+        val tally = step.tallies.getValue(id)
+        assertEquals(sum to parcels.count { it.game != null }, tally.sum to tally.games)
+        tally.divisor?.let { if (it != Ratio.ZERO) assertEquals(shown, sum / it) }
         if (shown.isNone) return assertTrue(sum == Ratio.ZERO && parcels.all { it.base == null || it.base == Ratio.ZERO })
         if (parcels.all { it.base == null }) return assertEquals(sum, shown)
         val base = parcels.fold(Ratio.ZERO) { acc, p -> acc + (p.base ?: Ratio.ZERO) }

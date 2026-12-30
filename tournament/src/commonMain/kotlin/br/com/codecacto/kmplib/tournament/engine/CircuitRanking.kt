@@ -52,9 +52,18 @@ data class CircuitPoints(
 /**
  * Resultado de um ATLETA num evento. Os pontos são dele, não da dupla: trocar de parceiro não perde nada.
  *
- * @property day data do evento em dias corridos (epoch day, por exemplo).
+ * @property day dia em que o resultado passa a contar, em dias corridos (epoch day, por exemplo). É o da JANELA.
+ * @property orderDay dia da etapa no calendário, que diz qual veio depois. Pode ser futuro: a categoria que encerra
+ *   antes do último dia já conta ([day] = hoje) e mantém o seu lugar na ORDEM. O mesmo em todos os resultados do evento.
  */
-data class CircuitResult(val athleteId: Long, val eventId: Long, val day: Int, val points: Int, val finish: Finish)
+data class CircuitResult(
+    val athleteId: Long,
+    val eventId: Long,
+    val day: Int,
+    val points: Int,
+    val finish: Finish,
+    val orderDay: Int = day,
+)
 
 sealed interface CircuitWindow {
     /** O resultado vence depois de 52 semanas. */
@@ -62,7 +71,7 @@ sealed interface CircuitWindow {
 
     data class Season(val firstDay: Int, val lastDay: Int) : CircuitWindow
 
-    /** Os últimos [count] eventos do CIRCUITO, tenha o atleta jogado ou não. */
+    /** Os últimos [count] eventos do CIRCUITO pelo [CircuitResult.orderDay], tenha o atleta jogado ou não. */
     data class LastEvents(val count: Int) : CircuitWindow {
         init {
             require(count >= 0) { "count must not be negative" }
@@ -76,19 +85,27 @@ enum class CircuitCriterion {
     TITLES,
     POINTS_WITHOUT_DISCARD,
 
-    /** Colocação na última etapa da janela: 8 = campeão, 7 = finalista… 1 = grupo, 0 = não jogou. */
+    /**
+     * Colocação na última etapa da janela: 8 = campeão, 7 = finalista… 1 = grupo, 0 = não jogou. Eventos no mesmo
+     * [CircuitResult.orderDay] contam juntos: vale a melhor colocação do atleta entre eles.
+     */
     LAST_EVENT,
 
     /** Sorteio da semente ou ordem do organizador; menor é melhor. */
     DRAW,
 }
 
-/** Um critério que separou alguém. [values] = o de todos os que estavam empatados; [groups] = como ficaram. */
+/**
+ * Um critério que separou alguém. [values] = o de todos os que estavam empatados; [groups] = como ficaram.
+ *
+ * @property events só em [CircuitCriterion.LAST_EVENT]: o evento que deu o valor de cada atleta. Quem não jogou não está aqui.
+ */
 data class CircuitStep(
     val criterion: CircuitCriterion,
     val values: Map<Long, Int>,
     val groups: List<List<Long>>,
     val manual: Boolean = false,
+    val events: Map<Long, Long> = emptyMap(),
 )
 
 /**
@@ -121,7 +138,7 @@ object CircuitRanking {
     fun compute(results: List<CircuitResult>, window: CircuitWindow, referenceDay: Int, best: Int? = null): List<CircuitRow> {
         val rows = summarize(results, window, referenceDay, best).second
         val order = compareByDescending<CircuitRow> { it.points }.thenByDescending { it.titles }
-            .thenByDescending { it.totalWithoutDiscard }.thenByDescending { it.counted.first().day }
+            .thenByDescending { it.totalWithoutDiscard }.thenByDescending { it.counted.first().orderDay }
         val sorted = rows.sortedWith(order.thenBy { it.athleteId })
         return sorted.map { row -> row.copy(position = sorted.indexOfFirst { order.compare(it, row) == 0 } + 1) }
     }
@@ -146,8 +163,9 @@ object CircuitRanking {
         manualOrder: List<Long> = emptyList(),
     ): List<CircuitRow> {
         val (valid, rows) = summarize(results, window, referenceDay, best)
-        val last = valid.maxWithOrNull(compareBy({ it.day }, { it.eventId }))?.eventId
-        val lastFinish = valid.filter { it.eventId == last }.associate { it.athleteId to Finish.entries.size - it.finish.ordinal }
+        val lastDay = valid.maxOfOrNull { it.orderDay }
+        val lastResults = valid.filter { it.orderDay == lastDay }.groupBy { it.athleteId }
+            .mapValues { (_, own) -> own.minWith(compareBy({ it.finish.ordinal }, { it.eventId })) }
         val byId = rows.associateBy { it.athleteId }
         val drawn = byId.keys.sortedWith(compareBy({ SeededRandom(seed xor (it * -0x61c8864680b583ebL)).nextLong() }, { it }))
         val manual = manualOrder.filter { it in byId }
@@ -159,7 +177,7 @@ object CircuitRanking {
             CircuitCriterion.POINTS -> byId.getValue(id).points
             CircuitCriterion.TITLES -> byId.getValue(id).titles
             CircuitCriterion.POINTS_WITHOUT_DISCARD -> byId.getValue(id).totalWithoutDiscard
-            CircuitCriterion.LAST_EVENT -> lastFinish[id] ?: 0
+            CircuitCriterion.LAST_EVENT -> lastResults[id]?.let { Finish.entries.size - it.finish.ordinal } ?: 0
             CircuitCriterion.DRAW -> drawOrder.getValue(id)
         }
 
@@ -171,7 +189,11 @@ object CircuitRanking {
                 val groups = block.groupBy { values.getValue(it) }.entries
                     .sortedByDescending { if (criterion == CircuitCriterion.DRAW) -it.key else it.key }.map { it.value }
                 if (groups.size < 2) continue
-                val step = CircuitStep(criterion, values, groups, criterion == CircuitCriterion.DRAW && block.any { it in manual })
+                val step = CircuitStep(
+                    criterion, values, groups,
+                    manual = criterion == CircuitCriterion.DRAW && block.any { it in manual },
+                    events = if (criterion != CircuitCriterion.LAST_EVENT) emptyMap() else lastResults.filterKeys { it in block }.mapValues { it.value.eventId },
+                )
                 block.forEach { steps.getValue(it) += step }
                 return groups.flatMap { resolve(it, index + 1) }
             }
@@ -195,14 +217,14 @@ object CircuitRanking {
             CircuitWindow.Rolling52Weeks -> past.filter { referenceDay.toLong() - it.day <= 52 * 7 }
             is CircuitWindow.Season -> past.filter { it.day in window.firstDay..window.lastDay }
             is CircuitWindow.LastEvents -> {
-                val events = past.map { it.eventId to it.day }.distinct()
+                val events = past.map { it.eventId to it.orderDay }.distinct()
                     .sortedWith(compareByDescending<Pair<Long, Int>> { it.second }.thenByDescending { it.first })
                     .take(window.count).map { it.first }.toSet()
                 past.filter { it.eventId in events }
             }
         }
         val rows = valid.groupBy { it.athleteId }.map { (athlete, own) ->
-            val sorted = own.sortedWith(compareByDescending<CircuitResult> { it.points }.thenByDescending { it.day })
+            val sorted = own.sortedWith(compareByDescending<CircuitResult> { it.points }.thenByDescending { it.orderDay })
             val counted = sorted.take(best ?: sorted.size)
             CircuitRow(
                 0, athlete, counted.sumOf { it.points }, own.count { it.finish == Finish.CHAMPION }, own.sumOf { it.points },

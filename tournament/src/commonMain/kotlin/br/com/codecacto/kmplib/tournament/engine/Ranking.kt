@@ -457,12 +457,13 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
             val scope = if (criterion.metric == Metric.HEAD_TO_HEAD) Scope.AMONG_TIED else criterion.scope
             val measure = measure(criterion, block, above)
             if (measure.skip != null) {
-                skipped += SkippedCriterion(criterion.metric, scope, measure.skip)
+                skipped += SkippedCriterion(criterion.metric, scope, measure.skip, index)
                 return null
             }
             val averaged = measure.averageReason != null
+            val tallies = measure.parcels.mapValues { tally(it.value) }
             if (!measure.separates) {
-                equal += EqualCriterion(criterion.metric, scope, measure.values.values.first(), averaged)
+                equal += EqualCriterion(criterion.metric, scope, measure.values.values.first(), averaged, index, tallies)
                 return null
             }
             val groups = block.groupBy { measure.values.getValue(it) }.entries
@@ -470,9 +471,10 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
                 .map { it.value }
             val step = TieStep(
                 criterion.metric, scope, measure.values, averaged, opening = index == 0, groups = groups, parcels = measure.parcels,
-                equal = equal.distinct(), skipped = skipped.distinct(), directBy = measure.directBy, partnerGames = measure.partnerGames,
+                equal = equal.distinctBy { it.copy(index = 0) }, skipped = skipped.distinctBy { it.copy(index = 0) },
+                directBy = measure.directBy, partnerGames = measure.partnerGames,
                 manual = criterion.metric == Metric.DRAW && block.any { it in input.manualOrder },
-                averageReason = measure.averageReason,
+                averageReason = measure.averageReason, index = index, tallies = tallies,
             )
             block.forEach { steps.getOrPut(it) { mutableListOf() } += Recorded(step, index) }
             // Recomeçar do zero só faz sentido depois do critério que abre a tabela.
@@ -610,6 +612,15 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
                 add(Parcel(null, compensation(id), base.takeIf { divided }, kind = ParcelKind.REST))
             }
         }
+    }
+
+    private fun tally(parcels: List<Parcel>): Tally {
+        val counted = parcels.filter { it.counted }
+        return Tally(
+            sum = counted.fold(Ratio.ZERO) { acc, parcel -> acc + parcel.value },
+            games = counted.count { it.kind == ParcelKind.GAME },
+            divisor = counted.mapNotNull { it.base }.reduceOrNull { acc, base -> acc + base },
+        )
     }
 
     private fun total(metric: Metric, parcels: List<Parcel>): Ratio {

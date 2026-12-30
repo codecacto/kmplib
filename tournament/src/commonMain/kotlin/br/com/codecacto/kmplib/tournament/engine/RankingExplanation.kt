@@ -35,8 +35,31 @@ data class Parcel(
     val kind: ParcelKind = ParcelKind.GAME,
 )
 
-/** Critério olhado e que não separou ninguém: "iguais em pontos, vitórias e saldo". NÃO decidiu nada. */
-data class EqualCriterion(val metric: Metric, val scope: Scope, val value: Ratio, val perMatch: Boolean = false)
+/**
+ * A conta de um participante NESTE critério, só com os jogos que ele considera: em [Scope.AMONG_TIED], os jogos entre os
+ * empatados. "3 pontos em 1 jogo". Não use os totais de [RankingRow] ao lado de um critério: são de todos os jogos.
+ *
+ * @property sum soma do critério (pontos, vitórias, saldo…), com ajuste e folga quando entram.
+ * @property games quantos jogos entraram.
+ * @property divisor por quanto a soma foi dividida; nulo = o valor é a própria soma. O valor do critério já é a média ou razão.
+ */
+data class Tally(val sum: Ratio, val games: Int, val divisor: Ratio? = null)
+
+/**
+ * Critério olhado e que não separou ninguém: "iguais em pontos, vitórias e saldo". NÃO decidiu nada.
+ *
+ * @property index posição em [RankingRules.criteria]. O mesmo [metric] pode aparecer duas vezes na regra, com [scope]
+ *   diferente: ordene as linhas por aqui, nunca pelo nome.
+ * @property tallies a conta de cada um; na média, valores iguais podem vir de somas diferentes.
+ */
+data class EqualCriterion(
+    val metric: Metric,
+    val scope: Scope,
+    val value: Ratio,
+    val perMatch: Boolean = false,
+    val index: Int = 0,
+    val tallies: Map<Long, Tally> = emptyMap(),
+)
 
 enum class SkipReason {
     /** O confronto direto só vale entre dois; aqui são três ou mais. */
@@ -52,7 +75,8 @@ enum class SkipReason {
     NO_RANKING,
 }
 
-data class SkippedCriterion(val metric: Metric, val scope: Scope, val reason: SkipReason)
+/** @property index posição em [RankingRules.criteria]: junte com [TieStep.equal] e ordene por aqui. */
+data class SkippedCriterion(val metric: Metric, val scope: Scope, val reason: SkipReason, val index: Int = 0)
 
 /** Por que os valores são média por jogo. */
 enum class AverageReason {
@@ -84,6 +108,8 @@ enum class AverageReason {
  * @property directBy no confronto direto, o que decidiu: `WINS`, `SET_DIFFERENCE` ou `UNIT_DIFFERENCE` dos jogos entre os dois.
  * @property partnerGames no confronto direto do rodízio, os jogos em que os dois foram parceiros: não contam.
  * @property manual a ordem veio do organizador ([RankingInput.manualOrder]), não do sorteio da semente.
+ * @property index posição em [RankingRules.criteria]; o sorteio vem depois do último.
+ * @property tallies soma, jogos e divisor de cada um neste critério. Vazio no sorteio e no ranking de fora.
  */
 data class TieStep(
     val metric: Metric,
@@ -99,6 +125,8 @@ data class TieStep(
     val partnerGames: List<Int> = emptyList(),
     val manual: Boolean = false,
     val averageReason: AverageReason? = null,
+    val index: Int = 0,
+    val tallies: Map<Long, Tally> = emptyMap(),
 ) {
     val tied: Set<Long> get() = values.keys
 

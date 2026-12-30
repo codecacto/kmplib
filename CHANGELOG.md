@@ -5,6 +5,18 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.422.0 — torneio: a última etapa do circuito e a conta de cada critério (2026-12-30)
+
+- **`CircuitResult.orderDay` (opcional, padrão = `day`):** `day` diz se o resultado está na janela; `orderDay`, qual etapa veio depois, e pode ser
+  futuro. Quem conta a categoria encerrada antes do último dia (`day` = hoje) precisa mandar a data real da etapa aqui, senão a "última etapa"
+  sai errada.
+- **(!) Etapas no mesmo dia contam juntas** no critério `LAST_EVENT`: vale a melhor colocação do atleta entre elas. Antes valia só a de maior
+  `eventId`. `CircuitStep.events` diz qual evento deu o valor de cada atleta.
+- **Novo `Tally(sum, games, divisor)`** em `TieStep.tallies` e `EqualCriterion.tallies`: a conta de cada um só com os jogos do critério ("3 pontos
+  em 1 jogo"). Os totais de `RankingRow` são de todos os jogos e não servem ao lado de um critério entre os empatados.
+- **Novo `index`** em `TieStep`, `EqualCriterion` e `SkippedCriterion`: a posição do critério na regra. O mesmo critério pode aparecer duas vezes
+  (entre os empatados e em todos os jogos); ordene por ele, não pelo nome.
+
 ## 2.421.0 — torneio: placar do W.O. no formato do jogo (2026-12-30)
 
 - **Novo `RankingRules.withScoring(regraDePlacar)`:** em jogo de sets, o W.O., a saída e os jogos revertidos valem o alvo do set a zero em cada

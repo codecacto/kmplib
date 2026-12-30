@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.422.0
+    motivo: "torneio: no circuito, a última etapa saía errada quando a categoria encerrava antes do último dia; mande CircuitResult.orderDay"
+    simbolos: [CircuitRanking]
+
   - versao: 2.421.0
     motivo: "torneio: em jogo de sets, o W.O. valia o formato mais comum do esporte (futevôlei em melhor de três contava um set só); chame withScoring"
     simbolos: [SportRankings]
