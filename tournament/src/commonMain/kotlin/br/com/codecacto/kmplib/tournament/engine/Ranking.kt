@@ -9,6 +9,9 @@ import br.com.codecacto.kmplib.tournament.shuffledBy
  * americano quem pontua é o atleta, e a dupla muda a cada jogo. Lado B vazio = folga do suíço.
  *
  * @property rubbersA partidas vencidas no confronto por equipes.
+ * @property absent atletas que faltaram (ou foram desclassificados, ou saíram com atestado). **Informe sempre em jogo de
+ *   duplas do rodízio:** sem isso não há como saber qual dos dois faltou, e com [AbsencePolicy.ANNUL_MATCH] o jogo é
+ *   anulado para os quatro. Com um só no lado, não precisa.
  */
 data class Encounter(
     val sideA: List<Long>,
@@ -20,7 +23,13 @@ data class Encounter(
     val cardsB: Cards = Cards.NONE,
     val rubbersA: Int = 0,
     val rubbersB: Int = 0,
+    val absent: Set<Long> = emptySet(),
 ) {
+    init {
+        val atFault = (if (winner == Side.A) emptyList() else sideA) + (if (winner == Side.B) emptyList() else sideB)
+        require(absent.isEmpty() || (ending.removesLoser && atFault.containsAll(absent))) { "absent athletes must be on the losing side" }
+    }
+
     constructor(a: Long, b: Long, winner: Side?, sheet: ScoreSheet? = null) : this(listOf(a), listOf(b), winner, sheet)
 
     companion object {
@@ -56,8 +65,10 @@ data class RankingInput(
 /**
  * Um passo da explicação: neste critério, estes participantes estavam empatados e estes foram os
  * valores. A tela escreve a frase; o motor só entrega os dados.
+ *
+ * @property perMatch os valores são média por jogo.
  */
-data class TieStep(val metric: Metric, val scope: Scope, val values: Map<Long, Ratio>) {
+data class TieStep(val metric: Metric, val scope: Scope, val values: Map<Long, Ratio>, val perMatch: Boolean = false) {
     val tied: Set<Long> get() = values.keys
 }
 
@@ -81,10 +92,46 @@ data class RankingRow(
     val explanation: List<TieStep>,
 )
 
+/** Um participante cuja linha mudou. [group] é 0 quando a classificação não é de grupo. */
+data class StandingChange(val group: Int, val participantId: Long, val before: RankingRow, val after: RankingRow)
+
+/**
+ * O que muda entre duas situações da mesma tabela. Nada é gravado.
+ *
+ * @property lostResults índices, em `after.encounters`, dos jogos cujo resultado valia e deixou de valer (ou virou).
+ */
+data class RankingImpact(val lostResults: List<Int>, val standings: List<StandingChange>, val after: List<RankingRow>)
+
 /** Classificação com desempate configurável e explicado. */
 object Ranking {
 
     fun compute(input: RankingInput, rules: RankingRules): List<RankingRow> = RankingEngine(input, rules).run()
+
+    /**
+     * Efeito de um W.O., desistência ou desclassificação ANTES de aplicar, nos formatos sem tabela inteira (suíço e
+     * rodízios). [after] é [before] com o jogo novo. Nos outros, use [CompetitionPlan.previewCorrection].
+     */
+    fun preview(before: RankingInput, after: RankingInput, rules: RankingRules): RankingImpact {
+        val old = RankingEngine(before, rules)
+        val new = RankingEngine(after, rules)
+        val known = before.encounters.toSet()
+        val lost = after.encounters.indices.filter { index ->
+            val encounter = after.encounters[index]
+            encounter in known && old.effective(encounter) != new.effective(encounter)
+        }
+        val rows = new.run()
+        return RankingImpact(lost, standingChanges(0, old.run(), rows), rows)
+    }
+}
+
+internal fun standingChanges(group: Int, before: List<RankingRow>, after: List<RankingRow>): List<StandingChange> {
+    val old = before.associateBy { it.participantId }
+    return after.mapNotNull { row ->
+        val previous = old[row.participantId] ?: return@mapNotNull null
+        // A explicação muda à toa quando muda a linha de um vizinho.
+        StandingChange(group, row.participantId, previous, row)
+            .takeIf { previous.copy(explanation = emptyList()) != row.copy(explanation = emptyList()) }
+    }
 }
 
 internal class RankingEngine(private val input: RankingInput, private val rules: RankingRules) {
@@ -117,13 +164,28 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
     private val removed: Set<Long> = buildSet {
         for (encounter in input.encounters) {
             if (!encounter.ending.removesLoser) continue
+            if (encounter.absent.isNotEmpty()) {
+                addAll(encounter.absent)
+                continue
+            }
             if (encounter.winner != Side.A) addAll(encounter.sideA)
             if (encounter.winner != Side.B) addAll(encounter.sideB)
         }
     }
 
     /** Quem saiu só fica fora da disputa quando a política tira os jogos dele da conta. */
-    private val excluded: Set<Long> = if (rules.absence == AbsencePolicy.STANDARD_SCORE) emptySet() else removed
+    private val excluded: Set<Long> = when (rules.absence) {
+        AbsencePolicy.STANDARD_SCORE -> emptySet()
+        AbsencePolicy.ANNUL_ALL, AbsencePolicy.REVERT_ALL -> removed
+        AbsencePolicy.ANNUL_MATCH ->
+            input.encounters.filter { it.ending == MatchEnding.DISQUALIFICATION }.flatMap(::absentIn).toSet()
+    }
+
+    /** Jogo anulado deixa contagens desiguais: a comparação passa a ser por jogo. */
+    private val averages = rules.perMatchAverage || (
+        rules.absence == AbsencePolicy.ANNUL_MATCH &&
+            input.encounters.any { it.ending.removesLoser || it.ending == MatchEnding.CANCELLED }
+        )
 
     private val lines: Map<Long, List<Line>> = buildLines()
     private val overall: Map<Long, Sum> = ids.associateWith { Sum(lines.getValue(it)) }
@@ -171,13 +233,11 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
     private fun buildLines(): Map<Long, List<Line>> {
         val result = ids.associateWith { mutableListOf<Line>() }
         for (encounter in input.encounters) {
-            if (encounter.ending == MatchEnding.CANCELLED) continue
-            val involved = encounter.sideA + encounter.sideB
-            val effective = when {
-                excluded.none { it in involved } -> encounter
-                rules.absence == AbsencePolicy.ANNUL_ALL -> null
-                else -> reverted(encounter)
-            } ?: continue
+            if (rules.absence == AbsencePolicy.ANNUL_MATCH && encounter.ending.removesLoser) {
+                addAbsence(encounter, result)
+                continue
+            }
+            val effective = effective(encounter) ?: continue
             for (side in Side.entries) {
                 val own = if (side == Side.A) effective.sideA else effective.sideB
                 val others = if (side == Side.A) effective.sideB else effective.sideA
@@ -186,6 +246,32 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
             }
         }
         return result
+    }
+
+    /** O jogo como a classificação o vê; nulo = não conta. */
+    fun effective(encounter: Encounter): Encounter? = when {
+        encounter.ending == MatchEnding.CANCELLED -> null
+        rules.absence == AbsencePolicy.ANNUL_MATCH -> encounter.takeIf { !it.ending.removesLoser }
+        (encounter.sideA + encounter.sideB).none { it in excluded } -> encounter
+        rules.absence == AbsencePolicy.ANNUL_ALL -> null
+        else -> reverted(encounter)
+    }
+
+    /** Quem faltou neste jogo, quando dá para saber. */
+    private fun absentIn(encounter: Encounter): Set<Long> = encounter.absent.ifEmpty {
+        Side.entries.filter { it != encounter.winner }
+            .mapNotNull { (if (it == Side.A) encounter.sideA else encounter.sideB).singleOrNull() }.toSet()
+    }
+
+    /** `ANNUL_MATCH`: derrota só para quem faltou. A saída com atestado não custa games. */
+    private fun addAbsence(encounter: Encounter, result: Map<Long, MutableList<Line>>) {
+        val absent = absentIn(encounter)
+        val counted = if (encounter.ending == MatchEnding.EXCUSED_WITHDRAWAL) encounter.copy(sheet = null) else encounter
+        for (side in Side.entries) {
+            val own = (if (side == Side.A) encounter.sideA else encounter.sideB).filter { it in absent }
+            val others = if (side == Side.A) encounter.sideB else encounter.sideA
+            own.forEach { result[it]?.add(lineOf(counted, side, others)) }
+        }
     }
 
     /** `REVERT_ALL`: o jogo vira derrota de quem saiu, pelo placar padrão. */
@@ -271,7 +357,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
             if (criterion.onlyForTwo && block.size > 2) continue
             val values = valuesOf(criterion, block, above)
             if (values.values.toSet().size < 2) continue
-            record(TieStep(criterion.metric, criterion.scope, values))
+            record(TieStep(criterion.metric, criterion.scope, values, averages && criterion.metric in AVERAGED))
             val groups = block.groupBy { values.getValue(it) }.entries
                 .sortedWith { x, y -> if (criterion.metric.lowerIsBetter) x.key.compareTo(y.key) else y.key.compareTo(x.key) }
                 .map { it.value }
@@ -303,7 +389,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
     }
 
     private fun value(metric: Metric, id: Long, sum: Sum, points: Ratio, above: Long?): Ratio = when (metric) {
-        Metric.POINTS -> perMatch(points, sum)
+        Metric.POINTS -> perMatch(points, sum, restsCounted(id))
         Metric.POINTS_PERCENTAGE -> if (sum.possible == Ratio.ZERO) Ratio.ZERO else points * Ratio.of(sum.possible.den, sum.possible.num)
         Metric.WINS -> perMatch(winsOf(sum), sum)
         Metric.HEAD_TO_HEAD -> Ratio.ZERO
@@ -340,8 +426,12 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         Metric.DRAW -> Ratio.of(drawOrder.getValue(id))
     }
 
-    private fun perMatch(value: Ratio, sum: Sum): Ratio =
-        if (!rules.perMatchAverage) value else if (sum.played == 0) Ratio.ZERO else value / sum.played.toLong()
+    private fun perMatch(value: Ratio, sum: Sum, rests: Int = 0): Ratio =
+        if (!averages) value else if (sum.played == 0) Ratio.ZERO else value / (sum.played + rests).toLong()
+
+    /** A folga compensada soma pontos; então também entra no divisor. */
+    private fun restsCounted(id: Long): Int =
+        if (rules.restCompensation == RestCompensation.NONE) 0 else input.rests[id] ?: 0
 
     private fun winsOf(sum: Sum): Ratio =
         if (rules.drawAsHalfWin) Ratio.of(sum.wins * 2L + sum.draws, 2) else Ratio.of(sum.wins)
@@ -369,5 +459,12 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
             if (values.values.toSet().size > 1) return values
         }
         return none
+    }
+
+    private companion object {
+        val AVERAGED = setOf(
+            Metric.POINTS, Metric.WINS, Metric.SET_DIFFERENCE, Metric.SETS_WON, Metric.UNIT_DIFFERENCE,
+            Metric.UNITS_FOR, Metric.UNITS_AGAINST,
+        )
     }
 }

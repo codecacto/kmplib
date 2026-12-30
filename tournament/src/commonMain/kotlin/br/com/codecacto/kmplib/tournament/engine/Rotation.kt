@@ -1,5 +1,6 @@
 package br.com.codecacto.kmplib.tournament.engine
 
+import br.com.codecacto.kmplib.tournament.Side
 import br.com.codecacto.kmplib.tournament.shuffledBy
 
 /** Dupla [a1]+[a2] contra [b1]+[b2]. */
@@ -119,6 +120,35 @@ object Rotation {
             state.register(round, resting)
             RotationRound(index + 1, round, players.filter { it in resting })
         }
+    }
+
+    /**
+     * Troca de atleta no meio do rodízio: [entering] fica com o lugar de [leaving] em TODOS os jogos e assume os
+     * resultados dele. É a saída preferida quando alguém não pode continuar; sem substituto, lance W.O. com
+     * [Encounter.absent]. Quem guarda o lugar por número só precisa trocar a pessoa daquele número.
+     */
+    fun substitute(rounds: List<RotationRound>, leaving: Long, entering: Long): List<RotationRound> {
+        val players = rounds.flatMap { round -> round.games.flatMap { it.players } + round.resting }.toSet()
+        require(leaving in players) { "$leaving is not in the rotation" }
+        require(entering !in players) { "$entering is already in the rotation" }
+        fun swap(id: Long) = if (id == leaving) entering else id
+        return rounds.map { round ->
+            round.copy(
+                games = round.games.map { PairGame(swap(it.a1), swap(it.a2), swap(it.b1), swap(it.b2)) },
+                resting = round.resting.map(::swap),
+            )
+        }
+    }
+
+    /** Jogo que não aconteceu porque [absent] faltou. Sem faltosos do outro lado, ele "vence", mas nada conta para ele. */
+    fun walkover(game: PairGame, absent: Set<Long>, scoring: ScoringRules? = null): Encounter {
+        require(absent.isNotEmpty() && game.players.containsAll(absent)) { "absent players must be in the game" }
+        val a = game.sideA.any { it in absent }
+        val winner = if (a && game.sideB.any { it in absent }) null else if (a) Side.B else Side.A
+        return Encounter(
+            game.sideA, game.sideB, winner, winner?.let { scoring?.walkoverSheet()?.from(it) },
+            if (winner == null) MatchEnding.DOUBLE_WALKOVER else MatchEnding.WALKOVER, absent = absent,
+        )
     }
 
     /** Resultado de um jogo do rodízio para [Ranking]. */

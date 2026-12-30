@@ -87,6 +87,13 @@ enum class AbsencePolicy {
 
     /** Todos os jogos dele viram derrota pelo placar padrão. */
     REVERT_ALL,
+
+    /**
+     * Só o jogo que não aconteceu é anulado; tudo o que foi jogado vale. Para quem faltou ([Encounter.absent]) o jogo
+     * vira derrota; para o parceiro e os adversários, não existe. Como alguém fica com jogos a menos, a classificação
+     * passa a comparar a MÉDIA por jogo. Desclassificado fica fora da disputa. É o padrão dos rodízios individuais.
+     */
+    ANNUL_MATCH,
 }
 
 /**
@@ -154,5 +161,18 @@ data class RankingRules(
     init {
         require(criteria.isNotEmpty()) { "criteria must not be empty" }
         require(superTieBreakUnits in 0..1)
+    }
+
+    /**
+     * Desempate na ordem escolhida pelo organizador, em qualquer formato. O critério que abre a tabela (pontos ou
+     * vitórias) continua o primeiro; o confronto direto vale quando há só dois empatados. A ordem é seguida à risca:
+     * [directWhenTwoRemain] é desligado. Lista vazia não muda nada.
+     */
+    fun withTieBreakers(order: List<Metric>): RankingRules {
+        val opening = criteria.first()
+        val chosen = order.distinct().filter { it != opening.metric }.map {
+            if (it == Metric.HEAD_TO_HEAD) Criterion(it, Scope.AMONG_TIED, onlyForTwo = true) else Criterion(it)
+        }
+        return if (chosen.isEmpty()) this else copy(criteria = listOf(opening) + chosen, directWhenTwoRemain = false)
     }
 }

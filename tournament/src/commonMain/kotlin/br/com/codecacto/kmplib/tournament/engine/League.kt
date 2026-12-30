@@ -16,7 +16,93 @@ enum class LeagueAbandonment {
 /** Zona da tabela (acesso, rebaixamento), por posição. O nome é do app. */
 data class LeagueZone(val key: String, val positions: IntRange)
 
+/**
+ * Uma rodada da liga. Dias corridos, na mesma contagem do `day` de [CircuitResult] (epoch day, por exemplo).
+ *
+ * @property lastDay prazo para jogar.
+ * @property postponed jogos com prazo próprio: id do jogo → último dia.
+ */
+data class LeagueRound(
+    val number: Int,
+    val firstDay: Int,
+    val lastDay: Int,
+    val matchIds: List<String>,
+    val resting: List<Long> = emptyList(),
+    val postponed: Map<String, Int> = emptyMap(),
+) {
+    init {
+        require(firstDay <= lastDay) { "a round must not end before it starts" }
+        require(postponed.keys.all { it in matchIds }) { "a postponed match is not in round $number" }
+    }
+
+    fun deadlineOf(matchId: String): Int = postponed[matchId] ?: lastDay
+}
+
+enum class LeagueRoundState {
+    /** Ainda não começou, e nenhum jogo foi lançado. */
+    UPCOMING,
+    OPEN,
+
+    /** Passou o prazo de algum jogo sem resultado. */
+    LATE,
+    DONE,
+}
+
+/** @property missing jogos sem resultado. [late] são os que passaram do prazo. */
+data class LeagueRoundStatus(val state: LeagueRoundState, val missing: List<String>, val late: List<String>)
+
 object League {
+
+    /**
+     * Calendário das rodadas: a 1ª começa em [firstDay] e cada uma dura [daysPerRound]. O organizador muda o que
+     * quiser com `copy`; grave o resultado, porque a tabela não guarda datas.
+     */
+    fun calendar(plan: CompetitionPlan, firstDay: Int, daysPerRound: Int = 7): List<LeagueRound> {
+        requireIn("daysPerRound", daysPerRound, 1..366)
+        val group = groupOf(plan)
+        return plan.matches.groupBy { it.round }.toList().sortedBy { it.first }.map { (number, matches) ->
+            val start = (firstDay + (number - 1L) * daysPerRound).saturated()
+            val playing = matches.flatMap { listOf(it.home, it.away) }.toSet()
+            LeagueRound(
+                number, start, (start + daysPerRound - 1L).saturated(), matches.map { it.id },
+                group.participants.filter { Slot.Participant(it) !in playing },
+            )
+        }
+    }
+
+    fun statusOf(round: LeagueRound, results: List<MatchReport>, today: Int): LeagueRoundStatus {
+        val reported = results.map { it.matchId }.toSet()
+        val missing = round.matchIds.filter { it !in reported }
+        val late = missing.filter { today > round.deadlineOf(it) }
+        val state = when {
+            missing.isEmpty() -> LeagueRoundState.DONE
+            late.isNotEmpty() -> LeagueRoundState.LATE
+            today < round.firstDay && missing.size == round.matchIds.size -> LeagueRoundState.UPCOMING
+            else -> LeagueRoundState.OPEN
+        }
+        return LeagueRoundStatus(state, missing, late)
+    }
+
+    /**
+     * Tabela depois da rodada [round]: só entram os jogos dela e das anteriores. Um W.O. posterior não muda a
+     * tabela de antes; jogo adiado entra na tabela da rodada DELE quando for lançado.
+     */
+    fun tableAfter(
+        plan: CompetitionPlan,
+        results: List<MatchReport>,
+        round: Int,
+        context: StandingsContext = StandingsContext(),
+    ): List<RankingRow> {
+        groupOf(plan)
+        requireIn("round", round, 1..plan.matches.maxOf { it.round })
+        val until = plan.matches.filter { it.round <= round }.map { it.id }.toSet()
+        return plan.resolve(results.filter { it.matchId in until }, context).groups.single().rows
+    }
+
+    private fun groupOf(plan: CompetitionPlan): PlanGroup {
+        require(plan.groups.size == 1 && plan.brackets.isEmpty()) { "a league is a single group without knockout" }
+        return plan.groups.single()
+    }
 
     /**
      * Resultados da liga depois que [participant] abandona. Devolve a lista INTEIRA, pronta para gravar;

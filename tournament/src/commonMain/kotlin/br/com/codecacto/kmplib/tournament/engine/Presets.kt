@@ -65,6 +65,12 @@ object ScoringPresets {
     /** Melhor de 7, 11 pontos. ITTF 2026. */
     val TABLE_TENNIS_BEST_OF_SEVEN = ScoringRules.PointSets(setsToWin = 4, pointsPerSet = 11)
 
+    /**
+     * Melhor de 3 a 21, diferença de 2 e teto em 30 (30 a 29 vale). Regras do badminton da BWF, lei 7. **NÃO
+     * CONFERIDO**: o texto da BWF não foi lido.
+     */
+    val BADMINTON = ScoringRules.PointSets(setsToWin = 2, pointsPerSet = 21, cap = 30)
+
     /** Melhor de 3 a 11. USA Pickleball 2025, 12.B. */
     val PICKLEBALL = ScoringRules.PointSets(setsToWin = 2, pointsPerSet = 11)
 
@@ -309,18 +315,21 @@ object RankingPresets {
 
     // ---- Rodízios individuais -----------------------------------------------------------------
 
-    /** Super 8, 12 e 16: vitórias, saldo, games pró e confronto direto. Convenção de mercado, sem norma oficial. */
+    /**
+     * Super 8, 12 e 16: vitórias, saldo, games pró e confronto direto; W.O. anula só aquele jogo. Convenção de
+     * mercado, sem norma oficial. Outra ordem de desempate: [RankingRules.withTieBreakers].
+     */
     val SUPER_INDIVIDUAL = RankingRules(
         points = WINS_ONLY,
         criteria = all(Metric.WINS, Metric.UNIT_DIFFERENCE, Metric.UNITS_FOR) + DIRECT,
-        absence = AbsencePolicy.ANNUL_ALL,
+        absence = AbsencePolicy.ANNUL_MATCH,
     )
 
     /** Americano e mexicano: pontos somados pelo atleta; quem folga leva a própria média. Convenção. */
     val AMERICANO = RankingRules(
         points = PointsTable(unitsAsPoints = true),
         criteria = all(Metric.POINTS, Metric.WINS) + DIRECT + all(Metric.UNIT_DIFFERENCE),
-        absence = AbsencePolicy.ANNUL_ALL,
+        absence = AbsencePolicy.ANNUL_MATCH,
         drawAsHalfWin = true,
         restCompensation = RestCompensation.OWN_AVERAGE,
     )

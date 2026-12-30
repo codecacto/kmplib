@@ -24,6 +24,12 @@ object Berger {
         }
     }
 
+    /** Quantas rodadas tem o todos contra todos completo. Com número ímpar, cada um folga uma vez por turno. */
+    fun roundCount(participants: Int, doubleRound: Boolean = false): Int {
+        requireIn("participants", participants, 2..EngineLimits.MAX_ROUND_ROBIN)
+        return (participants + participants % 2 - 1) * if (doubleRound) 2 else 1
+    }
+
     /**
      * @param doubleRound turno e returno, com o mando trocado no returno.
      * @param decisiveLast quantos classificam. Com 1, a última rodada tem 1º × 2º; com 2, tem 2º × 3º

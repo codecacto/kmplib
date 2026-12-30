@@ -5,6 +5,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class ScoringRulesTest {
     private fun ScoringRules.winner(vararg sets: Pair<Int, Int>) = (check(ScoreSheet.sets(*sets)) as? SheetCheck.Valid)?.winner
@@ -83,12 +84,24 @@ class ScoringRulesTest {
         assertEquals(SheetError.INVALID_SET, capped.error(16 to 15))
     }
 
+    /** Teto de 30: 30 a 29 fecha o game; 31 não existe. */
+    @Test
+    fun badminton() {
+        val rules = ScoringPresets.BADMINTON
+        for ((a, b) in listOf(21 to 19, 22 to 20, 29 to 27, 30 to 28, 30 to 29)) {
+            assertEquals(SheetCheck.Valid(Side.A), rules.check(ScoreSheet.sets(a to b, a to b)), "$a a $b")
+            assertTrue(rules.keypad().regular.limits!!.accepts(b, a), "$b a $a")
+        }
+        for (score in listOf(21 to 20, 29 to 28, 30 to 27, 31 to 29, 31 to 30)) assertEquals(SheetError.INVALID_SET, rules.error(score), "$score")
+        assertEquals(SheetCheck.Valid(Side.B), rules.check(ScoreSheet.sets(30 to 29, 29 to 30, 29 to 30)))
+    }
+
     @Test
     fun drawInTheKnockoutNeedsADecision() {
         val rules = ScoringPresets.football()
         val draw = ScoreSheet.Goals(1, 1)
         assertEquals(SheetCheck.Valid(null), rules.check(draw))
-        assertEquals(SheetError.DRAW_NOT_ALLOWED, rules.error(draw, true))
+        assertEquals(SheetError.PENALTIES_REQUIRED, rules.error(draw, true))
         assertEquals(SheetCheck.Valid(Side.B), rules.check(draw.copy(penaltiesA = 3, penaltiesB = 4), true))
         assertEquals(SheetCheck.Valid(Side.A), rules.check(draw.copy(penaltiesA = 8, penaltiesB = 7), true))
         for ((a, b) in listOf(4 to 4, 8 to 6, 3 to null, null to 3)) {
@@ -112,7 +125,10 @@ class ScoringRulesTest {
         assertEquals(SheetCheck.Valid(Side.B), campaign.check(draw, true, Side.B))
         assertEquals(SheetError.DRAW_NOT_ALLOWED, campaign.error(draw, true))
         assertEquals(SheetError.PENALTIES_NOT_ALLOWED, campaign.error(draw.copy(penaltiesA = 1, penaltiesB = 0), true))
-        assertEquals(SheetError.DRAW_NOT_ALLOWED, ScoringPresets.BASKETBALL.error(ScoreSheet.Goals(80, 80)))
+        assertEquals(SheetError.EXTRA_TIME_REQUIRED, ScoringPresets.BASKETBALL.error(ScoreSheet.Goals(80, 80)))
+        assertEquals(SheetError.DRAW_NOT_ALLOWED, ScoringPresets.BASKETBALL.error(ScoreSheet.Goals(80, 80, 5, 5)))
+        assertEquals(SheetError.EXTRA_TIME_REQUIRED, futsal.error(draw, true))
+        assertEquals(SheetError.PENALTIES_REQUIRED, futsal.error(draw.copy(extraA = 1, extraB = 1), true))
         assertEquals(SheetCheck.Valid(Side.A), ScoringPresets.BASKETBALL.check(ScoreSheet.Goals(80, 80, 9, 5)))
     }
 
@@ -121,6 +137,8 @@ class ScoringRulesTest {
         val americano = ScoringPresets.AMERICANO
         assertEquals(SheetCheck.Valid(Side.A), americano.check(ScoreSheet.Goals(15, 9)))
         assertEquals(SheetCheck.Valid(null), americano.check(ScoreSheet.Goals(12, 12)))
+        assertEquals(SheetError.WINNER_REQUIRED, americano.error(ScoreSheet.Goals(12, 12), true))
+        assertEquals(SheetError.WINNER_REQUIRED, ScoringPresets.CHESS.error(ScoreSheet.Totals(1, 1, 0, 0), true))
         assertEquals(SheetError.WRONG_TOTAL, americano.error(ScoreSheet.Goals(15, 10)))
         assertEquals(SheetError.NEGATIVE, americano.error(ScoreSheet.Goals(25, -1)))
         assertEquals(SheetError.WRONG_KIND, americano.error(ScoreSheet.sets(6 to 0)))

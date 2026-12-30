@@ -135,6 +135,8 @@ data class Placement(val from: Int, val to: Int, val participants: List<Long>)
  * Fotografia da competição com os resultados aplicados.
  *
  * @property notes inclui o que só se descobre quando os grupos terminam.
+ * @property annulled jogos de grupo que não contam para ninguém: os que a ausência de alguém anulou (com ou sem
+ *   resultado lançado) e os cancelados. Os que ainda não tinham resultado não precisam ser jogados.
  */
 class Resolution internal constructor(
     val matches: List<ResolvedMatch>,
@@ -143,6 +145,10 @@ class Resolution internal constructor(
     /** Última posição da faixa em que cada um caiu: diz a FASE a que chegou, sem separar quem faltou. */
     internal val phaseEnds: Map<Long, Int>,
     val notes: Set<PlanNote>,
+    val annulled: Set<String>,
+    /** O jogo de grupo como a classificação o vê; nulo = não conta. Só dos que têm resultado. */
+    internal val effective: Map<String, Encounter?>,
+    private val overall: List<Placement>,
 ) {
     private val byId = matches.associateBy { it.match.id }
 
@@ -151,6 +157,14 @@ class Resolution internal constructor(
 
     /** Colocações já definidas da chave, da melhor para a pior. Cresce de baixo para cima. */
     fun placements(bracket: Int = 0): List<Placement> = placementsByBracket[bracket]
+
+    /**
+     * Colocação de TODOS, inclusive de quem saiu nos grupos: primeiro a chave principal, depois a prata, depois quem
+     * não passou, do melhor para o pior colocado no grupo (os 3ºs antes dos 4ºs) e, entre os de mesma posição, pela
+     * campanha ([StandingsContext.cross]). Empatados até o sorteio dividem a posição. Quem foi excluído fecha a lista.
+     * Quem saiu nos grupos só aparece quando TODOS os grupos terminam; a chave, conforme se define.
+     */
+    fun finalPlacements(): List<Placement> = overall
 
     val isFinished: Boolean get() = matches.all { it.state.isSettled } && groups.all { it.complete }
 }
@@ -164,6 +178,13 @@ data class UndoneMatch(
 )
 
 /**
+ * Resultado de grupo que valia e deixou de valer.
+ *
+ * @property winnerAfter com [AbsencePolicy.REVERT_ALL], quem passa a vencer. Nulo = anulado.
+ */
+data class LostResult(val matchId: String, val home: Long?, val away: Long?, val winnerBefore: Long?, val winnerAfter: Long?)
+
+/**
  * O que a correção de um resultado provoca, como dado. Nada é gravado.
  *
  * @property undone jogos JÁ encerrados cujos participantes mudam: o resultado deles deixa de valer.
@@ -171,6 +192,10 @@ data class UndoneMatch(
  * @property changed jogos ainda sem resultado que passam a ter outros participantes.
  * @property after a competição depois de corrigir e desfazer.
  * @property results resultados que sobram; é o que o servidor grava se a pessoa confirmar.
+ * @property lostResults jogos de grupo que CONTINUAM gravados mas deixam de contar (ou viram): é aqui que se vê quem
+ *   perde uma vitória porque OUTRO faltou.
+ * @property annulled jogos de grupo ainda sem resultado que não precisam mais ser jogados.
+ * @property standings participantes cuja linha na classificação muda.
  */
 data class CorrectionImpact(
     val undone: List<UndoneMatch>,
@@ -178,7 +203,16 @@ data class CorrectionImpact(
     val changed: List<UndoneMatch>,
     val after: Resolution,
     val results: List<MatchReport>,
+    val lostResults: List<LostResult> = emptyList(),
+    val annulled: List<String> = emptyList(),
+    val standings: List<StandingChange> = emptyList(),
 )
+
+/**
+ * @property reports W.O. (ou o desfecho pedido) de cada jogo que falta ao participante. Já estão em `impact.results`.
+ * @property waiting jogos dele que ainda esperam adversário: lance o W.O. quando o adversário aparecer.
+ */
+data class WithdrawalImpact(val reports: List<MatchReport>, val waiting: List<String>, val impact: CorrectionImpact)
 
 /**
  * Uma competição inteira como DADO: jogos, vagas, grupos e chaves. Não guarda resultado nenhum; a
@@ -202,7 +236,8 @@ data class CompetitionPlan(
         PlanResolver(this, results, context).run()
 
     /**
-     * Mostra o que muda se o resultado de [matchId] passar a ser [correction] (nulo = apagar).
+     * Mostra o que muda se o resultado de [matchId] passar a ser [correction] (nulo = apagar). Serve igual para lançar
+     * um W.O. ou uma desclassificação: olhe `lostResults`, `annulled` e `standings` além dos jogos desfeitos.
      *
      * @param started jogos em andamento, sem resultado ainda.
      */
@@ -214,13 +249,74 @@ data class CompetitionPlan(
         started: Set<String> = emptySet(),
     ): CorrectionImpact {
         require(correction == null || correction.matchId == matchId) { "correction must be for $matchId" }
+        require(matches.any { it.id == matchId }) { "Unknown match: $matchId" }
+        return impactOf(results, results.filter { it.matchId != matchId } + listOfNotNull(correction), setOf(matchId), context, started)
+    }
+
+    /** O mesmo de [previewCorrection] para vários resultados de uma vez ([League.abandon], por exemplo). */
+    fun previewResults(
+        results: List<MatchReport>,
+        proposed: List<MatchReport>,
+        context: StandingsContext = StandingsContext(),
+        started: Set<String> = emptySet(),
+    ): CorrectionImpact {
+        val old = results.associateBy { it.matchId }
+        val new = proposed.associateBy { it.matchId }
+        return impactOf(results, proposed, (old.keys + new.keys).filter { old[it] != new[it] }.toSet(), context, started)
+    }
+
+    /**
+     * Efeito de um participante DEIXAR a competição: todos os jogos dele que faltam recebem [ending], inclusive os
+     * que surgem por causa disso (repescagem). O que já jogou segue [RankingRules.absence].
+     *
+     * @param scoring regra da categoria, para o placar padrão do W.O.
+     */
+    fun previewWithdrawal(
+        results: List<MatchReport>,
+        participant: Long,
+        ending: MatchEnding = MatchEnding.WALKOVER,
+        scoring: ScoringRules? = null,
+        context: StandingsContext = StandingsContext(),
+        started: Set<String> = emptySet(),
+    ): WithdrawalImpact {
+        require(ending.removesLoser && ending != MatchEnding.DOUBLE_WALKOVER) { "$ending is not a withdrawal" }
+        require(groups.any { participant in it.participants } || matches.any { Slot.Participant(participant) in listOf(it.home, it.away) }) {
+            "unknown participant: $participant"
+        }
+        var current = results
+        val reports = mutableListOf<MatchReport>()
+        var state = resolve(current, context)
+        while (true) {
+            val next = state.matches.firstOrNull {
+                (it.state == MatchState.READY || it.state == MatchState.NEEDS_WINNER) && it.match.id !in state.annulled &&
+                    (it.home.participantId == participant || it.away.participantId == participant)
+            } ?: break
+            val winner = if (next.home.participantId == participant) Side.B else Side.A
+            val id = next.match.id
+            val report = (scoring?.walkover(id, winner) ?: MatchReport(id, winner, MatchEnding.WALKOVER)).copy(ending = ending)
+            reports += report
+            current = current.filter { it.matchId != id } + report
+            state = resolve(current, context)
+        }
+        val waiting = state.matches.filter {
+            it.state == MatchState.WAITING && (it.home.participantId == participant || it.away.participantId == participant)
+        }.map { it.match.id }
+        return WithdrawalImpact(reports, waiting, impactOf(results, current, reports.map { it.matchId }.toSet(), context, started))
+    }
+
+    private fun impactOf(
+        results: List<MatchReport>,
+        proposed: List<MatchReport>,
+        touched: Set<String>,
+        context: StandingsContext,
+        started: Set<String>,
+    ): CorrectionImpact {
         val before = resolve(results, context)
-        before[matchId]
-        var current = results.filter { it.matchId != matchId } + listOfNotNull(correction)
+        var current = proposed
         var after = resolve(current, context)
         // Desfazer um jogo pode desfazer o seguinte: repete até estabilizar.
         while (true) {
-            val stale = current.filter { it.matchId != matchId && differs(before[it.matchId], after[it.matchId]) }
+            val stale = current.filter { it.matchId !in touched && differs(before[it.matchId], after[it.matchId]) }
                 .map { it.matchId }.toSet()
             if (stale.isEmpty()) break
             current = current.filter { it.matchId !in stale }
@@ -228,7 +324,7 @@ data class CompetitionPlan(
         }
         val kept = current.map { it.matchId }.toSet()
         val reported = results.map { it.matchId }.toSet()
-        val different = matches.filter { it.id != matchId && it.id !in kept && differs(before[it.id], after[it.id]) }
+        val different = matches.filter { it.id !in touched && it.id !in kept && differs(before[it.id], after[it.id]) }
             .map { undone(before[it.id], after[it.id]) }
         return CorrectionImpact(
             undone = different.filter { it.matchId in reported },
@@ -236,8 +332,20 @@ data class CompetitionPlan(
             changed = different.filter { it.matchId !in reported && it.matchId !in started },
             after = after,
             results = current,
+            lostResults = lostResults(before, after, touched),
+            annulled = (after.annulled - before.annulled).filter { it !in kept }.sortedBy { id -> matches.indexOfFirst { it.id == id } },
+            standings = before.groups.zip(after.groups).flatMap { (old, new) -> standingChanges(new.index, old.rows, new.rows) },
         )
     }
+
+    private fun lostResults(before: Resolution, after: Resolution, touched: Set<String>): List<LostResult> =
+        matches.filter { it.id !in touched && it.id in after.effective }.mapNotNull { match ->
+            val old = before.effective[match.id] ?: return@mapNotNull null
+            val new = after.effective[match.id]
+            if (old == new) null else LostResult(match.id, old.sideA.single(), old.sideB.single(), old.winnerId(), new?.winnerId())
+        }
+
+    private fun Encounter.winnerId(): Long? = winner?.let { (if (it == Side.A) sideA else sideB).single() }
 
     private fun differs(a: ResolvedMatch, b: ResolvedMatch): Boolean =
         a.home != b.home || a.away != b.away || (a.state == MatchState.NOT_NEEDED) != (b.state == MatchState.NOT_NEEDED)
@@ -263,7 +371,12 @@ internal class PlanResolver(
         reports.keys.forEach { require(it in matches) { "Unknown match: $it" } }
     }
 
-    private class GroupData(val group: ResolvedGroup, val ranked: RankedGroup)
+    private class GroupData(
+        val group: ResolvedGroup,
+        val ranked: RankedGroup,
+        val annulled: Set<String>,
+        val effective: Map<String, Encounter?>,
+    )
 
     private val groups: List<GroupData> by lazy { plan.groups.map(::resolveGroup) }
     private val crossings: Map<Int, List<Slot>?> by lazy { plan.crossings.associate { it.index to resolveCrossing(it) } }
@@ -273,7 +386,13 @@ internal class PlanResolver(
     fun run(): Resolution {
         val resolved = plan.matches.map { resolve(it.id) }
         val placements = plan.brackets.map(::placementsOf)
-        return Resolution(resolved, groups.map { it.group }, placements, phaseEnds, notes)
+        val overall = overallPlacements(placements)
+        return Resolution(
+            resolved, groups.map { it.group }, placements, phaseEnds, notes,
+            annulled = groups.flatMap { it.annulled }.toSet(),
+            effective = groups.fold(emptyMap()) { acc, group -> acc + group.effective },
+            overall = overall,
+        )
     }
 
     // ---- Jogos --------------------------------------------------------------------------------
@@ -375,8 +494,10 @@ internal class PlanResolver(
                 val (home, away) = resolve(match.id).let { it.home.participantId to it.away.participantId }
                 listOfNotNull(home.takeIf { report.winner != Side.A }, away.takeIf { report.winner != Side.B })
             }.toSet()
-        val dropsRemoved = rules.absence != AbsencePolicy.STANDARD_SCORE
+        val dropsRemoved = rules.absence == AbsencePolicy.ANNUL_ALL || rules.absence == AbsencePolicy.REVERT_ALL
         var complete = true
+        val dropped = mutableSetOf<String>()
+        val reported = HashMap<String, Encounter>()
         val encounters = games.mapNotNull { game ->
             val resolved = resolve(game.id)
             val home = resolved.home.participantId
@@ -387,15 +508,16 @@ internal class PlanResolver(
             }
             val report = reports[game.id]
             when {
-                report != null -> encounterOf(home, away, report)
+                report != null -> encounterOf(home, away, report).also { reported[game.id] = it }
                 dropsRemoved && (home in removed || away in removed) ->
                     Encounter(listOf(home), listOf(away), null, ending = MatchEnding.DOUBLE_WALKOVER)
                         .takeIf { rules.absence == AbsencePolicy.REVERT_ALL }
                         ?.copy(winner = if (home in removed) Side.B else Side.A, ending = MatchEnding.WALKOVER)
+                        .also { dropped += game.id }
                 else -> null.also { complete = false }
             }
         }
-        val rows = Ranking.compute(
+        val engine = RankingEngine(
             RankingInput(
                 participants = group.participants,
                 encounters = encounters,
@@ -406,7 +528,12 @@ internal class PlanResolver(
             ),
             rules,
         )
-        return GroupData(ResolvedGroup(group.index, rows, complete), RankedGroup(rows, encounters))
+        val rows = engine.run()
+        val effective = reported.mapValues { engine.effective(it.value) }
+        return GroupData(
+            ResolvedGroup(group.index, rows, complete), RankedGroup(rows, encounters),
+            annulled = dropped + effective.filterValues { it == null }.keys, effective = effective,
+        )
     }
 
     private fun encounterOf(home: Long, away: Long, report: MatchReport) = Encounter(
@@ -455,6 +582,40 @@ internal class PlanResolver(
     }
 
     // ---- Colocações ---------------------------------------------------------------------------
+
+    private fun overallPlacements(byBracket: List<List<Placement>>): List<Placement> {
+        val result = mutableListOf<Placement>()
+        val placed = mutableSetOf<Long>()
+        plan.brackets.forEachIndexed { position, bracket ->
+            if (bracket.kind == BracketKind.CONSOLATION) return@forEachIndexed
+            val entries = bracket.entries.map(::stateOf)
+            val offset = placed.size
+            result += byBracket[position].map { it.copy(from = it.from + offset, to = it.to + offset) }
+            if (SlotState.Pending in entries) return result
+            placed += entries.mapNotNull { it.participantId }
+        }
+        if (groups.any { !it.group.complete }) return result
+        fun add(people: List<Long>) {
+            if (people.isEmpty()) return
+            result += Placement(placed.size + 1, placed.size + people.size, people)
+            placed += people
+        }
+        val ordered = groups.mapIndexed { index, data ->
+            // No grupo de 4 modificado, a posição vem dos jogos, não da tabela.
+            val places = plan.groups[index].places?.mapNotNull { stateOf(it).participantId }.orEmpty()
+            RankedGroup(data.group.rows.sortedBy { row -> places.indexOf(row.participantId).let { if (it < 0) places.size else it } }, data.ranked.encounters)
+        }
+        for (place in 1..(ordered.maxOfOrNull { it.rows.size } ?: 0)) {
+            val rows = CrossGroupRanking.rank(
+                ordered, place, context.rules, context.cross, SeededRandom.derive(context.seed, -place), context.externalRank,
+            ).filter { it.participantId !in placed }
+            // Quem só o sorteio separaria divide a posição.
+            rows.groupBy { row -> row.explanation.lastOrNull()?.takeIf { it.metric == Metric.DRAW }?.tied ?: row.participantId }
+                .values.forEach { tied -> add(tied.map { it.participantId }) }
+        }
+        add(groups.flatMap { it.group.rows }.map { it.participantId }.filter { it !in placed })
+        return result
+    }
 
     private fun placementsOf(bracket: PlanBracket): List<Placement> {
         val entries = bracket.entries.map(::stateOf)

@@ -5,6 +5,28 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.417.0 — torneio: W.O. no rodízio, efeito antes de aplicar, suspensão, artilharia e liga por rodadas (2026-12-30)
+
+> Pacote `tournament.engine`. Tudo compila como na 2.416.2. **Três comportamentos mudam** (os três primeiros itens).
+
+- **W.O. no Super individual e no americano anula só aquele jogo** (`AbsencePolicy.ANNUL_MATCH`, novo padrão de `SUPER_INDIVIDUAL` e
+  `AMERICANO`). O que foi jogado vale; quem faltou leva derrota; parceiro e adversários não ganham nem perdem. Havendo jogo anulado, a
+  classificação compara a média por jogo (`TieStep.perMatch`). Informe quem faltou em `Encounter.absent` (ou use `Rotation.walkover`).
+  Antes, um W.O. apagava todos os jogos do ausente, inclusive as vitórias dos parceiros dele.
+- **Empate no mata-mata diz o que falta:** `EXTRA_TIME_REQUIRED`, `PENALTIES_REQUIRED` ou `WINNER_REQUIRED`, no lugar de `DRAW_NOT_ALLOWED`.
+- **Empate no mata-mata de `FixedTotal` e `Outcome` com placar** passou a ser recusado; era aceito e travava a chave em `NEEDS_WINNER`.
+- **Efeito antes de aplicar:** `CorrectionImpact` ganhou `lostResults`, `annulled` e `standings`; `previewWithdrawal` (quem sai da competição),
+  `previewResults` (vários resultados) e `Ranking.preview` (suíço e rodízios). `Resolution.annulled` lista os jogos que não contam.
+- **`Rotation.substitute`:** o substituto fica com o lugar e com os resultados.
+- **`Discipline.compute`:** suspensão por vermelho, segundo amarelo e série de amarelos, com quantidades, zeragem por fase e W.O.
+  configuráveis; diz quem está fora de cada jogo e por quê. `DisciplineRules.NONE` desliga.
+- **`TopScorers.rank`:** artilharia com critérios de desempate em ordem.
+- **`RankingRules.withTieBreakers(ordem)`:** aplica a ordem do organizador em qualquer formato.
+- **`ScoringPresets.BADMINTON`:** melhor de 3 a 21, teto em 30 (30 a 29 vale).
+- **`Resolution.finalPlacements()`:** colocação de todos, inclusive de quem saiu nos grupos.
+- **Liga por rodadas:** `GroupStage.roundRobin(ids, rounds = 3)` limita a tabela; `League.calendar`, `statusOf` (prazo, atraso, jogo adiado) e
+  `tableAfter`; `Berger.roundCount` dá o máximo.
+
 ## 2.416.2 — torneio: ausência dupla não some com o jogo seguinte nem empata quem jogou com quem faltou (2026-12-30)
 
 > **Correção** no pacote `tournament.engine`. Chave sem ausência dupla não muda.

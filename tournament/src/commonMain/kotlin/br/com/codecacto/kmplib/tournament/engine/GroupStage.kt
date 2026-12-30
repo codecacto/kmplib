@@ -245,10 +245,25 @@ object GroupStage {
         return groups
     }
 
-    /** Todos contra todos, em grupo único. A classificação do grupo 0 é a final. */
-    fun roundRobin(ids: List<Long>, doubleRound: Boolean = false, decisiveMatchLast: Boolean = false): CompetitionPlan {
+    /**
+     * Todos contra todos, em grupo único. A classificação do grupo 0 é a final.
+     *
+     * @param rounds joga só as primeiras rodadas (liga curta): 3 rodadas com 6 inscritos são 9 jogos, 3 para cada um.
+     *   Nulo = todas. No máximo [Berger.roundCount]. Com número ímpar de inscritos há folga, e a liga curta deixa
+     *   alguém com um jogo a menos.
+     */
+    fun roundRobin(
+        ids: List<Long>,
+        doubleRound: Boolean = false,
+        decisiveMatchLast: Boolean = false,
+        rounds: Int? = null,
+    ): CompetitionPlan {
         val group = PlanGroup(0, ids)
-        return CompetitionPlan(roundRobinMatches(group, doubleRound, 1.takeIf { decisiveMatchLast }), listOf(group))
+        val matches = roundRobinMatches(group, doubleRound, 1.takeIf { decisiveMatchLast })
+        if (rounds == null) return CompetitionPlan(matches, listOf(group))
+        requireIn("rounds", rounds, 1..Berger.roundCount(ids.size, doubleRound))
+        require(!decisiveMatchLast) { "decisiveMatchLast needs every round" }
+        return CompetitionPlan(matches.filter { it.round <= rounds }, listOf(group))
     }
 
     /** Fase de grupos seguida de mata-mata. Com um grupo e um classificado, não há mata-mata. */

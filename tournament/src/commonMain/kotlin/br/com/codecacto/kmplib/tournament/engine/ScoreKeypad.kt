@@ -186,10 +186,8 @@ internal fun progressOf(rules: ScoringRules, partial: ScoreSheet?, requiresWinne
             val last = keypad.setsToWin!! - 1
             if (totals.setsWon == last && totals.setsLost == last) keypad.deciding else keypad.regular
         }
-        SheetError.DRAW_NOT_ALLOWED -> {
-            val extraPlayed = partial is ScoreSheet.Goals && (partial.extraA != null || partial.extraB != null)
-            if (extraPlayed) keypad.penalties else keypad.extraTime ?: keypad.penalties
-        }
+        SheetError.EXTRA_TIME_REQUIRED -> keypad.extraTime
+        SheetError.PENALTIES_REQUIRED -> keypad.penalties
         else -> null
     }
     return if (next != null) result(next = next) else result(invalid = check)

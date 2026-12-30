@@ -13,6 +13,15 @@ enum class SheetError {
     MISSING_TIE_BREAK_SET,
     INVALID_TIE_BREAK,
     DRAW_NOT_ALLOWED,
+
+    /** Empate num jogo que precisa de vencedor: falta lançar a prorrogação. */
+    EXTRA_TIME_REQUIRED,
+
+    /** Empate num jogo que precisa de vencedor: faltam os pênaltis. */
+    PENALTIES_REQUIRED,
+
+    /** Empate no mata-mata, num esporte cuja regra não tem como desempatar. */
+    WINNER_REQUIRED,
     EXTRA_TIME_NOT_ALLOWED,
     PENALTIES_NOT_ALLOWED,
 
@@ -108,7 +117,8 @@ sealed interface ScoringRules {
     /**
      * Confere o placar.
      *
-     * @param requiresWinner mata-mata: empate só passa se [DrawResolution] resolver.
+     * @param requiresWinner mata-mata: empate só passa se [DrawResolution] resolver. Sem isso, o erro diz o que
+     *   falta: [SheetError.EXTRA_TIME_REQUIRED], [SheetError.PENALTIES_REQUIRED] ou [SheetError.WINNER_REQUIRED].
      * @param betterCampaign quem tem a melhor campanha, para [DrawResolution.BETTER_CAMPAIGN].
      */
     fun check(sheet: ScoreSheet?, requiresWinner: Boolean = false, betterCampaign: Side? = null): SheetCheck =
@@ -116,8 +126,8 @@ sealed interface ScoringRules {
             is GameSets -> checkSets(sheet, setsToWin) { set, deciding -> gameSetError(set, deciding) }
             is PointSets -> checkSets(sheet, setsToWin) { set, deciding -> pointSetError(set, deciding) }
             is Goals -> checkGoals(sheet, requiresWinner, betterCampaign)
-            is FixedTotal -> checkTotal(sheet)
-            is Outcome -> checkOutcome(sheet)
+            is FixedTotal -> checkTotal(sheet, requiresWinner)
+            is Outcome -> checkOutcome(sheet, requiresWinner)
         }
 
     /**
@@ -265,26 +275,30 @@ private fun ScoringRules.Goals.checkGoals(sheet: ScoreSheet?, requiresWinner: Bo
     return when {
         winner != null || !mustDecide -> SheetCheck.Valid(winner)
         drawResolution == DrawResolution.BETTER_CAMPAIGN && campaign != null -> SheetCheck.Valid(campaign)
+        extraAllowed && !extraPlayed -> invalid(SheetError.EXTRA_TIME_REQUIRED)
+        penaltiesAllowed -> invalid(SheetError.PENALTIES_REQUIRED)
         else -> invalid(SheetError.DRAW_NOT_ALLOWED)
     }
 }
 
-private fun ScoringRules.FixedTotal.checkTotal(sheet: ScoreSheet?): SheetCheck {
+private fun ScoringRules.FixedTotal.checkTotal(sheet: ScoreSheet?, requiresWinner: Boolean): SheetCheck {
     val goals = sheet as? ScoreSheet.Goals ?: return SheetCheck.Invalid(SheetError.WRONG_KIND)
     return when {
         goals.a < 0 || goals.b < 0 -> SheetCheck.Invalid(SheetError.NEGATIVE)
         goals.a + goals.b != total -> SheetCheck.Invalid(SheetError.WRONG_TOTAL)
+        goals.a == goals.b && requiresWinner -> SheetCheck.Invalid(SheetError.WINNER_REQUIRED)
         else -> SheetCheck.Valid(sideOf(goals.a, goals.b))
     }
 }
 
-private fun ScoringRules.Outcome.checkOutcome(sheet: ScoreSheet?): SheetCheck {
+private fun ScoringRules.Outcome.checkOutcome(sheet: ScoreSheet?, requiresWinner: Boolean): SheetCheck {
     if (sheet == null) return SheetCheck.Valid(null)
     val totals = sheet as? ScoreSheet.Totals ?: return SheetCheck.Invalid(SheetError.WRONG_KIND)
     val winner = sideOf(totals.setsA, totals.setsB)
     return when {
         totals.setsA < 0 || totals.setsB < 0 -> SheetCheck.Invalid(SheetError.NEGATIVE)
         winner == null && !allowsDraw -> SheetCheck.Invalid(SheetError.DRAW_NOT_ALLOWED)
+        winner == null && requiresWinner -> SheetCheck.Invalid(SheetError.WINNER_REQUIRED)
         else -> SheetCheck.Valid(winner)
     }
 }
