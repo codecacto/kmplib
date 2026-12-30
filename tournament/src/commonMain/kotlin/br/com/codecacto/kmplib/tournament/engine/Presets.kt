@@ -358,6 +358,7 @@ data class CrossGroupRules(
     val discardAgainstLast: Boolean = false,
 ) {
     companion object {
+        /** Raquete por SALDO com grupos iguais (ABTERJ). Opção do organizador: o padrão do produto é [RACKET_PERCENTAGE]. */
         val RACKET = CrossGroupRules(
             equalGroups = listOf(Metric.WINS, Metric.SET_DIFFERENCE, Metric.UNIT_DIFFERENCE),
             unequalGroups = listOf(Metric.POINTS_PERCENTAGE, Metric.SET_RATIO, Metric.UNIT_RATIO),
@@ -371,7 +372,7 @@ data class CrossGroupRules(
 
         private fun discarding(vararg metrics: Metric) = CrossGroupRules(metrics.toList(), metrics.toList(), discardAgainstLast = true)
 
-        /** Raquete, torneio novo: % de vitórias, de sets e de games, com grupos iguais ou não. ABTERJ 2026 e LTA. */
+        /** **Padrão da raquete em torneio novo:** % de vitórias, de sets e de games, com grupos iguais ou não. ABTERJ 2026 e LTA. */
         val RACKET_PERCENTAGE = listOf(Metric.POINTS_PERCENTAGE, Metric.SET_RATIO, Metric.UNIT_RATIO).let { CrossGroupRules(it, it) }
 
         /** Coletivos, torneio novo: nos grupos maiores saem os jogos contra o último. FIBA D.4.2, Londrina 10.1, SEEL-PA art. 16. */

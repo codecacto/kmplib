@@ -61,11 +61,14 @@ enum class PlanNote {
 /**
  * Regras que a classificação dos grupos usa.
  *
+ * @property cross como comparar colocados de grupos diferentes. O padrão é o da raquete: [CrossGroupRules.RACKET_PERCENTAGE] com as
+ *   regras de [SportRankings]; torneio criado antes fica em [CrossGroupRules.RACKET]. Nos outros esportes, informe.
  * @property seed semente do sorteio de desempate; grave junto da categoria.
  */
 data class StandingsContext(
     val rules: RankingRules = RankingPresets.BEACH_TENNIS_CBT,
-    val cross: CrossGroupRules = CrossGroupRules.RACKET,
+    val cross: CrossGroupRules =
+        if (rules.edition == RankingEdition.REVISED) CrossGroupRules.RACKET_PERCENTAGE else CrossGroupRules.RACKET,
     val seed: Long = 0,
     val externalRank: Map<Long, Int> = emptyMap(),
     val pointsAdjustment: Map<Long, Int> = emptyMap(),

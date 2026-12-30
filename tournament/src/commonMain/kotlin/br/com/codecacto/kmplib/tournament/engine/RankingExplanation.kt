@@ -73,7 +73,8 @@ enum class AverageReason {
  * Um passo que SEPAROU alguém: neste critério, estes participantes estavam empatados e estes foram os valores. A tela
  * escreve a frase; o motor só entrega os dados.
  *
- * @property values o valor de todos os que estavam empatados ([tied]).
+ * @property values o valor de todos os que estavam empatados ([tied]). Em razão pode vir [Ratio.NONE] (`isNone`): nada
+ *   ganho nem perdido, sempre o último.
  * @property perMatch os valores são média por jogo; [averageReason] diz por quê.
  * @property opening é o critério que abre a tabela (pontos ou vitórias): **não é desempate**, não o cite como tal.
  * @property groups como o bloco ficou, do melhor para o pior; grupo com mais de um segue empatado.

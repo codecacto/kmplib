@@ -183,6 +183,9 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         val directBy: Metric? = null,
         val partnerGames: List<Int> = emptyList(),
         val skip: SkipReason? = null,
+
+        /** Preenchido = os valores são média por jogo. */
+        val averageReason: AverageReason? = null,
     ) {
         val separates: Boolean get() = values.values.toSet().size > 1
     }
@@ -457,7 +460,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
                 skipped += SkippedCriterion(criterion.metric, scope, measure.skip)
                 return null
             }
-            val averaged = averages && criterion.metric in averagedMetrics
+            val averaged = measure.averageReason != null
             if (!measure.separates) {
                 equal += EqualCriterion(criterion.metric, scope, measure.values.values.first(), averaged)
                 return null
@@ -469,7 +472,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
                 criterion.metric, scope, measure.values, averaged, opening = index == 0, groups = groups, parcels = measure.parcels,
                 equal = equal.distinct(), skipped = skipped.distinct(), directBy = measure.directBy, partnerGames = measure.partnerGames,
                 manual = criterion.metric == Metric.DRAW && block.any { it in input.manualOrder },
-                averageReason = averageReason.takeIf { averaged },
+                averageReason = measure.averageReason,
             )
             block.forEach { steps.getOrPut(it) { mutableListOf() } += Recorded(step, index) }
             // Recomeçar do zero só faz sentido depois do critério que abre a tabela.
@@ -497,15 +500,23 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
             metric == Metric.DRAW -> Measure(block.associateWith { Ratio.of(drawOrder.getValue(it)) })
             else -> {
                 val tied = block.toSet()
+                val reason = averageReason ?: if (criterion.scope == Scope.AMONG_TIED) cancelledAmong(tied) else null
                 val parcels = block.associateWith { id ->
                     if (criterion.scope == Scope.AMONG_TIED) {
-                        parcels(metric, id, linesAgainst(id, tied), averages, above)
+                        parcels(metric, id, linesAgainst(id, tied), reason != null, above)
                     } else {
                         parcels(metric, id, if (metric in CARDS) cardLines(id) else lines.getValue(id), averages, above) + extras(metric, id)
                     }
                 }
-                Measure(parcels.mapValues { total(metric, it.value) }, parcels)
+                Measure(parcels.mapValues { total(metric, it.value) }, parcels, averageReason = reason.takeIf { metric in averagedMetrics })
             }
+        }
+    }
+
+    /** No grupo todos jogaram o mesmo, mas ENTRE os empatados um cancelamento deixou alguém com jogos a menos. */
+    private fun cancelledAmong(tied: Set<Long>): AverageReason? = AverageReason.CANCELLED_GAME.takeIf {
+        rules.averageWhenCancelled && tied.map { linesAgainst(it, tied).size }.toSet().size > 1 && input.encounters.any { encounter ->
+            encounter.ending == MatchEnding.CANCELLED && encounter.sideA.any { it in tied } && encounter.sideB.any { it in tied }
         }
     }
 
@@ -523,7 +534,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         }
 
         fun units(from: List<Line> = source, value: (Int, Int) -> Int, base: ((Int, Int) -> Int)? = null) =
-            from.filter { !averaged || rules.walkoverInAverage || !it.assigned }.map { line ->
+            from.filter { !averaged || rules.walkoverInAverage || !it.assigned || it.result < 0 }.map { line ->
                 val won = line.totals.unitsWon
                 val lost = line.totals.unitsLost
                 line.parcel(Ratio.of(value(won, lost)), base?.let { Ratio.of(it(won, lost)) } ?: perGame, won, lost)
@@ -546,7 +557,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
             Metric.SET_RATIO -> sets({ won, _ -> won }, { won, lost -> won + lost })
             Metric.SET_RATIO_BY_LOST -> sets({ won, _ -> won }, { _, lost -> lost })
             Metric.UNIT_DIFFERENCE -> units(value = { won, lost -> won - lost })
-            Metric.UNITS_FOR -> units(value = { won, _ -> won })
+            Metric.UNITS_FOR -> units(value = { won, _ -> minOf(won, rules.unitsForCap ?: won) })
             Metric.UNITS_AGAINST -> units(value = { _, lost -> lost })
             Metric.UNIT_RATIO -> units(value = { won, _ -> won }, base = { won, lost -> won + lost })
             Metric.UNIT_RATIO_BY_LOST -> units(value = { won, _ -> won }, base = { _, lost -> lost })
@@ -604,15 +615,17 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
     private fun total(metric: Metric, parcels: List<Parcel>): Ratio {
         val counted = parcels.filter { it.counted }
         val sum = counted.fold(Ratio.ZERO) { acc, parcel -> acc + parcel.value }
-        if (counted.all { it.base == null }) return sum
         val base = counted.fold(Ratio.ZERO) { acc, parcel -> acc + (parcel.base ?: Ratio.ZERO) }
+        // Vale também para quem ainda não jogou. No "zero vale 1" da CBT Kids a razão existe: 0 ÷ 1.
+        val undefined = sum == Ratio.ZERO && base == Ratio.ZERO && !(metric in BY_LOST && rules.zeroAsOne)
+        if (revised && metric in RATIOS && undefined) return Ratio.NONE
+        if (counted.all { it.base == null }) return sum
         return when {
             metric in averagedMetrics && counted.none { it.kind == ParcelKind.GAME } -> Ratio.ZERO
             base != Ratio.ZERO -> sum / base
             metric !in BY_LOST -> Ratio.ZERO
             rules.zeroAsOne -> sum
             sum != Ratio.ZERO -> Ratio.of(sum.num, 0)
-            revised -> Ratio.NOTHING_CONCEDED
             else -> Ratio.ZERO
         }
     }
@@ -624,7 +637,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         return if (revised) minOf(ceiling, fullPoints.getValue(id)) else ceiling
     }
 
-    /** Vitórias nos jogos entre os dois; persistindo, saldo de sets e depois de games desses jogos. */
+    /** Vitórias nos jogos entre os dois; persistindo, saldo de sets e depois de games ([RankingRules.directByWinsOnly] para antes). */
     private fun headToHead(block: List<Long>): Measure {
         if (block.size != 2) return Measure(emptyMap(), skip = SkipReason.ONLY_FOR_TWO)
         val tied = block.toSet()
@@ -633,7 +646,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         val games = block.associateWith { id -> linesAgainst(id, tied).filter { !revised || it.game in common } }
         val partners = lines.getValue(block[0]).filter { block[1] in it.partners }.map { it.game }
         if (games.values.all { it.isEmpty() }) return Measure(emptyMap(), partnerGames = partners, skip = SkipReason.NOT_PLAYED)
-        for (metric in DIRECT_MEASURES) {
+        for (metric in if (rules.directByWinsOnly) DIRECT_MEASURES.take(1) else DIRECT_MEASURES) {
             val parcels = games.mapValues { (id, own) ->
                 if (metric == Metric.WINS) own.map { it.parcel(if (it.result > 0) Ratio.ONE else Ratio.ZERO) }
                 else parcels(metric, id, own, averaged = false, above = null)
@@ -696,6 +709,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
             Metric.RUBBER_DIFFERENCE, Metric.RUBBERS_WON, Metric.UNIT_RATIO_SUM, Metric.RED_CARDS, Metric.YELLOW_CARDS, Metric.CARD_POINTS,
         )
         val BY_LOST = setOf(Metric.SET_RATIO_BY_LOST, Metric.UNIT_RATIO_BY_LOST)
+        val RATIOS = BY_LOST + setOf(Metric.SET_RATIO, Metric.UNIT_RATIO, Metric.RUBBER_RATIO)
         val CARDS = setOf(Metric.RED_CARDS, Metric.YELLOW_CARDS, Metric.CARD_POINTS)
         val DIRECT_MEASURES = listOf(Metric.WINS, Metric.SET_DIFFERENCE, Metric.UNIT_DIFFERENCE)
 

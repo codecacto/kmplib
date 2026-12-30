@@ -460,17 +460,40 @@ class TieBreakCasesTest {
         assertEquals(3 to 2, Cards(1, 1, 1, 1).let { it.sentOff to it.cautions })
     }
 
-    /** Quem não sofreu nada fica à frente, até quando também não fez (vencedor por W.O. na praia). */
+    /** Quem fez e não sofreu lidera; quem não fez nem sofreu (só venceu por W.O. na praia) fica por último. */
     @Test
-    fun nothingConcededLeads() {
+    fun nothingPlayedIsLast() {
         val games = listOf(
             Encounter(listOf(1L), listOf(3L), Side.A, null, MatchEnding.WALKOVER),
             set(4, 2, 21 to 19, 21 to 19), set(5, 2, 21 to 19, 21 to 19),
         )
         val rows = Ranking.compute(RankingInput(range(5), games), SportRankings.BEACH_VOLLEYBALL_FIVB)
-        // 1, 2, 4 e 5 têm 2 pontos; 1 não sofreu ponto nenhum.
-        assertEquals(1L, rows[0].participantId)
-        assertTrue(assertNotNull(rows[0].below).own.isInfinite)
+        // 1, 2, 4 e 5 têm 2 pontos; 1 não jogou ponto nenhum.
+        assertEquals(listOf(2L, 1L), rows.ids().subList(2, 4))
+        val last = assertNotNull(rows[3].above)
+        assertTrue(last.own.isNone && !last.own.isInfinite && last.own.toDouble().isNaN())
+        assertEquals("none", "${last.own}")
+        assertTrue(listOf(Ratio.of(-3), Ratio.ZERO, Ratio.of(1, 0)).all { it > Ratio.NONE && Ratio.NONE < it })
+        // Entre grupos: três 0 a 0 não passam quem fez 5 e sofreu 2.
+        val groups = listOf(
+            listOf(units(1, 2, 0, 0), units(1, 3, 0, 0), units(1, 4, 0, 0)), listOf(units(5, 6, 5, 0), units(5, 7, 0, 1), units(5, 8, 0, 1)),
+        ).mapIndexed { index, played ->
+            val people = List(4) { index * 4L + it + 1 }
+            RankedGroup(Ranking.compute(RankingInput(people, played), SportRankings.OTHER.copy(points = PointsTable())), played)
+        }
+        val across = SportRankings.OTHER.copy(points = PointsTable())
+        val ratio = listOf(Metric.UNIT_RATIO_BY_LOST).let { CrossGroupRules(it, it) }
+        val compared = (1..4).flatMap { CrossGroupRanking.rank(groups, it, across, ratio) }
+        assertTrue(compared.mapNotNull { it.above }.none { it.other.isNone && !it.own.isNone })
+        assertTrue(compared.any { row -> row.explanation.any { step -> step.values.values.any { it.isNone } } })
+        // Aproveitamento não é razão de sets: quem não jogou tem 0. E em cada razão 0 ÷ 0 é NONE.
+        for (metric in listOf(Metric.POINTS_PERCENTAGE, Metric.SET_RATIO, Metric.SET_RATIO_BY_LOST, Metric.UNIT_RATIO, Metric.UNIT_RATIO_BY_LOST, Metric.RUBBER_RATIO)) {
+            val table = Ranking.compute(RankingInput(range(3), listOf(units(1, 2, 0, 0))), across.copy(criteria = all(metric)))
+            assertEquals(if (metric == Metric.POINTS_PERCENTAGE) Ratio.ZERO else Ratio.NONE, table[0].explanation.single().equal.single().value, "$metric")
+        }
+        // A 1ª geração não muda.
+        val old = RankingPresets.FOOTBALL_CBF.copy(criteria = all(Metric.UNIT_RATIO_BY_LOST, Metric.SET_RATIO))
+        assertEquals(Ratio.ZERO, Ranking.compute(RankingInput(range(4), listOf(units(1, 2, 0, 0), units(3, 4, 1, 1))), old)[0].explanation[0].values.getValue(1))
         val clean = listOf(units(1, 3, 6, 0), units(2, 4, 7, 0), units(5, 6, 9, 1))
         val average = SportRankings.OTHER.copy(criteria = all(Metric.POINTS, Metric.UNIT_RATIO_BY_LOST))
         assertEquals(listOf(2L, 1L, 5L), Ranking.compute(RankingInput(range(6), clean), average).ids().take(3))
@@ -480,7 +503,7 @@ class TieBreakCasesTest {
     fun extraTimeAndAverageOfPoints() {
         val extra = Encounter(listOf(1L), listOf(2L), Side.A, ScoreSheet.Goals(2, 2, 1, 0))
         assertEquals(listOf(2, 0), Ranking.compute(RankingInput(range(2), listOf(extra)), SportRankings.BEACH_SOCCER).map { it.points.num.toInt() })
-        // 3x3: o W.O. fica fora da média de pontos.
+        // 3x3: o W.O. fica fora da média de quem venceu.
         val games = listOf(
             units(1, 2, 21, 10), units(2, 3, 12, 10), units(3, 1, 15, 14),
             units(1, 4, 20, 5), units(2, 4, 21, 5), Encounter(listOf(3L), listOf(4L), Side.A, null, MatchEnding.WALKOVER),
@@ -488,6 +511,101 @@ class TieBreakCasesTest {
         val rows = Ranking.compute(RankingInput(range(4), games), SportRankings.BASKETBALL_3X3)
         assertEquals(listOf(1L, 2L, 3L, 4L), rows.ids())
         assertEquals(Ratio.of(25, 2), assertNotNull(rows[2].above).own)
+    }
+
+    // ---- Auditoria da 2.418.0 ------------------------------------------------------------------
+
+    /** FIBA 3x3 2026: 20.2.1 (W.O.), D-1-2 (teto de 21) e o direto só por vitória. */
+    @Test
+    fun threeOnThree() {
+        fun rows(people: Int, vararg games: Encounter) = Ranking.compute(RankingInput(range(people), games.toList()), SportRankings.BASKETBALL_3X3)
+        val walkover = rows(
+            4, Encounter(listOf(1L), listOf(2L), Side.A, null, MatchEnding.WALKOVER),
+            units(2, 3, 21, 20), units(3, 1, 21, 12), units(1, 4, 11, 15), units(2, 4, 5, 15), units(3, 4, 5, 15),
+        )
+        assertEquals(listOf(4L, 3L, 1L, 2L), walkover.ids())
+        val averages = walkover[1].explanation.last()
+        assertEquals(listOf(Ratio.of(23, 2), Ratio.of(26, 3), Ratio.of(46, 3)), listOf(1L, 2L, 3L).map(averages.values::getValue))
+        assertEquals(listOf(2, 3), listOf(1L, 2L).map { averages.parcels.getValue(it).size })
+        assertTrue(averages.parcels.getValue(2).first().let { it.assigned && it.value == Ratio.ZERO })
+
+        val capped = rows(3, units(1, 2, 22, 20), units(2, 3, 21, 20), units(3, 1, 21, 20))
+        val draw = capped[0].explanation.single()
+        assertEquals(Metric.DRAW, draw.metric)
+        assertEquals(EqualCriterion(Metric.UNITS_FOR, Scope.ALL, Ratio.of(41, 2), perMatch = true), draw.equal.last())
+        assertEquals(42, capped.first { it.participantId == 1L }.totals.unitsWon)
+
+        val twice = rows(3, units(1, 2, 15, 10), units(2, 1, 15, 14), units(1, 3, 11, 5), units(3, 1, 5, 11), units(2, 3, 21, 5), units(3, 2, 5, 21))
+        assertEquals(listOf(2L, 1L, 3L), twice.ids())
+        val below = assertNotNull(twice[0].below)
+        assertEquals(listOf(Metric.UNITS_FOR, Ratio.of(67, 4), Ratio.of(51, 4), null), listOf(below.metric, below.own, below.other, below.directWinner))
+        assertEquals(2, below.games.size)
+        assertTrue(Metric.HEAD_TO_HEAD in twice[0].explanation.last().equal.map { it.metric } && twice.all { it.unusedDirects.isEmpty() })
+    }
+
+    /** Cancelado: média em toda regra de grupo, e também quando a falta só aparece na conta entre os empatados. */
+    @Test
+    fun cancelledGameAveragesEverywhere() {
+        fun off(a: Long, b: Long) = Encounter(listOf(a), listOf(b), null, null, MatchEnding.CANCELLED)
+        val beach = listOf(set(2, 4, 18 to 9), set(1, 2, 18 to 9), set(1, 3, 9 to 18), set(2, 3, 9 to 18), set(4, 1, 18 to 16), off(4, 3))
+        val footvolley = Ranking.compute(RankingInput(range(4), beach), SportRankings.FOOTVOLLEY)
+        assertEquals(listOf(3L, 4L, 1L, 2L), footvolley.ids())
+        assertEquals(AverageReason.CANCELLED_GAME, footvolley[0].explanation[0].averageReason)
+        assertTrue(everyRule.filter { it.edition == RankingEdition.REVISED && it.restCompensation == RestCompensation.NONE }
+            .filter { it != SportRankings.SWISS && it != SportRankings.AMERICANO && it != rules["AMERICANO"] }.all { it.averageWhenCancelled || it.averageWhenUneven })
+        val ties = listOf(1L to 2L, 1L to 3L, 2L to 3L).mapIndexed { i, (a, b) ->
+            if (i == 2) off(a, b) else Encounter(listOf(a), listOf(b), if (i == 0) Side.A else Side.B, ScoreSheet.sets(if (i == 0) 6 to 0 else 0 to 6), rubbersA = if (i == 0) 3 else 1, rubbersB = if (i == 0) 0 else 2)
+        }
+        assertEquals(listOf(3L, 1L, 2L), Ranking.compute(RankingInput(range(3), ties), SportRankings.TEAM_TIES).ids())
+
+        // Tênis de mesa: todos com 4 jogos. Entre 1, 2, 3 e 4, o 1 e o 2 têm um a menos (o jogo deles foi cancelado).
+        fun w(a: Long, b: Long) = Encounter(a, b, Side.A, ScoreSheet.sets(11 to 5, 11 to 5, 11 to 5))
+        val table = listOf(
+            off(1, 2), off(3, 5), off(4, 6), w(1, 3), w(4, 1), w(1, 5), w(6, 1), w(2, 3), w(4, 2), w(2, 5), w(6, 2),
+            w(3, 4), w(3, 6), w(5, 4), w(6, 5),
+        )
+        val rows = Ranking.compute(RankingInput(range(6), table), SportRankings.TABLE_TENNIS)
+        assertTrue(rows.all { it.played == 4 })
+        val among = rows.first { it.participantId == 1L }.explanation.first { !it.opening }
+        assertEquals(setOf(1L, 2L, 3L, 4L), among.tied)
+        assertEquals(Triple(Metric.POINTS, Scope.AMONG_TIED, AverageReason.CANCELLED_GAME), Triple(among.metric, among.scope, among.averageReason))
+        assertEquals(listOf(Ratio.of(3, 2), Ratio.of(3, 2), Ratio.of(4, 3), Ratio.of(5, 3)), range(4).map(among.values::getValue))
+        assertTrue(rows[0].explanation.first { it.opening }.averageReason == null)
+        assertConsistent(RankingInput(range(6), table), SportRankings.TABLE_TENNIS, rows)
+    }
+
+    /** Lista vazia ou só com o critério que abre: sorteio, sem voltar ao padrão do esporte. */
+    @Test
+    fun emptyListGoesToTheDraw() {
+        val games = listOf(units(1, 2, 9, 0), units(3, 1, 1, 0), units(2, 3, 1, 0))
+        for (base in listOf(SportRankings.FOOTBALL, SportRankings.BEACH_TENNIS, SportRankings.FOOTBALL_FIFA_2026, RankingPresets.BEACH_TENNIS_CBT)) {
+            for (order in listOf(emptyList(), listOf(base.criteria[0].metric), listOf(Metric.DRAW, Metric.UNIT_DIFFERENCE))) {
+                val rows = Ranking.compute(RankingInput(range(3), games, manualOrder = listOf(2, 3, 1)), base.withTieBreakers(order))
+                assertEquals(listOf(2L, 3L, 1L), rows.ids())
+                assertTrue(rows.all { row -> row.explanation.single().metric == Metric.DRAW })
+            }
+        }
+    }
+
+    @Test
+    fun racketComparesGroupsByPercentage() {
+        assertEquals(CrossGroupRules.RACKET_PERCENTAGE, StandingsContext(SportRankings.BEACH_TENNIS).cross)
+        assertEquals(CrossGroupRules.RACKET, StandingsContext().cross)
+        // Dois segundos com 2 vitórias e 4-2 em sets. 1: 32-21 (60,4%, +11); 5: 38-26 (59,4%, +12).
+        fun group(first: Int, vararg own: Encounter): RankedGroup {
+            val people = List(4) { first + it.toLong() }
+            val rest = listOf(set(first + 1, first + 2, 6 to 0, 6 to 0), set(first + 1, first + 3, 6 to 0, 6 to 0), set(first + 2, first + 3, 6 to 0, 6 to 0))
+            val games = own.toList() + rest
+            return RankedGroup(Ranking.compute(RankingInput(people, games), SportRankings.BEACH_TENNIS), games)
+        }
+        val groups = listOf(
+            group(1, set(2, 1, 6 to 4, 6 to 4), set(1, 3, 6 to 4, 6 to 4), set(1, 4, 6 to 0, 6 to 1)),
+            group(5, set(6, 5, 7 to 5, 7 to 5), set(5, 7, 7 to 5, 7 to 5), set(5, 8, 7 to 1, 7 to 1)),
+        )
+        fun order(cross: CrossGroupRules) = CrossGroupRanking.rank(groups, 2, SportRankings.BEACH_TENNIS, cross)
+        assertEquals(listOf(1L, 5L), order(CrossGroupRules.RACKET_PERCENTAGE).ids())
+        assertEquals(Metric.UNIT_RATIO, assertNotNull(order(CrossGroupRules.RACKET_PERCENTAGE)[0].below).metric)
+        assertEquals(listOf(5L, 1L), order(CrossGroupRules.RACKET).ids())
     }
 
     @Test
@@ -634,6 +752,7 @@ class TieBreakCasesTest {
         val shown = step.values.getValue(id)
         val parcels = step.parcels.getValue(id).filter { it.counted }
         val sum = parcels.fold(Ratio.ZERO) { acc, p -> acc + p.value }
+        if (shown.isNone) return assertTrue(sum == Ratio.ZERO && parcels.all { it.base == null || it.base == Ratio.ZERO })
         if (parcels.all { it.base == null }) return assertEquals(sum, shown)
         val base = parcels.fold(Ratio.ZERO) { acc, p -> acc + (p.base ?: Ratio.ZERO) }
         when {

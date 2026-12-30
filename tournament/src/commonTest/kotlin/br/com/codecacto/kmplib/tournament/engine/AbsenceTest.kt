@@ -143,8 +143,7 @@ class AbsenceTest {
             racket.criteria,
         )
         assertFalse(racket.directWhenTwoRemain)
-        assertEquals(rules, rules.withTieBreakers(emptyList()))
-        assertEquals(rules, rules.withTieBreakers(listOf(Metric.WINS)))
+        for (order in listOf(emptyList(), listOf(Metric.WINS))) assertEquals(listOf(Criterion(Metric.WINS)), rules.withTieBreakers(order).criteria)
     }
 
     // ---- Prévia em grupo, liga e chave ----------------------------------------------------------

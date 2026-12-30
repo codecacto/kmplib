@@ -157,7 +157,7 @@ enum class RankingEdition {
     ORIGINAL,
 
     /**
-     * - Quem não sofreu nada fica à frente também quando não fez nada (0 ÷ 0, vencedor por W.O. na praia).
+     * - Razão sem nada ganho nem perdido ([Ratio.NONE]) fica abaixo de qualquer outra. Decisão do produto, sem norma.
      * - Folga do suíço conforme FIDE C.07, 16.4: adversário com os pontos do próprio participante, até meio ponto por rodada.
      * - Jogo cancelado que deixa alguém com jogos a menos: a comparação passa a ser pela média por jogo.
      * - Desclassificação e saída com atestado usam o placar de W.O. da regra.
@@ -182,12 +182,17 @@ enum class RankingEdition {
  *   [absence], que vale para quem só faltou a um jogo: no futebol, W.O. é 3 a 0 e quem abandona tem tudo anulado.
  *   Para manter os jogos feitos, `copy(withdrawal = AbsencePolicy.STANDARD_SCORE)`: quem saiu fica fora da disputa.
  * @property averageWhenCancelled jogo cancelado que deixa alguém com jogos a menos: tudo o que se soma (pontos, vitórias,
- *   saldos, cartões) passa a média por jogo. Decisão do produto, sem norma. Suíço e americano têm compensação própria.
+ *   saldos, cartões) passa a média por jogo; na conta entre os empatados, também quando só ali falta jogo. Decisão do
+ *   produto, sem norma. Suíço e americano têm compensação própria.
  * @property retirementKeepsWinnerUnits na desistência, o vencedor leva só os pontos que fez ([Encounter.partial]); para quem
  *   parou, o set conta completo (vôlei de praia: FIVB 2026).
  * @property superTieBreakSets sets que o super tie-break vale (1 em todas as normas lidas).
  * @property averageWhenUneven usa a média por jogo quando alguém jogou menos que os outros.
- * @property walkoverInAverage falso = os pontos do W.O. não entram na média de pontos (FIBA 3x3).
+ * @property walkoverInAverage falso = na média de pontos, o W.O. não conta para quem venceu e conta como 0 para quem perdeu
+ *   (FIBA 3x3, 20.2.1).
+ * @property unitsForCap máximo de pontos feitos que cada jogo soma em [Metric.UNITS_FOR] (FIBA 3x3: 21). O placar e
+ *   [RankingRow.totals] não mudam: em [Parcel], `won` é o real e `value`, o contado.
+ * @property directByWinsOnly o confronto direto olha só vitórias; uma para cada um, segue ao próximo critério (FIBA 3x3).
  * @property keepsAnnulledCards os cartões de jogo anulado pela saída do adversário continuam contando.
  * @property zeroAsOne no "ganhos ÷ perdidos", zero perdido vira 1 (CBT Kids). Sem isso, quem não perdeu nada fica à frente.
  * @property secondYellowWeight e [yellowThenRedWeight] pesos de [Cards.secondYellow] e [Cards.yellowThenRed].
@@ -220,6 +225,8 @@ data class RankingRules(
     val withdrawal: AbsencePolicy? = null,
     val averageWhenCancelled: Boolean = edition == RankingEdition.REVISED,
     val retirementKeepsWinnerUnits: Boolean = false,
+    val unitsForCap: Int? = null,
+    val directByWinsOnly: Boolean = false,
 ) {
     init {
         require(criteria.isNotEmpty()) { "criteria must not be empty" }
@@ -245,15 +252,17 @@ data class RankingRules(
         copy(absence = policy, walkoverSheet = sheet, walkoverLoserSheet = walkoverLoserSheet.takeIf { sheet == walkoverSheet })
 
     /**
-     * Desempate na ordem escolhida pelo organizador, em qualquer formato. O critério que abre a tabela (pontos ou
-     * vitórias) continua o primeiro; o confronto direto vale quando há só dois empatados e, sendo o primeiro da lista,
-     * volta a valer quando um bloco se reduz a dois. Lista vazia não muda nada.
+     * Desempate na ordem escolhida pelo organizador, ao pé da letra, em qualquer formato. O critério que abre a tabela
+     * (pontos ou vitórias) continua o primeiro; depois só valem os da lista e o sorteio. O confronto direto
+     * exige só dois empatados e, sendo o primeiro da lista, volta a valer quando um bloco se reduz a dois.
+     *
+     * Lista vazia, ou só com o critério que abre: empatou, sorteio. **Para manter a ordem do esporte, não chame.**
      */
     fun withTieBreakers(order: List<Metric>): RankingRules {
         val opening = criteria.first()
         val chosen = order.distinct().filter { it != opening.metric }.map {
             if (it == Metric.HEAD_TO_HEAD) Criterion(it, Scope.AMONG_TIED, onlyForTwo = true) else Criterion(it)
         }
-        return if (chosen.isEmpty()) this else copy(criteria = listOf(opening) + chosen)
+        return copy(criteria = listOf(opening) + chosen)
     }
 }

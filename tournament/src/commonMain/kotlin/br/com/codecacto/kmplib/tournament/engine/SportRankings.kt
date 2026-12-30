@@ -154,12 +154,15 @@ object SportRankings {
     /** FIBA 2026, apêndice D: 2/1, 0 ao ausente, W.O. 20 a 0; definido alguém, recomeça. */
     val BASKETBALL = HANDBALL.copy(points = PointsTable.of(2, 0, 1), walkoverSheet = ScoreSheet.Goals(20, 0))
 
-    /** FIBA 3x3: vitórias, direto, média de pontos feitos (W.O. fora da média), cada passo uma vez. */
+    /**
+     * FIBA 3x3 2026: vitórias, direto (só vitória e derrota), média de pontos feitos, cada passo uma vez. Na média, cada
+     * jogo conta até 21 pontos (D-1-2) e o W.O. sai para quem venceu e vale 0 para quem perdeu (20.2.1).
+     */
     val BASKETBALL_3X3 = team(
         WINS_ONLY,
         all(Metric.WINS) + DIRECT.copy(revisited = false) + all(Metric.UNITS_FOR, Metric.EXTERNAL_RANK),
         ScoreSheet.Goals(0, 0),
-    ).copy(perMatchAverage = true, walkoverInAverage = false)
+    ).copy(perMatchAverage = true, walkoverInAverage = false, unitsForCap = 21, directByWinsOnly = true)
 
     /** Esporte sem regra própria: a ordem da CBF sem cartões. Convenção. */
     val OTHER = FOOTBALL.copy(
@@ -222,6 +225,7 @@ object SportRankings {
     val FOOTVOLLEY = RankingPresets.FOOTVOLLEY.copy(
         criteria = all(Metric.WINS) + DIRECT + all(Metric.UNIT_DIFFERENCE, Metric.UNIT_RATIO_BY_LOST),
         edition = RankingEdition.REVISED,
+        averageWhenCancelled = true,
     )
 
     // ---- Rodízios, suíço e liga ---------------------------------------------------------------
@@ -249,6 +253,7 @@ object SportRankings {
         withdrawal = AbsencePolicy.ANNUL_ALL,
         keepsAnnulledCards = true,
         edition = RankingEdition.REVISED,
+        averageWhenCancelled = true,
     )
 
     /**

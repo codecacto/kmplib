@@ -5,6 +5,21 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.419.0 — torneio: média do 3x3, jogo cancelado, razão sem sets jogados e ordem do organizador (2026-12-30)
+
+> Pacote `tournament.engine`. **Dois comportamentos mudam também em torneio antigo ou já em andamento:** os marcados com (!).
+
+- **(!) `withTieBreakers` ao pé da letra:** lista vazia, ou só com a vitória, vai direto ao sorteio. Antes a lista vazia devolvia a ordem do
+  esporte: quem a usava como "padrão" deixa de chamar a função.
+- **Razão sem nada ganho nem perdido é `Ratio.NONE`** (`isNone`), abaixo de qualquer outra; era a primeira. Na praia, quem só venceu por W.O.
+  cai para trás no average. `isInfinite` é falso para ela e `toDouble()` dá `NaN`: teste `isNone` antes de formatar.
+- **3x3 (FIBA 2026):** quem perde por W.O. entra com 0 na média de pontos (20.2.1); cada jogo soma no máximo 21 (`RankingRules.unitsForCap`);
+  o direto olha só vitória e derrota (`RankingRules.directByWinsOnly`) e, 1 a 1, segue para a média.
+- **Jogo cancelado:** `FOOTVOLLEY` e `TEAM_TIES` também passam a média. Na conta só entre os empatados, também quando a falta de jogo só
+  aparece ali: `averageReason` pode vir preenchido só naquele `TieStep`.
+- **(!) Entre grupos na raquete, o padrão é `CrossGroupRules.RACKET_PERCENTAGE`** (`StandingsContext.cross` com regra de `SportRankings`);
+  com regra de `RankingPresets` continua `RACKET`, que segue selecionável. Quem já passa `cross` não muda.
+
 ## 2.418.0 — torneio: regra por esporte com fonte, e desempate que se explica (2026-12-30)
 
 > Pacote `tournament.engine`. Torneio que nasceu com `RankingPresets` mantém a regra. **Torneio novo usa `SportRankings`.**
