@@ -52,6 +52,7 @@ object BracketDraw {
     /** Sorteia a chave. A mesma [seed], os mesmos inscritos na mesma ordem = a mesma chave, sempre. */
     fun draw(entrants: List<Entrant>, options: DrawOptions = DrawOptions(), seed: Long): Draw {
         require(entrants.size >= 2) { "a bracket needs at least 2 entrants" }
+        require(options.seedCount == null || options.seedCount >= 0) { "seedCount must not be negative" }
         require(entrants.map { it.id }.toSet().size == entrants.size) { "entrants must not repeat" }
         val size = Brackets.bracketSize(entrants.size)
         val ranked = entrants.sortedBy { it.seed ?: Int.MAX_VALUE }

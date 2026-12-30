@@ -46,7 +46,14 @@ data class Crossing(
     val limitOfLast: Int?,
     val rule: CrossingRule,
     val entrants: Int,
-)
+) {
+    init {
+        requireIn("firstPlace", firstPlace, 1..EngineLimits.MAX_ENTRANTS)
+        requireIn("lastPlace", lastPlace, firstPlace..EngineLimits.MAX_ENTRANTS)
+        requireIn("entrants", entrants, 2..EngineLimits.MAX_ENTRANTS)
+        require(limitOfLast == null || limitOfLast >= 0) { "limitOfLast must not be negative" }
+    }
+}
 
 object GroupCrossing {
     /** [order] = índice do classificado em cada posição de cabeça. */
@@ -58,8 +65,10 @@ object GroupCrossing {
      * ainda deixa solução para os demais.
      */
     fun arrange(entrants: List<Qualifier>, size: Int, rule: CrossingRule): Result {
+        val fold = Brackets.foldOrder(size)
+        require(entrants.size <= size) { "more entrants than lines in the bracket" }
         val lineOf = IntArray(size)
-        Brackets.foldOrder(size).forEachIndexed { line, position -> lineOf[position - 1] = line }
+        fold.forEachIndexed { line, position -> lineOf[position - 1] = line }
         val rounds = Brackets.roundsOf(size)
         val placed = arrayOfNulls<Int>(entrants.size)
         val positionOf = HashMap<Qualifier, Int>()
@@ -197,13 +206,14 @@ object GroupStage {
 
     /** Tamanhos dos grupos, do menor para o maior: os melhores cabeças ficam nos menores. */
     fun sizes(entrants: Int, policy: GroupSizePolicy = GroupSizePolicy.ThreesAndFours): List<Int> {
-        require(entrants >= 2) { "groups need at least 2 entrants" }
+        requireIn("entrants", entrants, 2..EngineLimits.MAX_ENTRANTS)
         val groups = when (policy) {
             GroupSizePolicy.ThreesAndFours -> if (entrants <= 5) 1 else entrants / 3
             GroupSizePolicy.TwosAndThrees -> (entrants + 2) / 3
             is GroupSizePolicy.FixedCount -> policy.groups
         }
-        require(groups >= 1 && entrants >= groups * 2) { "each group needs at least 2 entrants" }
+        // Sem multiplicar: `groups * 2` dá a volta no inteiro e deixaria passar um número enorme.
+        require(groups in 1..entrants / 2) { "each group needs at least 2 entrants" }
         val base = entrants / groups
         val larger = entrants % groups
         return List(groups) { if (it < groups - larger) base else base + 1 }
@@ -219,7 +229,8 @@ object GroupStage {
     fun pots(ids: List<Long>, sizes: List<Int>, seed: Long): List<List<Long>> = distribute(ids, sizes, SeededRandom(seed))
 
     private fun distribute(ids: List<Long>, sizes: List<Int>, random: SeededRandom?): List<List<Long>> {
-        require(sizes.isNotEmpty() && sizes.sum() == ids.size) { "sizes must add up to the number of entrants" }
+        require(sizes.all { it in 1..ids.size }) { "each group needs at least 1 entrant and at most all of them" }
+        require(sizes.isNotEmpty() && sizes.sumOf { it.toLong() } == ids.size.toLong()) { "sizes must add up to the number of entrants" }
         val groups = sizes.map { mutableListOf<Long>() }
         val source = ids.iterator()
         var row = 0

@@ -375,6 +375,7 @@ object CrossGroupRanking {
         seed: Long = 0,
         externalRank: Map<Long, Int> = emptyMap(),
     ): List<RankingRow> {
+        require(place >= 1) { "place starts at 1" }
         val standing = groups.map { group -> group.rows.filter { !it.excluded } }
         val placed = standing.mapNotNull { it.getOrNull(place - 1)?.participantId }
         val sizes = standing.filter { it.size >= place }.map { it.size }

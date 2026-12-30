@@ -5,6 +5,8 @@ data class TimeWindow(val start: Int, val end: Int) {
     init {
         require(end > start) { "a window must end after it starts" }
     }
+
+    internal val length: Long get() = end.toLong() - start
 }
 
 data class CourtSlots(val id: Long, val windows: List<TimeWindow>)
@@ -33,7 +35,8 @@ data class ScheduleTask(
     val conditions: Map<Long, List<Map<String, PlanOutcome>>> = emptyMap(),
 ) {
     init {
-        require(minutes > 0 && restAfter >= 0) { "minutes must be positive" }
+        requireIn("minutes", minutes, 1..EngineLimits.MAX_MINUTES)
+        requireIn("restAfter", restAfter, 0..EngineLimits.MAX_MINUTES)
     }
 }
 
@@ -238,7 +241,7 @@ private class SchedulerRun(private val request: ScheduleRequest) {
     /** Para cada jogo a marcar, os já marcados com que ele pode dividir um atleta. */
     private val rivals = HashMap<String, MutableList<Placed>>()
     private val dependents = request.tasks.flatMap { task -> task.dependsOn.map { it to task.id } }.groupBy({ it.first }, { it.second })
-    private val urgency = HashMap<String, Int>()
+    private val urgency = HashMap<String, Long>()
     private val spots = HashMap<String, ScheduledMatch?>()
 
     init {
@@ -312,10 +315,10 @@ private class SchedulerRun(private val request: ScheduleRequest) {
     }
 
     /** Minutos do caminho mais longo a partir deste jogo. */
-    private fun urgencyOf(id: String): Int = urgency.getOrPut(id) {
+    private fun urgencyOf(id: String): Long = urgency.getOrPut(id) {
         val task = tasks.getValue(id)
-        val next = dependents[id].orEmpty().filter { it !in refused && it !in placed }.maxOfOrNull { urgencyOf(it) } ?: 0
-        task.minutes + task.restAfter + next
+        val next = dependents[id].orEmpty().filter { it !in refused && it !in placed }.maxOfOrNull { urgencyOf(it) } ?: 0L
+        next + task.minutes + task.restAfter
     }
 
     private fun place(task: ScheduleTask?, match: ScheduledMatch) {
@@ -352,8 +355,8 @@ private class SchedulerRun(private val request: ScheduleRequest) {
         val blocks = blocksFor(task, relax)
         val taken = byCourt[court.id].orEmpty().map { TimeWindow(it.start, it.end) }
         while (true) {
+            val window = court.windows.firstOrNull { it.end >= maxOf(start, it.start).toLong() + task.minutes } ?: return null
             val end = start + task.minutes
-            val window = court.windows.firstOrNull { it.end >= maxOf(start, it.start) + task.minutes } ?: return null
             val pushed = maxOf(
                 window.start,
                 (blocks + taken).filter { it.start < end && it.end > start }.maxOfOrNull { it.end } ?: start,
@@ -371,7 +374,7 @@ private class SchedulerRun(private val request: ScheduleRequest) {
         for (rival in rivals[task.id].orEmpty()) {
             val restBefore = if (relax.rest) 0 else task.restAfter
             val restAfter = if (relax.rest) 0 else rival.task!!.restAfter
-            blocks += TimeWindow(rival.match.start - restBefore, rival.match.end + restAfter)
+            blocks += TimeWindow((rival.match.start.toLong() - restBefore).saturated(), (rival.match.end.toLong() + restAfter).saturated())
         }
         return blocks
     }
@@ -390,7 +393,7 @@ private class SchedulerRun(private val request: ScheduleRequest) {
         val allowed = courtsFor(task)
         return when {
             allowed.isEmpty() -> ScheduleRefusal.NO_COURT
-            allowed.none { court -> court.windows.any { it.end - it.start >= task.minutes } } ->
+            allowed.none { court -> court.windows.any { it.length >= task.minutes } } ->
                 ScheduleRefusal.COURT_WINDOW_TOO_SHORT
             spotFor(task, Relax(rest = true)) != null -> ScheduleRefusal.REST
             spotFor(task, Relax(unavailable = true)) != null -> ScheduleRefusal.ATHLETE_UNAVAILABLE

@@ -27,7 +27,7 @@ object Brackets {
 
     /** Menor potência de 2 que comporta [entrants]. */
     fun bracketSize(entrants: Int): Int {
-        require(entrants >= 2) { "a bracket needs at least 2 entrants" }
+        requireIn("entrants", entrants, 2..EngineLimits.MAX_ENTRANTS)
         var size = 2
         while (size < entrants) size *= 2
         return size
@@ -44,7 +44,8 @@ object Brackets {
      * mantida para os apps que a usam.)
      */
     fun foldOrder(size: Int): List<Int> {
-        require(size >= 2 && size and (size - 1) == 0) { "size must be a power of 2" }
+        requireIn("size", size, 2..EngineLimits.MAX_ENTRANTS)
+        require(size and (size - 1) == 0) { "size must be a power of 2" }
         var order = listOf(1)
         while (order.size < size) {
             val sum = 2 * order.size + 1

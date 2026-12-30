@@ -60,7 +60,8 @@ object Series {
 
     /** Melhor de [games] (ímpar). [winners] em ordem; para de contar quando decide. */
     fun bestOf(games: Int, winners: List<Side>): SeriesState {
-        require(games >= 1 && games % 2 == 1) { "a series needs an odd number of games" }
+        requireIn("games", games, 1..EngineLimits.MAX_ROUNDS)
+        require(games % 2 == 1) { "a series needs an odd number of games" }
         val target = games / 2 + 1
         var a = 0
         var b = 0

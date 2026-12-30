@@ -5,6 +5,20 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.416.1 — torneio: número fora da faixa é recusado antes de reservar memória (2026-12-30)
+
+> **Correção**, no pacote `tournament.engine`. Entrada de uso real não muda de resultado.
+
+- **`GroupStage.sizes`** com quantidade de grupos a partir de 2^30 estourava a conta (`groups * 2`) e tentava criar uma lista desse tamanho. Agora
+  recusa com `IllegalArgumentException`, como as outras entradas inválidas.
+- **`Brackets.bracketSize`** acima de 2^30 inscritos não terminava. Recusa.
+- **Faixas em `EngineLimits`** (públicas, para o servidor conferir com os mesmos números): inscritos e grupos, todos contra todos, rodadas,
+  "melhor de N", sets, games, pontos, tempos e minutos de jogo e de descanso. São tetos de segurança, muito acima do uso real.
+- **Passam a ser recusados, antes aceitos calados:** quadras ≤ 0 no mexicano; `periods` ≤ 0 e minutos negativos em `ScoringRules.Goals`; grupo
+  de tamanho 0 ou negativo em `snake`/`pots`; `seedCount` negativo; vitórias ou derrotas de corte ≤ 0 no suíço; `Swiss.defaultRounds(0)`, que
+  respondia 32; descanso negativo.
+- **Agenda e "cabe no meu dia"** fazem as contas em `Long`: horário não tem teto, e `TimeWindow(0, Int.MAX_VALUE)` ("sempre aberta") funciona.
+
 ## 2.416.0 — torneio: teclado de placar em JSON e ausência dupla com posição (2026-12-30)
 
 > **Só acréscimo**, no pacote `tournament.engine`. O pacote antigo (Super 8) não mudou.

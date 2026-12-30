@@ -101,7 +101,8 @@ object Rotation {
      */
     fun balanced(players: List<Long>, rounds: Int, seed: Long, courts: Int? = null): List<RotationRound> {
         require(players.size >= 4) { "a rotation needs at least 4 players" }
-        require(rounds >= 1 && (courts == null || courts >= 1)) { "rounds and courts must be positive" }
+        requireIn("rounds", rounds, 1..EngineLimits.MAX_ROUNDS)
+        require(courts == null || courts >= 1) { "courts must be positive" }
         requireDistinct(players)
         val games = minOf(players.size / 4, courts ?: Int.MAX_VALUE)
         if (players.size in PERFECT_SIZES && games == players.size / 4) {
@@ -211,6 +212,7 @@ object Mexican {
         courts: Int? = null,
     ): RotationRound {
         require(ranking.size >= 4) { "a round needs at least 4 players" }
+        require(courts == null || courts >= 1) { "courts must be positive" }
         require(ranking.toSet().size == ranking.size) { "players must not repeat" }
         val games = minOf(ranking.size / 4, courts ?: Int.MAX_VALUE)
         val rests = history.flatMap { it.resting }.groupingBy { it }.eachCount()

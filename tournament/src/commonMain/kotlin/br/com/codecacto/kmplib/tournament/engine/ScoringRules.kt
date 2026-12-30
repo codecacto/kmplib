@@ -53,9 +53,11 @@ sealed interface ScoringRules {
         val noAd: Boolean = false,
     ) : ScoringRules {
         init {
-            require(setsToWin > 0 && gamesPerSet > 1 && tieBreakPoints > 1)
+            requireIn("setsToWin", setsToWin, 1..EngineLimits.MAX_SETS)
+            requireIn("gamesPerSet", gamesPerSet, 2..EngineLimits.MAX_GAMES_PER_SET)
+            requireIn("tieBreakPoints", tieBreakPoints, 2..EngineLimits.MAX_POINTS)
             require(tieBreakAt == gamesPerSet || tieBreakAt == gamesPerSet - 1) { "tieBreakAt must be G or G-1" }
-            require(superTieBreakPoints == null || superTieBreakPoints > 1)
+            superTieBreakPoints?.let { requireIn("superTieBreakPoints", it, 2..EngineLimits.MAX_POINTS) }
         }
     }
 
@@ -67,7 +69,9 @@ sealed interface ScoringRules {
         val cap: Int? = null,
     ) : ScoringRules {
         init {
-            require(setsToWin > 0 && pointsPerSet > 1 && decidingSetPoints > 1)
+            requireIn("setsToWin", setsToWin, 1..EngineLimits.MAX_SETS)
+            requireIn("pointsPerSet", pointsPerSet, 2..EngineLimits.MAX_POINTS)
+            requireIn("decidingSetPoints", decidingSetPoints, 2..EngineLimits.MAX_POINTS)
             require(cap == null || cap >= pointsPerSet)
         }
     }
@@ -81,12 +85,20 @@ sealed interface ScoringRules {
         val penaltySeries: Int = 5,
         val extraPeriods: Int = 2,
         val extraMinutes: Int = 5,
-    ) : ScoringRules
+    ) : ScoringRules {
+        init {
+            requireIn("periods", periods, 1..EngineLimits.MAX_PERIODS)
+            requireIn("minutesPerPeriod", minutesPerPeriod, 0..MINUTES_IN_DAY)
+            requireIn("penaltySeries", penaltySeries, 0..EngineLimits.MAX_POINTS)
+            requireIn("extraPeriods", extraPeriods, 0..EngineLimits.MAX_PERIODS)
+            requireIn("extraMinutes", extraMinutes, 0..MINUTES_IN_DAY)
+        }
+    }
 
     /** Americano e mexicano: a soma dos dois lados é sempre [total]. */
     data class FixedTotal(val total: Int = 24) : ScoringRules {
         init {
-            require(total > 0)
+            requireIn("total", total, 1..EngineLimits.MAX_POINTS)
         }
     }
 
@@ -153,6 +165,8 @@ sealed interface ScoringRules {
     fun walkover(matchId: String, winner: Side): MatchReport =
         MatchReport(matchId, winner, MatchEnding.WALKOVER, null, walkoverSheet()?.from(winner))
 }
+
+private const val MINUTES_IN_DAY = 24 * 60
 
 private fun checkSets(
     sheet: ScoreSheet?,
@@ -301,7 +315,7 @@ private fun ScoringRules.completeSets(winner: Side, partial: ScoreSheet.Sets?): 
 }
 
 private fun ScoringRules.finishSet(loserUnits: Int, deciding: Boolean): SheetSet {
-    val low = loserUnits.coerceAtLeast(0)
+    val low = loserUnits.coerceIn(0, EngineLimits.MAX_POINTS)
     if (this is ScoringRules.GameSets) {
         val superPoints = superTieBreakPoints.takeIf { deciding && setsToWin > 1 }
         if (superPoints != null) return SheetSet(maxOf(superPoints, low + 2), low, superTieBreak = true)

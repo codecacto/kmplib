@@ -25,7 +25,10 @@ data class CutRound(val games: List<CutGame>, val qualified: List<Long>, val eli
 object Swiss {
 
     /** ⌈log2 n⌉: o bastante para sobrar um só invicto. */
-    fun defaultRounds(entrants: Int): Int = maxOf(1, Int.SIZE_BITS - (entrants - 1).countLeadingZeroBits())
+    fun defaultRounds(entrants: Int): Int {
+        requireIn("entrants", entrants, 1..EngineLimits.MAX_ENTRANTS)
+        return maxOf(1, Int.SIZE_BITS - (entrants - 1).countLeadingZeroBits())
+    }
 
     /**
      * Emparceira a rodada seguinte.
@@ -71,7 +74,8 @@ object Swiss {
         winsToQualify: Int = 3,
         lossesToLeave: Int = 3,
     ): CutRound {
-        require(ranked.size % 2 == 0) { "the cut format needs an even number of participants" }
+        require(winsToQualify >= 1 && lossesToLeave >= 1) { "winsToQualify and lossesToLeave must be positive" }
+        require(ranked.size >= 2 && ranked.size % 2 == 0) { "the cut format needs an even number of participants" }
         val records = Records(history)
         val qualified = ranked.filter { records.wins(it) >= winsToQualify }
         val eliminated = ranked.filter { records.losses(it) >= lossesToLeave }

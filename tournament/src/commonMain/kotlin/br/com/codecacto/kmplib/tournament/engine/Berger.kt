@@ -8,7 +8,8 @@ object Berger {
 
     /** Tabela de números 1..[count] (par). O primeiro de cada par é o mandante. */
     fun table(count: Int): List<List<Pair<Int, Int>>> {
-        require(count >= 2 && count % 2 == 0) { "Berger tables need an even count" }
+        requireIn("count", count, 2..EngineLimits.MAX_ROUND_ROBIN)
+        require(count % 2 == 0) { "Berger tables need an even count" }
         val ring = count - 1
         return List(ring) { round ->
             List(count / 2) { game ->
@@ -29,7 +30,7 @@ object Berger {
      *   (ITTF 3.7.5.5): o jogo que decide fica por último. Nulo = a tabela pura.
      */
     fun schedule(ids: List<Long>, doubleRound: Boolean = false, decisiveLast: Int? = null): List<RoundRobinRound> {
-        require(ids.size >= 2) { "a round robin needs at least 2 participants" }
+        requireIn("participants", ids.size, 2..EngineLimits.MAX_ROUND_ROBIN)
         require(ids.toSet().size == ids.size) { "participants must not repeat" }
         val count = ids.size + ids.size % 2
         val numbers = (1..ids.size).toMutableList<Int>()

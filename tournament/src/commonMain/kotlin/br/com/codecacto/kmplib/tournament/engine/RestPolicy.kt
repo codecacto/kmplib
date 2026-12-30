@@ -12,6 +12,10 @@ sealed interface RestPolicy {
      * 1h30. [floor] é o piso da arena.
      */
     data class BeachTennisCbt(val floor: Int = 0) : RestPolicy {
+        init {
+            requireIn("floor", floor, 0..EngineLimits.MAX_MINUTES)
+        }
+
         override fun after(length: MatchLength, durationMinutes: Int): Int = maxOf(
             floor,
             when {
@@ -30,6 +34,10 @@ sealed interface RestPolicy {
     }
 
     data class Fixed(val minutes: Int) : RestPolicy {
+        init {
+            requireIn("minutes", minutes, 0..EngineLimits.MAX_MINUTES)
+        }
+
         override fun after(length: MatchLength, durationMinutes: Int): Int = minutes
     }
 }

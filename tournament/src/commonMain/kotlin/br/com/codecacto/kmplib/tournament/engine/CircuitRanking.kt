@@ -30,7 +30,8 @@ data class CircuitPoints(
 
     /** Peso do evento, em centésimos (150 = uma vez e meia), arredondado para baixo. */
     fun weighted(percent: Int): CircuitPoints {
-        fun w(points: Int) = points * percent / 100
+        require(percent >= 0) { "percent must not be negative" }
+        fun w(points: Int) = (points.toLong() * percent / 100).saturated()
         return CircuitPoints(
             w(champion), w(finalist), w(third), w(fourth), w(quarterfinal), w(roundOf16), w(roundOf32), w(groupStage),
         )
@@ -62,7 +63,11 @@ sealed interface CircuitWindow {
     data class Season(val firstDay: Int, val lastDay: Int) : CircuitWindow
 
     /** Os últimos [count] eventos do CIRCUITO, tenha o atleta jogado ou não. */
-    data class LastEvents(val count: Int) : CircuitWindow
+    data class LastEvents(val count: Int) : CircuitWindow {
+        init {
+            require(count >= 0) { "count must not be negative" }
+        }
+    }
 }
 
 /** @property counted resultados que entraram na soma, do maior para o menor. */
@@ -91,7 +96,7 @@ object CircuitRanking {
         require(results.map { it.athleteId to it.eventId }.toSet().size == results.size) { "one result per athlete and event" }
         val past = results.filter { it.day <= referenceDay }
         val valid = when (window) {
-            CircuitWindow.Rolling52Weeks -> past.filter { referenceDay - it.day <= 52 * 7 }
+            CircuitWindow.Rolling52Weeks -> past.filter { referenceDay.toLong() - it.day <= 52 * 7 }
             is CircuitWindow.Season -> past.filter { it.day in window.firstDay..window.lastDay }
             is CircuitWindow.LastEvents -> {
                 val events = past.map { it.eventId to it.day }.distinct()

@@ -2,6 +2,10 @@ package br.com.codecacto.kmplib.tournament.engine
 
 /** @property matches jogos de quadra. @property rounds jogos seguidos do caminho mais longo (o do campeão). */
 data class FormatLoad(val matches: Int, val rounds: Int) {
+    init {
+        require(matches >= 0 && rounds >= 0) { "matches and rounds must not be negative" }
+    }
+
     companion object {
         /** Conta direto da tabela: vale para qualquer formato montado como [CompetitionPlan]. */
         fun of(plan: CompetitionPlan): FormatLoad {
@@ -54,23 +58,27 @@ object DayEstimate {
         limit: Int = 128,
         loadOf: (Int) -> FormatLoad?,
     ): DayEstimateResult {
-        require(minutesPerMatch > 0 && restMinutes >= 0) { "minutesPerMatch must be positive" }
+        requireIn("entrants", entrants, 1..EngineLimits.MAX_ENTRANTS)
+        requireIn("minutesPerMatch", minutesPerMatch, 1..EngineLimits.MAX_MINUTES)
+        requireIn("restMinutes", restMinutes, 0..EngineLimits.MAX_MINUTES)
+        // `limit` abaixo de `minimum` continua valendo: nada a pesquisar.
+        require(minimum >= 1 && limit <= EngineLimits.MAX_ENTRANTS) { "search range out of bounds: $minimum..$limit" }
         val load = requireNotNull(loadOf(entrants)) { "the format does not accept $entrants entrants" }
         // Janela quebrada não junta com a outra: conta só jogo inteiro.
-        val capacity = courts.sumOf { court -> court.windows.sumOf { (it.end - it.start) / minutesPerMatch } }
+        val capacity = courts.sumOf { court -> court.windows.sumOf { it.length / minutesPerMatch } }
         val span = longestDay(courts)
+        fun path(l: FormatLoad): Long = l.rounds.toLong() * minutesPerMatch + maxOf(0, l.rounds - 1).toLong() * restMinutes
         fun needed(l: FormatLoad): Int {
-            val byCourts = if (courts.isEmpty()) 0 else (l.matches + courts.size - 1) / courts.size * minutesPerMatch
-            val byPath = l.rounds * minutesPerMatch + maxOf(0, l.rounds - 1) * restMinutes
-            return maxOf(byCourts, byPath)
+            val byCourts = if (courts.isEmpty()) 0L else (l.matches.toLong() + courts.size - 1) / courts.size * minutesPerMatch
+            return maxOf(byCourts, path(l)).saturated()
         }
-        fun fits(l: FormatLoad) = l.matches <= capacity && l.rounds * minutesPerMatch + maxOf(0, l.rounds - 1) * restMinutes <= span
-        val usage = if (capacity == 0) 0 else load.matches * 100 / capacity
+        fun fits(l: FormatLoad) = l.matches <= capacity && path(l) <= span
+        val usage = if (capacity == 0L) 0 else (load.matches * 100L / capacity).saturated()
         val max = (minimum..limit).lastOrNull { n -> loadOf(n)?.let(::fits) ?: false } ?: 0
         return DayEstimateResult(
             load = load,
             neededMinutes = needed(load),
-            availableMinutes = if (courts.isEmpty()) 0 else courts.sumOf { c -> c.windows.sumOf { it.end - it.start } } / courts.size,
+            availableMinutes = if (courts.isEmpty()) 0 else (courts.sumOf { c -> c.windows.sumOf { it.length } } / courts.size).saturated(),
             usage = usage,
             fits = fits(load),
             tight = fits(load) && usage > TIGHT_PERCENT,
@@ -79,13 +87,13 @@ object DayEstimate {
     }
 
     /** Minutos com pelo menos uma quadra aberta. */
-    private fun longestDay(courts: List<CourtSlots>): Int {
-        var total = 0
-        var reached = Int.MIN_VALUE
+    private fun longestDay(courts: List<CourtSlots>): Long {
+        var total = 0L
+        var reached = Long.MIN_VALUE
         for (window in courts.flatMap { it.windows }.sortedBy { it.start }) {
             if (window.end <= reached) continue
-            total += window.end - maxOf(window.start, reached)
-            reached = window.end
+            total += window.end - maxOf(window.start.toLong(), reached)
+            reached = window.end.toLong()
         }
         return total
     }
