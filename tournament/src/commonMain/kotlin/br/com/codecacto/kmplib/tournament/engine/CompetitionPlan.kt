@@ -118,7 +118,10 @@ data class ResolvedMatch(
 
 data class ResolvedGroup(val index: Int, val rows: List<RankingRow>, val complete: Boolean)
 
-/** [from] a [to] divididos por [participants]. */
+/**
+ * [from] a [to] divididos por [participants]. Final sem ninguém (ausência dupla): os dois ficam com `from = 2`,
+ * `to = 2` e não há 1º.
+ */
 data class Placement(val from: Int, val to: Int, val participants: List<Long>)
 
 /**
@@ -423,7 +426,11 @@ internal class PlanResolver(
     private fun placementsOf(bracket: PlanBracket): List<Placement> {
         val entries = bracket.entries.map(::stateOf)
         val total = entries.count { it is SlotState.Known }.takeIf { entries.none { it == SlotState.Pending } }
-        val tiers = bracket.tiers.map { tier -> tier.map(::finishers).let { if (it.any { f -> f == null }) null else it.flatMap { f -> f!! } } }
+        val stopped = stoppedByTier(bracket)
+        val tiers = bracket.tiers.mapIndexed { index, tier ->
+            val arrived = tier.map(::finishers)
+            if (arrived.any { it == null }) null else arrived.flatMap { it!! } + stopped[index].orEmpty()
+        }
         val placements = mutableListOf<Placement>()
         // De cima: o campeão sai antes de a consolação acabar. De baixo: quem já caiu tem posição.
         tiers.forEachIndexed { index, tier ->
@@ -435,21 +442,36 @@ internal class PlanResolver(
                 total != null && below.none { it == null } -> total - below.sumOf { it!!.size } - tier.size + 1
                 else -> return@forEachIndexed
             }
-            placements += Placement(from, from + tier.size - 1, tier)
+            val vacantTitle = index == 1 && from == 1
+            placements += if (vacantTitle) Placement(2, 2, tier) else Placement(from, from + tier.size - 1, tier)
         }
         return placements
     }
 
-    /** Quem termina na faixa por esta vaga; nulo se ainda não se sabe. */
-    private fun finishers(slot: Slot): List<Long>? {
-        if (slot is Slot.LoserOf) {
-            val source = resolve(slot.matchId)
-            if (!source.state.isSettled) return null
-            // Ausência dupla e jogo cancelado: os dois param aqui.
-            if (source.state == MatchState.DONE && source.winner == null) {
-                return listOfNotNull(source.home.participantId, source.away.participantId)
-            }
+    /**
+     * Ausência dupla e jogo cancelado: os dois param ali e ficam na faixa de quem perde aquele jogo. Se o
+     * perdedor ainda jogaria (chave de perdedores, disputa de colocação), vale a faixa de quem perde também os
+     * seguintes.
+     */
+    private fun stoppedByTier(bracket: PlanBracket): Map<Int, List<Long>> {
+        val tierOf = bracket.tiers.flatMapIndexed { index, tier -> tier.filterIsInstance<Slot.LoserOf>().map { it.matchId to index } }.toMap()
+        val own = plan.matches.filter { it.bracket == bracket.index }
+        fun exitOf(id: String): Int? = tierOf[id]
+            ?: own.firstOrNull { loserOf(it.home) == id || loserOf(it.away) == id || it.playIf?.matchId == id }?.let { exitOf(it.id) }
+        val result = HashMap<Int, List<Long>>()
+        for (match in own) {
+            val resolved = resolve(match.id)
+            if (resolved.state != MatchState.DONE || resolved.winner != null) continue
+            val tier = exitOf(match.id) ?: continue
+            result[tier] = result[tier].orEmpty() + listOfNotNull(resolved.home.participantId, resolved.away.participantId)
         }
+        return result
+    }
+
+    private fun loserOf(slot: Slot): String? = (slot as? Slot.LoserOf)?.matchId
+
+    /** Quem chega à faixa por esta vaga; nulo se ainda não se sabe. */
+    private fun finishers(slot: Slot): List<Long>? {
         val state = stateOf(slot)
         return if (state == SlotState.Pending) null else listOfNotNull(state.participantId)
     }

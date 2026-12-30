@@ -108,6 +108,21 @@ sealed interface ScoringRules {
             is Outcome -> checkOutcome(sheet)
         }
 
+    /**
+     * Teclado de placar da regra, antes de qualquer lançamento: basta para a tela montar os botões sem rodar o
+     * motor. É serializável; mande-o junto da regra da categoria.
+     *
+     * @param requiresWinner mata-mata: inclui prorrogação e pênaltis quando a regra os prevê.
+     */
+    fun keypad(requiresWinner: Boolean = false): ScoreKeypad = keypadOf(this, requiresWinner)
+
+    /**
+     * Situação de um placar pela metade: se já está decidido, quem venceu e o que pode vir a seguir. Em sets,
+     * [partial] traz só sets fechados; em gols, o placar final do tempo normal.
+     */
+    fun progress(partial: ScoreSheet?, requiresWinner: Boolean = false, betterCampaign: Side? = null): ScoreProgress =
+        progressOf(this, partial, requiresWinner, betterCampaign)
+
     /** O que a classificação credita ao vencedor quando o adversário não aparece, visto pelo lado A. */
     fun walkoverSheet(): ScoreSheet? = when (this) {
         is GameSets -> ScoreSheet.Sets(List(setsToWin) { SheetSet(gamesPerSet, 0) })
@@ -171,7 +186,7 @@ private fun closesByTwo(high: Int, low: Int, target: Int, cap: Int? = null): Boo
     else -> high > target && high - low == 2
 }
 
-private fun ScoringRules.GameSets.gameSetError(set: SheetSet, deciding: Boolean): SheetError? {
+internal fun ScoringRules.GameSets.gameSetError(set: SheetSet, deciding: Boolean): SheetError? {
     val high = maxOf(set.a, set.b)
     val low = minOf(set.a, set.b)
     val superPoints = superTieBreakPoints.takeIf { deciding && setsToWin > 1 }

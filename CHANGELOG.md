@@ -5,6 +5,23 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.416.0 — torneio: teclado de placar em JSON e ausência dupla com posição (2026-12-30)
+
+> **Só acréscimo**, no pacote `tournament.engine`. O pacote antigo (Super 8) não mudou.
+
+- **`ScoringRules.keypad(requiresWinner)`** → `ScoreKeypad`: as parciais válidas da regra, prontas para virar botão (6-0 a 6-4, 7-5, 7-6 e
+  os inversos), e o set decisivo, a prorrogação e os pênaltis quando existem. Placar aberto (gols, set de 21, super tie-break) vem com
+  `free = true` e os limites em `PartialLimits`, sem lista.
+- **`ScoringRules.progress(parcial, requiresWinner, betterCampaign)`** → `ScoreProgress`: decidido ou não, quem venceu, sets de cada lado e o
+  que lançar a seguir; parcial inválida volta com o erro e o set.
+- Tudo `@Serializable` e sem valor padrão, então o JSON sai completo: portal e site em TypeScript montam o teclado sem rodar o motor. O módulo
+  passou a depender do `kotlinx-serialization-json`.
+- **Ausência dupla (e jogo cancelado) no meio da chave:** na dupla eliminação, em `allPlaces`, na disputa de 3º e na consolação por todas as
+  rodadas, os dois ausentes ficavam sem posição. Agora dividem a de quem perde aquele jogo (e os seguintes que ele ainda jogaria).
+- **Final sem ninguém:** os dois ficam em 2º (`from = 2`, `to = 2`) e não há campeão. Na 2.415.0 saíam como "1º a 2º".
+- **Provado:** o teclado e o `check` concordam em todo placar de -1 a 30, em 10 regras de set e em gols, pênaltis e total fixo; com ausências
+  duplas sorteadas, de 3 a 64 inscritos, todo mundo termina com exatamente uma posição.
+
 ## 2.415.0 — o motor de torneio completo, também no servidor (2026-12-30)
 
 > **Só com chamada nova.** Tudo mora no pacote novo `kmplib.tournament.engine`. O pacote antigo (`TournamentGenerator`, `Standings`,
