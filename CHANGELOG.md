@@ -5,6 +5,12 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.426.1 — recurso removido do app não vai mais no pacote do Android (2026-12-31)
+
+- **`kmplib-gradle-plugin`:** a cópia de recursos do Compose para os assets do Android não apaga o que saiu do `composeResources`. Imagem
+  trocada ou removida continuava no `.aab` de máquina que já tinha compilado antes (FotuNex: 1,2 MB). `store-double`, `licenses` e
+  `test-level` agora esvaziam essa pasta antes da cópia. O app não muda nada; sem recurso alterado, a tarefa segue `UP-TO-DATE`.
+
 ## 2.426.0 — câmera sem os leitores: `kmplib-camera-capture` (2026-12-31)
 
 - **Módulo novo `kmplib-camera-capture`:** `camera.guided`, `camera.video` e `camera.analysis` (foto com guia, vídeo curto e análise por

@@ -28,6 +28,7 @@ import org.gradle.api.Project
 class LicensesPlugin : Plugin<Project> {
 
     override fun apply(project: Project) {
+        ComposeAssetsCleanup.apply(project)
         project.pluginManager.apply(LicensesRules.ABOUT_LIBRARIES_PLUGIN_ID)
         val aboutLibraries = project.extensions.getByType(AboutLibrariesExtension::class.java)
         aboutLibraries.export.outputFile.convention(project.layout.projectDirectory.file(LicensesRules.OUTPUT_FILE))

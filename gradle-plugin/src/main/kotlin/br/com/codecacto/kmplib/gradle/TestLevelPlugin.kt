@@ -44,6 +44,7 @@ abstract class TestLevelExtension {
 class TestLevelPlugin : Plugin<Project> {
 
     override fun apply(project: Project) {
+        ComposeAssetsCleanup.apply(project)
         val extension = project.extensions.create(TestLevelRules.EXTENSION, TestLevelExtension::class.java)
         extension.variant.convention(TestLevelRules.DEFAULT_VARIANT)
         extension.testTask.convention(extension.variant.map(TestLevelRules::testTaskFor))

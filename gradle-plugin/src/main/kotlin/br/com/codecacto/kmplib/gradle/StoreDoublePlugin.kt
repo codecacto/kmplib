@@ -72,6 +72,7 @@ abstract class StoreDoubleReleaseGuard : DefaultTask() {
 class StoreDoublePlugin : Plugin<Project> {
 
     override fun apply(project: Project) {
+        ComposeAssetsCleanup.apply(project)
         val extension = project.extensions.create("kmplibStoreDouble", StoreDoubleExtension::class.java)
         val providers = project.providers
         extension.enabled.convention(
