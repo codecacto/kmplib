@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.425.0
+    motivo: "torneio: no Super individual, a explicação do confronto direto contava como vitória o W.O. da própria pessoa"
+    simbolos: [SUPER_INDIVIDUAL, Neighbour]
+
   - versao: 2.424.0
     motivo: "torneio: na tabela parcial, quem só faltou (W.O.) aparecia em 1º, e equalAmong dizia igual quando os jogos entre os empatados tinham separado"
     simbolos: [placeOnlyWhoPlayed, equalAmong]

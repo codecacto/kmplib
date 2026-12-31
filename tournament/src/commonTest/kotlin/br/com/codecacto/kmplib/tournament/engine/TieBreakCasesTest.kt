@@ -858,6 +858,7 @@ class TieBreakCasesTest {
                 val mirror = assertNotNull(assertNotNull(below).above)
                 assertEquals(listOf(neighbour.other, neighbour.own), listOf(mirror.own, mirror.other))
                 assertEquals(neighbour.directWinner, mirror.directWinner)
+                if (rules.edition == RankingEdition.REVISED) assertEquals(neighbour.games.map { it.game }, mirror.games.map { it.game })
                 if (neighbour.metric == Metric.HEAD_TO_HEAD) assertEquals(row.participantId, neighbour.directWinner)
                 if (neighbour.games.isEmpty()) assertNull(neighbour.directWinner)
             }
@@ -1142,6 +1143,65 @@ class TieBreakCasesTest {
             }
         }
         assertTrue(general > 20 && among > 20, "$general $among")
+    }
+
+    /** 1 faltou a um jogo contra 2 e venceu 2 no outro: só este é confronto, nas duas linhas. */
+    @Test
+    fun directCountsOnlyGamesValidForBoth() {
+        for (scoring in listOf(ScoringPresets.BEACH_TENNIS_GROUP, ScoringPresets.PADEL, ScoringPresets.PICKLEBALL)) {
+            val rules = SportRankings.SUPER_INDIVIDUAL.withScoring(scoring)
+            fun won(game: PairGame) = Encounter(game.sideA, game.sideB, Side.A, scoring.walkoverSheet())
+            // O faltoso dos dois lados da quadra; na segunda rodada, 4 perde (só 1 e 2 empatados) ou 5 perde (1, 2 e 5).
+            for (first in listOf(PairGame(1, 3, 2, 4), PairGame(2, 4, 1, 3))) for (third in listOf(4L, 5L)) {
+                val games = listOf(Rotation.walkover(first, setOf(1L), scoring), won(PairGame(1, 5, 2, 6)), won(PairGame(2, 3, third, 6)))
+                // A ordem à mão prova que, com três empatados, a linha dos vizinhos também cita só o que valeu.
+                val input = RankingInput(range(6), games, manualOrder = listOf(1L, 2L, 5L))
+                val rows = Ranking.compute(input, rules)
+                assertConsistent(input, rules, rows)
+                val one = rows.first { it.participantId == 1L }
+                val two = rows.first { it.participantId == 2L }
+                val mine = assertNotNull(one.below)
+                val theirs = assertNotNull(two.above)
+                assertEquals(2L to 1L, mine.participantId to theirs.participantId)
+                assertEquals(listOf<Int?>(1) to listOf<Int?>(1), mine.games.map { it.game } to theirs.games.map { it.game })
+                assertEquals(Ratio.ONE to Ratio.ZERO, mine.games.single().value to theirs.games.single().value)
+                assertTrue((mine.games + theirs.games).all { it.ending == MatchEnding.NORMAL })
+                assertEquals(1L, mine.directWinner)
+                assertEquals(if (third == 4L) Metric.HEAD_TO_HEAD else Metric.DRAW, mine.metric)
+                assertEquals(if (third == 4L) setOf(1L, 2L) else setOf(1L, 2L, 5L), one.explanation[mine.step].tied)
+                // A falta continua na conta de quem faltou, e só na dele.
+                assertEquals(listOf(1, 0), listOf(one, two).map { row -> row.explanation.first().parcels.getValue(row.participantId).count { it.game == 0 } })
+            }
+        }
+        // Super 8 inteiro, com faltas ao acaso: o esperado sai dos jogos lançados, sem o motor.
+        val scoring = ScoringPresets.BEACH_TENNIS_GROUP
+        val rules = SportRankings.SUPER_INDIVIDUAL.withScoring(scoring)
+        val seen = mutableMapOf(2 to 0, 3 to 0)
+        val random = Random(2425)
+        repeat(4000) {
+            val games = List(random.nextInt(6, 15)) {
+                val (a, b, c, d) = range(8).shuffled(random)
+                val game = PairGame(a, b, c, d)
+                if (random.nextInt(4) == 0) Rotation.walkover(game, game.players.shuffled(random).take(random.nextInt(1, 3)).toSet(), scoring)
+                else if (random.nextBoolean()) Rotation.encounter(game, 6, random.nextInt(2) * 4) else Rotation.encounter(game, random.nextInt(2) * 4, 6)
+            }
+            val input = RankingInput(range(8), games, seed = random.nextLong())
+            val rows = Ranking.compute(input, rules)
+            assertConsistent(input, rules, rows)
+            for (row in rows) for (near in listOfNotNull(row.above, row.below)) {
+                fun faced(match: Encounter) = listOf(match.sideA to match.sideB, match.sideB to match.sideA).any { (x, y) -> row.participantId in x && near.participantId in y }
+                // Vale para os dois: jogado, ou os dois faltaram (derrota de ambos).
+                fun forBoth(match: Encounter) = match.ending == MatchEnding.NORMAL || match.absent.containsAll(listOf(row.participantId, near.participantId))
+                val expected = games.indices.filter { faced(games[it]) && forBoth(games[it]) }
+                assertEquals(expected, near.games.map { it.game })
+                val missedOne = games.any { faced(it) && row.participantId in it.absent && !forBoth(it) }
+                if (missedOne && expected.isNotEmpty() && near.metric == Metric.HEAD_TO_HEAD) {
+                    val size = if (row.explanation.any { !it.opening && near.participantId in it.tied && it.tied.size > 2 }) 3 else 2
+                    seen[size] = seen.getValue(size) + 1
+                }
+            }
+        }
+        assertTrue(seen.values.all { it > 5 }, "$seen")
     }
 
     /** Areia, primeiros de cada grupo: vitórias não separou os três nem os dois que sobraram. Diz uma vez só. */

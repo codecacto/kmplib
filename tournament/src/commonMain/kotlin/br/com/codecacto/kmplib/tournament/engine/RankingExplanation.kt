@@ -143,7 +143,8 @@ data class TieStep(
  *
  * @property step índice em [RankingRow.explanation].
  * @property opening não houve empate entre eles: um tem mais pontos (ou vitórias) que o outro.
- * @property games os jogos entre os dois que contaram, vistos pelo dono da linha. Vazio se não se enfrentaram.
+ * @property games os jogos entre os dois que contaram para OS DOIS, vistos pelo dono da linha: os mesmos nas duas linhas. No
+ *   rodízio, o jogo a que um deles faltou não está aqui (está em [RankingRow.ignored] do outro). Vazio se não sobrou nenhum.
  * @property directWinner quem levou a melhor nesses jogos. Em [RankingRow.above], igual ao dono da linha = **venceu quem
  *   ficou acima dele**. Nulo = não se enfrentaram ou ficou tudo igual.
  */

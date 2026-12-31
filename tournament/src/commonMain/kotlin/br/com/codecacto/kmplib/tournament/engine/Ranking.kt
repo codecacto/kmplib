@@ -692,13 +692,22 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         return if (revised) minOf(ceiling, fullPoints.getValue(id)) else ceiling
     }
 
+    /**
+     * Os jogos do confronto entre os dois, vistos por cada um. Anulado para um deles (falta no rodízio) não é confronto
+     * direto: a conta e a explicação dos dois lados citam os mesmos jogos.
+     */
+    private fun directGames(pair: List<Long>): Map<Long, List<Line>> {
+        val tied = pair.toSet()
+        val own = pair.associateWith { linesAgainst(it, tied) }
+        if (!revised) return own
+        val common = own.values.map { lines -> lines.mapTo(HashSet()) { it.game } }.reduce { x, y -> x.apply { retainAll(y) } }
+        return own.mapValues { (_, lines) -> lines.filter { it.game in common } }
+    }
+
     /** Vitórias nos jogos entre os dois; persistindo, saldo de sets e depois de games ([RankingRules.directByWinsOnly] para antes). */
     private fun headToHead(block: List<Long>): Measure {
         if (block.size != 2) return Measure(emptyMap(), skip = SkipReason.ONLY_FOR_TWO)
-        val tied = block.toSet()
-        // Anulado para um dos dois (falta no rodízio) não é confronto direto.
-        val common = block.map { id -> linesAgainst(id, tied).map { it.game }.toSet() }.reduce { x, y -> x intersect y }
-        val games = block.associateWith { id -> linesAgainst(id, tied).filter { !revised || it.game in common } }
+        val games = directGames(block)
         val partners = lines.getValue(block[0]).filter { block[1] in it.partners }.map { it.game }
         if (games.values.all { it.isEmpty() }) return Measure(emptyMap(), partnerGames = partners, skip = SkipReason.NOT_PLAYED)
         for (metric in if (rules.directByWinsOnly) DIRECT_MEASURES.take(1) else DIRECT_MEASURES) {
@@ -724,7 +733,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         val direct = headToHead(listOf(id, other))
         return Neighbour(
             other, index, step.metric, step.scope, step.values.getValue(id), step.values.getValue(other), step.perMatch, step.opening,
-            games = linesAgainst(id, setOf(id, other)).map { it.parcel(if (it.result > 0) Ratio.ONE else Ratio.ZERO) },
+            games = directGames(listOf(id, other)).getValue(id).map { it.parcel(if (it.result > 0) Ratio.ONE else Ratio.ZERO) },
             directWinner = direct.directBy?.let { direct.values.maxByOrNull { (_, value) -> value }?.key },
         )
     }

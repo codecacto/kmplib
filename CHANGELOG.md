@@ -5,6 +5,13 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.425.0 — torneio: a explicação do confronto cita os mesmos jogos nas duas linhas (2026-12-31)
+
+- **Corrigido `Neighbour.games` no rodízio individual:** quem faltou a um jogo contra o outro e venceu o segundo tinha os dois jogos na própria
+  linha ("venceu mais jogos entre os dois (W.O.; 6-0)"), e o W.O. era falta dele. Agora entram só os jogos que valeram para os dois, iguais nas
+  duas linhas, como a conta do confronto direto já fazia. O W.O. continua nos totais de quem faltou e em `RankingRow.ignored` do outro.
+- Ordem, totais, posição e o resto da explicação são os da 2.424.0. Só muda em regra que anula apenas o jogo da falta (`ANNUL_MATCH`).
+
 ## 2.424.0 — torneio: quem só faltou não tem posição na parcial (2026-12-31)
 
 - **`placeOnlyWhoPlayed`:** na tabela parcial, quem só tem W.O. em que foi ele quem não compareceu (inclusive o duplo) fica sem posição
