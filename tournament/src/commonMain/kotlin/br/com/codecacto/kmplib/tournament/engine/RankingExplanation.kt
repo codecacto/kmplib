@@ -103,7 +103,8 @@ enum class AverageReason {
  * @property opening é o critério que abre a tabela (pontos ou vitórias): **não é desempate**, não o cite como tal.
  * @property groups como o bloco ficou, do melhor para o pior; grupo com mais de um segue empatado.
  * @property parcels os jogos que formam o número de cada um. Vazio no sorteio e no ranking de fora.
- * @property equal critérios olhados desde o passo anterior sem separar ninguém.
+ * @property equal critérios olhados desde o passo anterior sem separar ninguém. Não repete o critério que já separou alguém
+ *   deste conjunto num passo anterior e que, entre os que sobraram, dá a mesma conta.
  * @property skipped critérios pulados desde o passo anterior, e por quê.
  * @property directBy no confronto direto, o que decidiu: `WINS`, `SET_DIFFERENCE` ou `UNIT_DIFFERENCE` dos jogos entre os dois.
  * @property partnerGames no confronto direto do rodízio, os jogos em que os dois foram parceiros: não contam.
@@ -178,6 +179,9 @@ enum class UnusedDirectReason {
  * @property games os jogos entre eles, vistos por [winner].
  * @property directBy o que lhe deu a vantagem: vitórias, saldo de sets ou de games desses jogos.
  * @property decidedBy critério que separou os dois.
+ * @property equalAmong o confronto entre os dois não ficou de fora: a regra olhou os jogos entre estes empatados (os dois
+ *   incluídos), e ali eles terminaram iguais. "Nos jogos entre os três ficaram iguais; o que separou foi [decidedBy]". Vazio =
+ *   a regra não olhou os jogos entre os empatados, e vale só [reason].
  */
 data class UnusedDirect(
     val winner: Long,
@@ -186,6 +190,7 @@ data class UnusedDirect(
     val directBy: Metric,
     val reason: UnusedDirectReason,
     val decidedBy: Metric,
+    val equalAmong: Set<Long> = emptySet(),
 )
 
 enum class IgnoredReason {

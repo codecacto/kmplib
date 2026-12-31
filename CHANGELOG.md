@@ -5,6 +5,21 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.423.0 — torneio: quem saiu e quem não jogou fora do empate dos outros (2026-12-30)
+
+- **`RankingInput.out` e `StandingsContext.out` (padrão vazio):** quem saiu ou foi desclassificado. Os totais dos outros seguem a regra do
+  esporte, mas ele não entra em conjunto de empatados, confronto direto, contagem "dois" ou "três ou mais", sorteio nem vizinhança: fecha a
+  lista com `excluded = true`. Faz diferença onde a regra mantém os jogos dele (tênis de mesa, suíço). **Pode mudar a ordem dos outros.**
+- **`placeOnlyWhoPlayed` (padrão `false`), em `RankingInput` e `StandingsContext`:** na tabela parcial, quem não tem jogo que conte vem depois
+  dos classificados e antes de quem saiu, com `RankingRow.unplaced`, e também não participa do empate dos outros. No plano, só age em grupo
+  incompleto.
+- **Entre grupos:** posições, vagas (`GroupPlace`, `BestPlaced`, `CrossingOrder` e o grupo de 4 modificado) e `crossGroups` são contados sem
+  essas pessoas.
+- **`UnusedDirect.equalAmong`:** os empatados cujos jogos entre si a regra olhou e em que os dois terminaram iguais. Preenchido = "nos jogos
+  entre os três ficaram iguais; o que separou foi…"; vazio = a regra não olhou esses jogos. `reason` não muda.
+- **`TieStep.equal` não repete** o critério que já separou alguém do conjunto e, entre os que sobraram, dá a mesma conta.
+- Sem os parâmetros novos, a classificação é a mesma da 2.422.0; só a última linha acima vale para todos.
+
 ## 2.422.0 — torneio: a última etapa do circuito e a conta de cada critério (2026-12-30)
 
 - **`CircuitResult.orderDay` (opcional, padrão = `day`):** `day` diz se o resultado está na janela; `orderDay`, qual etapa veio depois, e pode ser

@@ -65,6 +65,9 @@ enum class PlanNote {
  * @property cross como comparar colocados de grupos diferentes. O padrão é o da raquete: [CrossGroupRules.RACKET_PERCENTAGE] com as
  *   regras de [SportRankings]; torneio criado antes fica em [CrossGroupRules.RACKET]. Nos outros esportes, informe.
  * @property seed semente do sorteio de desempate; grave junto da categoria.
+ * @property out quem saiu ou foi desclassificado ([RankingInput.out]): não ocupa posição no grupo, vaga nem lugar na comparação
+ *   entre grupos. Os jogos dele que faltam continuam precisando de resultado, conforme a regra.
+ * @property placeOnlyWhoPlayed [RankingInput.placeOnlyWhoPlayed] nos grupos ainda incompletos.
  */
 data class StandingsContext(
     val rules: RankingRules = RankingPresets.BEACH_TENNIS_CBT,
@@ -74,6 +77,8 @@ data class StandingsContext(
     val externalRank: Map<Long, Int> = emptyMap(),
     val pointsAdjustment: Map<Long, Int> = emptyMap(),
     val manualOrder: List<Long> = emptyList(),
+    val out: Set<Long> = emptySet(),
+    val placeOnlyWhoPlayed: Boolean = false,
 )
 
 sealed interface SlotState {
@@ -497,7 +502,9 @@ internal class PlanResolver(
                 else -> slot.playedOnly && source.report?.ending?.removesLoser == true
             }
         }
-        is Slot.GroupPlace -> plan.groups.first { it.index == slot.group }.places?.getOrNull(slot.place - 1)?.let(::isVacated) ?: true
+        is Slot.GroupPlace -> plan.groups.first { it.index == slot.group }.let { group ->
+            group.participants.any { it in context.out } || group.places?.getOrNull(slot.place - 1)?.let(::isVacated) ?: true
+        }
         // Byes de montagem são `Slot.Bye`: linha vazia aqui é classificado que faltou.
         is Slot.BestPlaced, is Slot.CrossingLine -> true
     }
@@ -545,6 +552,8 @@ internal class PlanResolver(
                 pointsAdjustment = context.pointsAdjustment,
                 externalRank = context.externalRank,
                 manualOrder = context.manualOrder,
+                out = context.out,
+                placeOnlyWhoPlayed = context.placeOnlyWhoPlayed && !complete,
             ),
             rules,
         )
@@ -570,10 +579,17 @@ internal class PlanResolver(
     private fun groupPlace(slot: Slot.GroupPlace): SlotState {
         val position = plan.groups.indexOfFirst { it.index == slot.group }
         require(position >= 0) { "Unknown group: ${slot.group}" }
-        plan.groups[position].places?.let { places -> return stateOf(places.getOrElse(slot.place - 1) { Slot.Bye }) }
+        plan.groups[position].places?.let { places -> return placeByMatches(places, slot.place) }
         val group = groups[position].group
         if (!group.complete) return SlotState.Pending
         return known(group.rows.filter { !it.excluded }.getOrNull(slot.place - 1)?.participantId)
+    }
+
+    /** Grupo decidido pelos próprios jogos: quem saiu não ocupa o lugar, e os de baixo sobem. */
+    private fun placeByMatches(places: List<Slot>, place: Int): SlotState {
+        if (context.out.isEmpty()) return stateOf(places.getOrElse(place - 1) { Slot.Bye })
+        val states = places.map(::stateOf).filter { it.participantId !in context.out }
+        return if (SlotState.Pending in states.take(place)) SlotState.Pending else states.getOrElse(place - 1) { SlotState.Empty }
     }
 
     private fun bestPlaced(place: Int): List<Long> = bestPlaced.getOrPut(place) {

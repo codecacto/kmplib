@@ -403,7 +403,8 @@ data class RankedGroup(val rows: List<RankingRow>, val encounters: List<Encounte
 object CrossGroupRanking {
 
     /**
-     * Ordena os colocados [place] de cada grupo. Grupo com menos gente que [place] não entra.
+     * Ordena os colocados [place] de cada grupo. Grupo com menos gente que [place] não entra. Quem saiu
+     * ([RankingRow.excluded]) e quem está sem posição ([RankingRow.unplaced]) não ocupa lugar nem aparece.
      * O participante volta com a [RankingRow] recalculada para a comparação (e a explicação dela). Os índices de jogo da
      * explicação são da lista `groups.flatMap { it.encounters }`; os descartados aparecem em [RankingRow.ignored].
      *
@@ -420,7 +421,7 @@ object CrossGroupRanking {
         manualOrder: List<Long> = emptyList(),
     ): List<RankingRow> {
         require(place >= 1) { "place starts at 1" }
-        val standing = groups.map { group -> group.rows.filter { !it.excluded } }
+        val standing = groups.map { group -> group.rows.filter { !it.excluded && !it.unplaced } }
         val placed = standing.mapNotNull { it.getOrNull(place - 1)?.participantId }
         val sizes = standing.filter { it.size >= place }.map { it.size }
         val smallest = sizes.minOrNull() ?: 0

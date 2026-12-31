@@ -839,8 +839,9 @@ class TieBreakCasesTest {
     }
 
     private fun assertConsistent(input: RankingInput, rules: RankingRules, rows: List<RankingRow>) {
-        val competing = rows.filter { !it.excluded }
-        val out = rows.filter { it.excluded }.ids().toSet()
+        val competing = rows.filter { !it.excluded && !it.unplaced }
+        val out = (rows - competing.toSet()).ids().toSet()
+        assertEquals(rows.map { if (it.excluded) 2 else if (it.unplaced) 1 else 0 }.sorted(), rows.map { if (it.excluded) 2 else if (it.unplaced) 1 else 0 })
         val place = competing.withIndex().associate { it.value.participantId to it.index }
         assertEquals(input.participants.toSet(), rows.ids().toSet())
         for ((index, row) in competing.withIndex()) {
@@ -877,9 +878,183 @@ class TieBreakCasesTest {
             val points = row.explanation.firstOrNull { it.metric == Metric.POINTS && it.scope == Scope.ALL }
             points?.parcels?.getValue(row.participantId)?.let { parcels -> assertTrue(parcels.none { it.game in ignored }) }
         }
-        for (row in rows.filter { it.excluded }) {
-            assertTrue(row.explanation.isEmpty() && row.above == null && row.below == null && row.excludedBy != null)
+        for (row in rows.filter { it.participantId in out }) {
+            assertTrue(row.explanation.isEmpty() && row.above == null && row.below == null)
+            assertTrue(row.unplaced || row.excludedBy != null || row.participantId in input.out)
         }
+    }
+
+    // ---- Quem saiu e quem ainda não jogou ------------------------------------------------------
+
+    /** Mesa: 2 venceu 1, 1 venceu 3 e 3 venceu 2; 3 saiu e os jogos dele valem. */
+    @Test
+    fun whoLeftIsNotTiedWithTheOthers() {
+        val far = arrayOf(11 to 2, 11 to 2, 11 to 2)
+        val near = arrayOf(11 to 9, 11 to 9, 11 to 9)
+        val games = listOf(set(4, 1, *near), set(4, 2, *near), set(4, 3, *near), set(2, 1, *near), set(1, 3, *far), set(3, 2, *near))
+        val input = RankingInput(range(4), games)
+        val rules = SportRankings.TABLE_TENNIS
+        assertEquals(listOf(4L, 1L, 2L, 3L), Ranking.compute(input, rules).ids())
+
+        val gone = input.copy(out = setOf(3, 99))
+        val rows = Ranking.compute(gone, rules)
+        assertConsistent(gone, rules, rows)
+        assertEquals(listOf(4L, 2L, 1L, 3L), rows.ids())
+        assertEquals(listOf(false, false, false, true), rows.map { it.excluded })
+        // Os totais seguem com os três jogos; a conta do empate, só com o jogo entre os dois.
+        assertEquals(listOf(6, 4, 4, 4), rows.map { it.points.num.toInt() })
+        assertTrue(rows.all { it.played == 3 })
+        val step = rows[1].explanation.last()
+        assertEquals(setOf(1L, 2L), step.tied)
+        assertEquals(listOf(1, 1), step.tallies.values.map { it.games })
+        assertNull(rows[3].excludedBy)
+        val disqualified = games.toMutableList().also { it[2] = it[2].copy(ending = MatchEnding.DISQUALIFICATION) }
+        assertEquals(MatchEnding.DISQUALIFICATION, Ranking.compute(gone.copy(encounters = disqualified), rules).last().excludedBy)
+    }
+
+    @Test
+    fun whoLeftTakesNoPlaceAcrossGroups() {
+        val groups = listOf(range(4), (5L..8L).toList())
+        fun ids(rows: List<RankingRow>?) = rows.orEmpty().ids().toSet()
+        for (order in CrossingOrder.entries) {
+            val plan = GroupStage.withKnockout(groups, GroupStageOptions(qualifiersPerGroup = 1, bestOfNextPlace = 1, order = order))
+            // 3 e 6 vencem tudo no grupo e saem.
+            val context = StandingsContext(SportRankings.TABLE_TENNIS, out = setOf(3, 6))
+            val results = plan.playAll(context) { m ->
+                val home = m.home.participantId!!
+                val away = m.away.participantId!!
+                fun key(id: Long) = if (id == 3L || id == 6L) 0L else id
+                MatchReport(m.match.id, if (key(home) < key(away)) Side.A else Side.B, sheet = if (key(home) < key(away)) ScoreSheet.sets(11 to 3) else ScoreSheet.sets(3 to 11))
+            }
+            val done = plan.resolve(results, context)
+            assertEquals(listOf(listOf(1L, 2L, 4L, 3L), listOf(5L, 7L, 8L, 6L)), done.groups.map { it.rows.ids() })
+            assertEquals(listOf(setOf(1L, 5L), setOf(2L, 7L), setOf(4L, 8L), emptySet()), (1..4).map { ids(done.crossGroups[it]?.rows) })
+            val inBracket = done.matches.filter { it.match.stage != PlanStage.GROUP }.flatMap { listOfNotNull(it.home.participantId, it.away.participantId) }.toSet()
+            assertEquals(3, inBracket.size)
+            assertTrue(inBracket.containsAll(listOf(1L, 5L)) && inBracket.none { it in context.out })
+            assertEquals(context.out, done.finalPlacements().last().participants.toSet())
+            // Sem informar quem saiu, ele ocupa o primeiro lugar.
+            assertEquals(setOf(3L, 6L), ids(plan.resolve(results.filter { it.matchId.startsWith("G") }, context.copy(out = emptySet())).crossGroups[1]?.rows))
+        }
+    }
+
+    /** Grupo de 4 decidido nos jogos: quem venceu o grupo e saiu entrega o lugar ao seguinte. */
+    @Test
+    fun whoLeftTheModifiedGroupGivesThePlaceAway() {
+        val plan = GroupStage.withKnockout(listOf(range(4), (5L..8L).toList()), GroupStageOptions(qualifiersPerGroup = 2, modifiedGroupsOfFour = true, order = CrossingOrder.FIXED))
+        val results = plan.playAll().filter { r -> plan.matches.first { it.id == r.matchId }.stage == PlanStage.GROUP }
+        fun entrants(out: Set<Long>) = plan.resolve(results, StandingsContext(out = out)).matches.filter { it.match.stage != PlanStage.GROUP }
+            .flatMap { listOfNotNull(it.home.participantId, it.away.participantId) }.toSet()
+        val full = entrants(emptySet())
+        assertEquals(4, full.size)
+        val winner = full.min()
+        assertTrue(entrants(setOf(winner)).let { it.size == 4 && winner !in it })
+        // Antes do fim, ninguém é dado como classificado por engano.
+        val early = plan.resolve(results.take(2), StandingsContext(out = setOf(winner)))
+        assertTrue(early.matches.filter { it.match.stage != PlanStage.GROUP }.all { it.state == MatchState.WAITING })
+    }
+
+    @Test
+    fun swissWithSomeoneDisqualified() {
+        val rules = SportRankings.SWISS.copy(points = SportRankings.OTHER.points, walkoverSheet = SportRankings.OTHER.walkoverSheet)
+        val games = listOf(units(1, 2, 0, 0), units(3, 4, 0, 0), units(1, 3, 0, 0), units(2, 4, 0, 0))
+        val input = RankingInput(range(4), games, out = setOf(2))
+        val rows = Ranking.compute(input, rules)
+        assertConsistent(input, rules, rows)
+        assertEquals(2L, rows.last().participantId)
+        assertEquals(3, rows.count { it.below != null || it.above != null })
+        assertEquals(listOf(1, 2, 3), rows.flatMap { it.explanation }.filter { it.metric == Metric.DRAW }.distinct().single().values.values.map { it.num.toInt() }.sorted())
+    }
+
+    @Test
+    fun partialPlacesOnlyWhoPlayed() {
+        // 1 venceu 2 e 3 pelo mesmo placar; 4 ainda não jogou e tem as mesmas zero vitórias deles.
+        val rules = SportRankings.BEACH_TENNIS
+        val input = RankingInput(range(4), listOf(set(1, 2, 6 to 3), set(1, 3, 6 to 3)), placeOnlyWhoPlayed = true)
+        val rows = Ranking.compute(input, rules)
+        assertConsistent(input, rules, rows)
+        assertEquals(1L to 4L, rows.first().participantId to rows.last().participantId)
+        assertEquals(listOf(false, false, false, true), rows.map { it.unplaced })
+        val step = rows[1].explanation.last()
+        assertEquals(setOf(2L, 3L), step.tied)
+        assertEquals(listOf(SkipReason.NOT_PLAYED), step.skipped.map { it.reason })
+        val before = Ranking.compute(input.copy(placeOnlyWhoPlayed = false), rules).flatMap { it.explanation }.flatMap { it.skipped }
+        assertTrue(before.any { it.reason == SkipReason.ONLY_FOR_TWO })
+
+        val plan = GroupStage.roundRobin(range(4))
+        val context = StandingsContext(rules, placeOnlyWhoPlayed = true, out = setOf(4))
+        val all = plan.playAll(context)
+        val first = plan.matches.first { it.home == Slot.Participant(1) && it.away != Slot.Participant(4) || it.away == Slot.Participant(1) && it.home != Slot.Participant(4) }
+        val partial = plan.resolve(all.filter { it.matchId == first.id }, context).groups.single().rows
+        assertEquals(listOf(false, false, true, false), partial.map { it.unplaced })
+        assertEquals(listOf(false, false, false, true), partial.map { it.excluded })
+        assertTrue(plan.resolve(all, context).groups.single().rows.none { it.unplaced })
+    }
+
+    /** Pickleball: o confronto entre os três foi olhado e empatou; no futebol, com três, ele nem é olhado. */
+    @Test
+    fun directAmongThreeThatEndedEqual() {
+        val games = listOf(set(1, 2, 11 to 9), set(2, 3, 11 to 1), set(3, 1, 11 to 5), set(1, 4, 11 to 9), set(2, 4, 11 to 9), set(3, 4, 11 to 9))
+        fun unused(rules: RankingRules) = Ranking.compute(RankingInput(range(4), games), rules).flatMap { it.unusedDirects }.distinct()
+        val pickleball = unused(SportRankings.PICKLEBALL)
+        assertTrue(pickleball.isNotEmpty())
+        for (direct in pickleball) {
+            assertEquals(UnusedDirectReason.MORE_THAN_TWO_TIED, direct.reason)
+            assertEquals(Metric.UNIT_DIFFERENCE, direct.decidedBy)
+            assertEquals(range(3).toSet(), direct.equalAmong)
+        }
+        assertTrue(unused(SportRankings.BEACH_TENNIS).let { it.isNotEmpty() && it.all { d -> d.equalAmong.isEmpty() } })
+    }
+
+    /** Vitórias separou o terceiro; olhada de novo só entre os dois, a linha não diria nada novo. */
+    @Test
+    fun separatedCriterionIsNotRepeated() {
+        val games = listOf(
+            units(1, 11, 3, 0), units(1, 12, 0, 1), units(1, 13, 0, 1), units(2, 11, 2, 0), units(2, 12, 0, 1), units(2, 13, 0, 1),
+            units(3, 11, 0, 0), units(3, 12, 0, 0), units(3, 13, 0, 0),
+        )
+        val rows = Ranking.compute(RankingInput(range(3), games), SportRankings.BEACH_SOCCER.copy(points = PointsTable.of(3, 1, 0), criteria = all(Metric.POINTS, Metric.WINS, Metric.UNIT_DIFFERENCE)))
+        assertEquals(range(3), rows.ids())
+        val (wins, difference) = rows[0].explanation
+        assertEquals(listOf(Metric.WINS, Metric.UNIT_DIFFERENCE), listOf(wins.metric, difference.metric))
+        assertEquals(listOf(Metric.POINTS), wins.equal.map { it.metric })
+        assertTrue(difference.equal.isEmpty())
+    }
+
+    /** Fora ou sem jogo, quem não conta para ninguém não muda nada: é como se não estivesse na lista. */
+    @Test
+    fun whoDoesNotCountIsInvisible() {
+        val random = Random(2423)
+        var compared = 0
+        var erased = 0
+        repeat(500) {
+            val base = randomInput(random)
+            val gone = base.participants.random(random)
+            for (rules in everyRule) {
+                val plain = Ranking.compute(base, rules)
+                for (input in listOf(base.copy(out = setOf(gone)), base.copy(placeOnlyWhoPlayed = true), base.copy(out = setOf(gone), placeOnlyWhoPlayed = true))) {
+                    val rows = Ranking.compute(input, rules)
+                    assertConsistent(input, rules, rows)
+                    fun totals(all: List<RankingRow>) = all.associate { it.participantId to it.figures().copy(position = 0, excluded = false, unplaced = false) }
+                    assertEquals(totals(plain), totals(rows))
+                    val row = rows.first { it.participantId == gone }
+                    if (rules.edition != RankingEdition.REVISED || row.played > 0 || !(row.excluded || row.unplaced)) continue
+                    fun others(all: List<RankingRow>) = all.filter { it.participantId != gone }.map { it.copy(position = 0) }
+                    compared++
+                    assertEquals(others(rows), others(Ranking.compute(input.copy(participants = input.participants - gone), rules)))
+
+                    val own = input.encounters.filter { gone in it.sideA + it.sideB }
+                    val blameless = own.all { it.ending != MatchEnding.CANCELLED && it.winner != null && (!it.ending.removesLoser || gone !in if (it.winner == Side.A) it.sideA else it.sideB) }
+                    if (!blameless || rules.keepsAnnulledCards || rules.absence == AbsencePolicy.ANNUL_MATCH) continue
+                    erased++
+                    val last = input.copy(encounters = input.encounters - own.toSet() + own)
+                    val without = input.copy(participants = input.participants - gone, encounters = input.encounters - own.toSet())
+                    fun quiet(all: List<RankingRow>) = others(all).map { it.copy(ignored = emptyList()) }
+                    assertEquals(quiet(Ranking.compute(last, rules)), quiet(Ranking.compute(without, rules)))
+                }
+            }
+        }
+        assertTrue(compared > 500 && erased > 100, "$compared $erased")
     }
 
     /** Cada linha aponta para o seu critério na regra, e as que não separaram já vêm nessa ordem. */

@@ -49,6 +49,10 @@
 # Formato: lista em ordem decrescente de versão; `motivo` curto (vai na mensagem da falta).
 
 pisos:
+  - versao: 2.423.0
+    motivo: "torneio: quem saiu ou ainda não jogou entrava no empate dos outros e ocupava posição entre grupos; informe out e placeOnlyWhoPlayed"
+    simbolos: [RankingInput, StandingsContext]
+
   - versao: 2.422.0
     motivo: "torneio: no circuito, a última etapa saía errada quando a categoria encerrava antes do último dia; mande CircuitResult.orderDay"
     simbolos: [CircuitRanking]
