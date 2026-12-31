@@ -102,6 +102,10 @@ project(":kmplib-qr").projectDir = file("qr")
 include(":kmplib-map")
 project(":kmplib-map").projectDir = file("map")
 
+// `kmplib-camera-capture` (2.426.0) — foto e vídeo sem os leitores do ML Kit; o `kmplib-camera` o inclui.
+include(":kmplib-camera-capture")
+project(":kmplib-camera-capture").projectDir = file("camera-capture")
+
 include(":kmplib-camera")
 project(":kmplib-camera").projectDir = file("camera")
 

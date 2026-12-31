@@ -5,6 +5,13 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.426.0 — câmera sem os leitores: `kmplib-camera-capture` (2026-12-31)
+
+- **Módulo novo `kmplib-camera-capture`:** `camera.guided`, `camera.video` e `camera.analysis` (foto com guia, vídeo curto e análise por
+  quadro), sem o ML Kit. Os leitores (texto e código de barras) são arquivos nativos que o R8 não tira: app que só tira foto levava os dois.
+- **`kmplib-camera` não muda para quem já usa:** inclui o módulo novo por `api`, com os mesmos pacotes e assinaturas. App que **não** lê código
+  de barras nem placa troca a dependência por `kmplib-camera-capture` (e acrescenta o `substitute` dele no `settings.gradle.kts`).
+
 ## 2.425.0 — torneio: a explicação do confronto cita os mesmos jogos nas duas linhas (2026-12-31)
 
 - **Corrigido `Neighbour.games` no rodízio individual:** quem faltou a um jogo contra o outro e venceu o segundo tinha os dois jogos na própria
