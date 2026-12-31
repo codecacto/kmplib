@@ -846,6 +846,8 @@ class TieBreakCasesTest {
         assertEquals(input.participants.toSet(), rows.ids().toSet())
         for ((index, row) in competing.withIndex()) {
             val below = competing.getOrNull(index + 1)
+            val said = row.explanation.flatMap { it.equal }.filter { it.scope == Scope.ALL && it.metric != Metric.DIFFERENCE_AGAINST_NEXT_ABOVE }.map { it.metric }
+            assertEquals(said.distinct(), said)
             assertEquals(below?.participantId, row.below?.participantId)
             assertEquals(row.participantId.takeIf { below != null }, below?.above?.participantId)
             row.below?.let { neighbour ->
@@ -1055,6 +1057,103 @@ class TieBreakCasesTest {
             }
         }
         assertTrue(compared > 500 && erased > 100, "$compared $erased")
+    }
+
+    /** Na parcial, quem só faltou não tem posição, de um lado ou dos dois; quem venceu por W.O. tem. Na final, nada muda. */
+    @Test
+    fun partialWithOnlyOwnAbsences() {
+        fun wo(a: Long, b: Long, winner: Side?) = Encounter(a, b, winner).copy(ending = if (winner == null) MatchEnding.DOUBLE_WALKOVER else MatchEnding.WALKOVER)
+        val cases = listOf(
+            listOf(wo(1, 2, Side.A)) to setOf(2L),
+            listOf(wo(1, 2, Side.B)) to setOf(1L),
+            listOf(wo(1, 2, null)) to setOf(1L, 2L),
+            listOf(wo(1, 2, Side.A), wo(3, 4, Side.B)) to setOf(2L, 3L),
+            listOf(wo(1, 2, null), wo(3, 4, Side.A)) to setOf(1L, 2L, 4L),
+            listOf(wo(1, 2, Side.A), wo(3, 2, Side.A), wo(2, 4, Side.B)) to setOf(2L),
+        )
+        val sports = listOf(
+            SportRankings.FOOTBALL, SportRankings.BEACH_SOCCER, SportRankings.HANDBALL, SportRankings.BASKETBALL, SportRankings.VOLLEYBALL,
+            SportRankings.BEACH_VOLLEYBALL, SportRankings.TABLE_TENNIS, SportRankings.SWISS,
+        )
+        for (rules in sports) for ((games, absent) in cases) {
+            val input = RankingInput(range(6), games + units(5, 6, 1, 0), placeOnlyWhoPlayed = true)
+            val rows = Ranking.compute(input, rules)
+            assertConsistent(input, rules, rows)
+            val present = games.flatMap { it.sideA + it.sideB }.toSet() - absent
+            assertEquals(range(6).toSet() - present - absent - setOf(5L, 6L) + absent, rows.filter { it.unplaced }.ids().toSet())
+            assertTrue(rows.filter { it.participantId in absent }.all { it.losses > 0 && it.explanation.isEmpty() && it.above == null && it.below == null })
+            // Jogou um jogo, mesmo perdendo: entra, e a falta conta nos totais.
+            val played = Ranking.compute(input.copy(encounters = input.encounters + units(absent.first().toInt(), 5, 0, 3)), rules).first { it.participantId == absent.first() }
+            assertTrue(!played.unplaced && played.losses == games.count { absent.first() in it.sideA + it.sideB } + 1)
+        }
+
+        val plan = GroupStage.roundRobin(range(4))
+        val context = StandingsContext(SportRankings.FOOTBALL, placeOnlyWhoPlayed = true)
+        val missed = plan.matches.map { MatchReport(it.id, null, MatchEnding.DOUBLE_WALKOVER) }
+        assertTrue(plan.resolve(missed.take(1), context).groups.single().rows.all { it.unplaced })
+        assertEquals(plan.resolve(missed, context.copy(placeOnlyWhoPlayed = false)).groups, plan.resolve(missed, context).groups)
+        assertTrue(plan.resolve(missed, context).groups.single().rows.none { it.unplaced })
+    }
+
+    /** Rodízio: 1, 2 (na mesma dupla e uma em cada) e 3 faltas no primeiro jogo. O W.O. não conta para os outros três. */
+    @Test
+    fun partialRotationWithOnlyAbsences() {
+        val rules = SportRankings.SUPER_INDIVIDUAL.withScoring(ScoringPresets.BEACH_TENNIS_GROUP)
+        val first = PairGame(1, 2, 3, 4)
+        for (absent in listOf(setOf(1L), setOf(3L), setOf(1L, 2L), setOf(3L, 4L), setOf(1L, 3L), setOf(1L, 2L, 3L), setOf(2L, 3L, 4L))) {
+            val walkover = Rotation.walkover(first, absent, ScoringPresets.BEACH_TENNIS_GROUP)
+            val input = RankingInput(range(8), listOf(walkover), placeOnlyWhoPlayed = true)
+            assertTrue(Ranking.compute(input, rules).all { it.unplaced })
+            // 7 e 8 perderam de 6 a 0, o mesmo número da falta: têm posição, e quem faltou não entra no empate deles.
+            val next = input.copy(encounters = listOf(walkover, Rotation.encounter(PairGame(5, 6, 7, 8), 6, 0)))
+            val rows = Ranking.compute(next, rules)
+            assertConsistent(next, rules, rows)
+            assertEquals(setOf(5L, 6L, 7L, 8L), rows.filter { !it.unplaced }.ids().toSet())
+            assertTrue(rows.flatMap { it.explanation }.none { step -> step.tied.any { it in absent } })
+            assertEquals(absent, rows.filter { it.unplaced && it.losses == 1 }.ids().toSet())
+        }
+        // Fora do rodízio que anula, o parceiro de quem faltou não faltou.
+        val kept = Encounter(listOf(1, 2), listOf(3, 4), Side.B, ScoreSheet.sets(0 to 6), MatchEnding.WALKOVER, absent = setOf(1))
+        val rows = Ranking.compute(RankingInput(range(4), listOf(kept), placeOnlyWhoPlayed = true), rules.copy(absence = AbsencePolicy.STANDARD_SCORE, withdrawal = AbsencePolicy.STANDARD_SCORE))
+        assertEquals(listOf(1L), rows.filter { it.unplaced }.ids())
+    }
+
+    /** Basquete: iguais em pontos entre os três, mas o saldo ENTRE eles separou. Não terminaram iguais. */
+    @Test
+    fun directDecidedAmongTheTied() {
+        val games = listOf(units(1, 2, 1, 0), units(2, 3, 5, 0), units(3, 1, 3, 0))
+        val rows = Ranking.compute(RankingInput(range(3), games), SportRankings.BASKETBALL)
+        assertEquals(2L, rows.first().participantId)
+        val direct = rows.flatMap { it.unusedDirects }.distinct().first { it.winner == 1L && it.loser == 2L }
+        assertEquals(Metric.UNIT_DIFFERENCE, direct.decidedBy)
+        assertTrue(direct.equalAmong.isEmpty())
+        val step = rows.first().explanation.first { 1L in it.separatedFrom(2) }
+        assertEquals(Scope.AMONG_TIED to range(3).toSet(), step.scope to step.tied)
+
+        var general = 0
+        var among = 0
+        val random = Random(2424)
+        repeat(400) {
+            val input = randomInput(random)
+            for (rules in everyRule) for (row in Ranking.compute(input, rules)) for (d in row.unusedDirects.filter { it.loser == row.participantId }) {
+                val split = row.explanation.first { d.winner in it.separatedFrom(d.loser) }
+                if (split.scope == Scope.AMONG_TIED) { among++; assertTrue(d.equalAmong.isEmpty()) }
+                if (d.equalAmong.isNotEmpty()) { general++; assertTrue(split.scope == Scope.ALL && d.equalAmong.containsAll(listOf(d.winner, d.loser))) }
+            }
+        }
+        assertTrue(general > 20 && among > 20, "$general $among")
+    }
+
+    /** Areia, primeiros de cada grupo: vitórias não separou os três nem os dois que sobraram. Diz uma vez só. */
+    @Test
+    fun equalCriterionIsNotRepeatedAfterRestart() {
+        val games = listOf(units(1, 11, 5, 0), units(2, 12, 3, 1), units(3, 13, 2, 0))
+        val rules = SportRankings.BEACH_SOCCER.copy(criteria = all(Metric.POINTS, Metric.WINS, Metric.UNIT_DIFFERENCE, Metric.UNITS_FOR))
+        val rows = Ranking.compute(RankingInput(range(3), games), rules)
+        assertEquals(listOf(1L, 2L, 3L), rows.ids())
+        val path = rows[1].explanation
+        assertEquals(listOf(Metric.UNIT_DIFFERENCE, Metric.UNITS_FOR), path.takeLast(2).map { it.metric })
+        assertEquals(1, path.flatMap { it.equal }.count { it.metric == Metric.WINS })
     }
 
     /** Cada linha aponta para o seu critério na regra, e as que não separaram já vêm nessa ordem. */

@@ -56,8 +56,9 @@ data class Encounter(
  * @property out quem saiu ou foi desclassificado, mesmo quando a regra do esporte mantém os jogos dele. Os totais dos outros
  *   não mudam, mas ele não entra em empate, confronto direto, sorteio nem vizinhança de ninguém: fecha a lista, com
  *   [RankingRow.excluded]. Quem não é participante é ignorado.
- * @property placeOnlyWhoPlayed tabela parcial: quem ainda não tem jogo que conte vem depois dos classificados, com
- *   [RankingRow.unplaced], e também não participa do empate dos outros.
+ * @property placeOnlyWhoPlayed tabela parcial: quem ainda não tem jogo que conte, ou só tem W.O. em que foi ele quem faltou,
+ *   vem depois dos classificados, com [RankingRow.unplaced], e também não participa do empate dos outros. As faltas
+ *   continuam nos totais dele, e quem venceu por W.O. tem posição. Na tabela final, não ligue.
  */
 data class RankingInput(
     val participants: List<Long>,
@@ -80,7 +81,7 @@ data class RankingInput(
  * @property above e [below] o vizinho de cima e o de baixo, com o critério e os dois números que decidiram.
  * @property unusedDirects confrontos diretos de que participou e que não valeram, a favor de quem ficou abaixo.
  * @property ignored jogos que não contaram para ele, e por quê.
- * @property unplaced ainda sem jogo que conte ([RankingInput.placeOnlyWhoPlayed]): não mostre [position].
+ * @property unplaced ainda sem jogo que conte, ou só com faltas dele ([RankingInput.placeOnlyWhoPlayed]): não mostre [position].
  */
 data class RankingRow(
     val position: Int,
@@ -199,8 +200,12 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         val separates: Boolean get() = values.values.toSet().size > 1
     }
 
-    /** [index] posição do critério na lista. */
-    private data class Recorded(val step: TieStep, val index: Int)
+    /**
+     * @property index posição do critério na lista.
+     * @property equalAmong antes deste passo, a regra olhou os jogos entre estes empatados e eles deram iguais. Não sai de
+     *   [TieStep.equal], que omite o que já foi dito.
+     */
+    private data class Recorded(val step: TieStep, val index: Int, val equalAmong: Boolean)
 
     private val ids = input.participants
     private val revised = rules.edition == RankingEdition.REVISED
@@ -239,7 +244,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
     private val annulledCards = HashMap<Long, MutableList<Line>>()
     private val lines: Map<Long, List<Line>> = buildLines()
     private val unplaced: Set<Long> =
-        if (input.placeOnlyWhoPlayed) ids.filterTo(LinkedHashSet()) { it !in excluded && lines.getValue(it).isEmpty() } else emptySet()
+        if (input.placeOnlyWhoPlayed) ids.filterTo(LinkedHashSet()) { it !in excluded && lines.getValue(it).all { line -> missed(it, line) } } else emptySet()
     private val competing = ids.filter { it !in excluded && it !in unplaced }
 
     /** Com jogos a menos para alguém, a comparação passa a ser por jogo. Nulo = pelo total. */
@@ -310,6 +315,13 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
                 unplaced = id in unplaced,
             )
         }
+    }
+
+    /** W.O. em que foi [id] quem não compareceu. O parceiro de quem faltou, quando se sabe quem foi, não faltou. */
+    private fun missed(id: Long, line: Line): Boolean {
+        if (line.result >= 0 || (line.ending != MatchEnding.WALKOVER && line.ending != MatchEnding.DOUBLE_WALKOVER)) return false
+        val absent = input.encounters[line.game].absent
+        return absent.isEmpty() || id in absent
     }
 
     // ---- Linhas -------------------------------------------------------------------------------
@@ -473,6 +485,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         if (block.size < 2) return block
         val equal = mutableListOf<EqualCriterion>()
         val skipped = mutableListOf<SkippedCriterion>()
+        var equalAmong = false
 
         fun tryCriterion(index: Int, criterion: Criterion): List<Long>? {
             val scope = if (criterion.metric == Metric.HEAD_TO_HEAD) Scope.AMONG_TIED else criterion.scope
@@ -484,7 +497,8 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
             val averaged = measure.averageReason != null
             val tallies = measure.parcels.mapValues { tally(it.value) }
             if (!measure.separates) {
-                if (!alreadySaid(index, block, measure.values, tallies)) equal += EqualCriterion(criterion.metric, scope, measure.values.values.first(), averaged, index, tallies)
+                if (scope == Scope.AMONG_TIED) equalAmong = true
+                if (!alreadySaid(criterion.metric, scope, block, measure.values, tallies)) equal += EqualCriterion(criterion.metric, scope, measure.values.values.first(), averaged, index, tallies)
                 return null
             }
             val groups = block.groupBy { measure.values.getValue(it) }.entries
@@ -497,7 +511,7 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
                 manual = criterion.metric == Metric.DRAW && block.any { it in input.manualOrder },
                 averageReason = measure.averageReason, index = index, tallies = tallies,
             )
-            block.forEach { steps.getOrPut(it) { mutableListOf() } += Recorded(step, index) }
+            block.forEach { steps.getOrPut(it) { mutableListOf() } += Recorded(step, index, equalAmong) }
             // Recomeçar do zero só faz sentido depois do critério que abre a tabela.
             val restarts = criterion.restarts ?: (rules.afterSplit == AfterSplit.RESTART)
             val next = if (restarts && index > 0) 1 else index + 1
@@ -511,10 +525,13 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         return checkNotNull(tryCriterion(rules.criteria.size, Criterion(Metric.DRAW)))
     }
 
-    /** O critério já separou alguém deste bloco e, olhado de novo só entre os que sobraram, dá a mesma conta. */
-    private fun alreadySaid(index: Int, block: List<Long>, values: Map<Long, Ratio>, tallies: Map<Long, Tally>): Boolean =
-        steps[block.first()].orEmpty().any { (step, at) ->
-            at == index && block.all { step.values[it] == values[it] && step.tallies[it] == tallies[it] }
+    /** O critério já apareceu no caminho deste bloco, separando alguém ou não, e entre os que sobraram dá a mesma conta. */
+    private fun alreadySaid(metric: Metric, scope: Scope, block: List<Long>, values: Map<Long, Ratio>, tallies: Map<Long, Tally>): Boolean =
+        steps[block.first()].orEmpty().any { (step) ->
+            (step.metric == metric && step.scope == scope && block.all { step.values[it] == values[it] && step.tallies[it] == tallies[it] }) ||
+                step.equal.any { said ->
+                    said.metric == metric && said.scope == scope && block.all { said.value == values[it] && said.tallies[it] == tallies[it] }
+                }
         }
 
     private fun measure(criterion: Criterion, block: List<Long>, above: Long?): Measure {
@@ -736,13 +753,17 @@ internal class RankingEngine(private val input: RankingInput, private val rules:
         }
     }
 
-    /** O último conjunto de empatados cujos jogos entre si a regra olhou sem separar estes dois. */
+    /**
+     * O último conjunto de empatados cujos jogos entre si a regra olhou sem separar estes dois. Vazio quando foram esses
+     * mesmos jogos que os separaram: aí eles não terminaram iguais.
+     */
     private fun equalAmong(id: Long, other: Long): Set<Long> {
         val split = splitOf(id, other)
-        return steps.getValue(id).take(split + 1).map { it.step }.withIndex().lastOrNull { (index, step) ->
-            step.equal.any { it.scope == Scope.AMONG_TIED } ||
-                (index < split && step.scope == Scope.AMONG_TIED && step.metric != Metric.HEAD_TO_HEAD)
-        }?.value?.tied.orEmpty()
+        val path = steps.getValue(id).take(split + 1)
+        if (path.last().step.scope == Scope.AMONG_TIED) return emptySet()
+        return path.withIndex().lastOrNull { (index, recorded) ->
+            recorded.equalAmong || (index < split && recorded.step.scope == Scope.AMONG_TIED && recorded.step.metric != Metric.HEAD_TO_HEAD)
+        }?.value?.step?.tied.orEmpty()
     }
 
     private companion object {

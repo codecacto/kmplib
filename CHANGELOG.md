@@ -5,6 +5,17 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.424.0 — torneio: quem só faltou não tem posição na parcial (2026-12-31)
+
+- **`placeOnlyWhoPlayed`:** na tabela parcial, quem só tem W.O. em que foi ele quem não compareceu (inclusive o duplo) fica sem posição
+  (`RankingRow.unplaced`), como quem não jogou. Antes, no rodízio, ele saía em 1º. As faltas continuam nos totais dele; quem venceu por W.O.
+  tem posição, menos no rodízio individual, em que o W.O. não conta para os outros. Sem o parâmetro (tabela final), totais, ordem e posição são os da 2.423.0.
+- **Corrigido `UnusedDirect.equalAmong`:** vinha preenchido também quando o que separou os dois foram os próprios jogos entre os empatados
+  (basquete: iguais em pontos entre os três, saldos −1 e +1). Agora só quando ali terminaram iguais e um critério geral separou. Onde foram os
+  jogos entre eles, o `scope` do passo que os separou é `AMONG_TIED`.
+- **`TieStep.equal` não repete** o critério que já apareceu no caminho sem separar ninguém e, entre os que sobraram, dá a mesma conta. Antes só
+  valia para o que já tinha separado alguém ("Vitórias: 3" saía duas vezes no beach soccer).
+
 ## 2.423.0 — torneio: quem saiu e quem não jogou fora do empate dos outros (2026-12-30)
 
 - **`RankingInput.out` e `StandingsContext.out` (padrão vazio):** quem saiu ou foi desclassificado. Os totais dos outros seguem a regra do

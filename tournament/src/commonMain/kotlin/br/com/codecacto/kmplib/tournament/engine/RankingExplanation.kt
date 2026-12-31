@@ -103,8 +103,8 @@ enum class AverageReason {
  * @property opening é o critério que abre a tabela (pontos ou vitórias): **não é desempate**, não o cite como tal.
  * @property groups como o bloco ficou, do melhor para o pior; grupo com mais de um segue empatado.
  * @property parcels os jogos que formam o número de cada um. Vazio no sorteio e no ranking de fora.
- * @property equal critérios olhados desde o passo anterior sem separar ninguém. Não repete o critério que já separou alguém
- *   deste conjunto num passo anterior e que, entre os que sobraram, dá a mesma conta.
+ * @property equal critérios olhados desde o passo anterior sem separar ninguém. Não repete o critério (mesmo [metric] e [scope])
+ *   que já apareceu num passo anterior, separando alguém ou não, e que entre os que sobraram dá a mesma conta.
  * @property skipped critérios pulados desde o passo anterior, e por quê.
  * @property directBy no confronto direto, o que decidiu: `WINS`, `SET_DIFFERENCE` ou `UNIT_DIFFERENCE` dos jogos entre os dois.
  * @property partnerGames no confronto direto do rodízio, os jogos em que os dois foram parceiros: não contam.
@@ -179,9 +179,10 @@ enum class UnusedDirectReason {
  * @property games os jogos entre eles, vistos por [winner].
  * @property directBy o que lhe deu a vantagem: vitórias, saldo de sets ou de games desses jogos.
  * @property decidedBy critério que separou os dois.
- * @property equalAmong o confronto entre os dois não ficou de fora: a regra olhou os jogos entre estes empatados (os dois
- *   incluídos), e ali eles terminaram iguais. "Nos jogos entre os três ficaram iguais; o que separou foi [decidedBy]". Vazio =
- *   a regra não olhou os jogos entre os empatados, e vale só [reason].
+ * @property equalAmong a regra olhou os jogos entre estes empatados (os dois incluídos), ali eles terminaram iguais nos
+ *   critérios dela, e o que separou foi um critério GERAL: "nos jogos entre os três ficaram iguais; o que separou foi
+ *   [decidedBy]". Vazio = não foi isso. Se o [TieStep.scope] do passo que os separou é [Scope.AMONG_TIED], foram os próprios
+ *   jogos entre os empatados que decidiram ("nos jogos entre os três, fulano teve saldo melhor"); senão, vale [reason].
  */
 data class UnusedDirect(
     val winner: Long,
