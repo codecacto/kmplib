@@ -5,6 +5,13 @@
 > `lib-evolution`, passo 6-A). O selo "Revisão da fábrica" só cobra bump de quem está abaixo de um piso
 > que o atinge — estar fora da última versão, sozinho, não reprova mais app nenhum.
 
+## 2.426.2 — crash do robô do Google Play não vai mais ao GlitchTip (2027-01-02)
+
+- **`observability`:** o robô que o Google usa para vasculhar o app abre direto a tela de compra (`ProxyBillingActivity`), a de login do
+  Google (`SignInHubActivity`) e o aviso da loja de testes da RevenueCat, sem os dados do fluxo, e elas morrem na criação. Foram 17 registros
+  em 14 apps numa semana, nenhum de gente. O `CrashReporter` descarta só esse par (tela + erro da abertura sem dados); qualquer outro erro na
+  mesma tela continua chegando. O app não muda nada: basta compilar com esta versão.
+
 ## 2.426.1 — recurso removido do app não vai mais no pacote do Android (2026-12-31)
 
 - **`kmplib-gradle-plugin`:** a cópia de recursos do Compose para os assets do Android não apaga o que saiu do `composeResources`. Imagem

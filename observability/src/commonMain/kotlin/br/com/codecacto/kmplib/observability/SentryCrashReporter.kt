@@ -73,7 +73,8 @@ internal class SentryCrashReporter : CrashReporter {
                     if (partes.isNotEmpty()) event.fingerprint = partes.toMutableList()
                     event.removeTag(TAG_FINGERPRINT)
                 }
-                event
+                // `null` = o SDK não envia (robô do Google Play; ver StoreRobotNoise.kt).
+                if (isStoreRobotNoise(event.exceptions.mapNotNull { it.value })) null else event
             }
         }
         active = true
